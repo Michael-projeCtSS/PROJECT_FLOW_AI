@@ -1,6 +1,10 @@
 {
   "permissions": {
     "disableBypassPermissionsMode": "disable",
+    "allow": [
+      "Bash(git push origin *)",
+      "PowerShell(git push origin *)"
+    ],
     "deny": [
       "Read(.env)",
       "Read(.env.*)",
@@ -33,8 +37,11 @@
       "Bash(git push * --force*)",
       "Bash(git push * -f*)",
       "Bash(git push * +*)",
+      "PowerShell(git push --force*)",
+      "PowerShell(git push -f*)",
       "PowerShell(git push * --force*)",
       "PowerShell(git push * -f*)",
+      "PowerShell(git push * +*)",
       "Bash(gh repo delete*)",
       "Bash(gh repo create * --public*)",
       "Bash(gh repo edit * --visibility*)",
@@ -46,7 +53,9 @@
       "Bash(gh pr merge*)",
       "PowerShell(gh pr merge*)",
       "Bash(git reset --hard*)",
-      "Bash(git clean -f*)"
+      "PowerShell(git reset --hard*)",
+      "Bash(git clean -f*)",
+      "PowerShell(git clean -f*)"
     ]
   }
 }

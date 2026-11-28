@@ -38,3 +38,5 @@ jobs:
         run: |
           python -m project_flow --root fixtures --mail fixtures/mail/status_en.json --as-of 2026-11-28 --db "$RUNNER_TEMP/ci.sqlite" --now 2026-11-28T12:00:00Z
           python -m project_flow --root fixtures --mail fixtures/mail/status_en.json --as-of 2026-11-28 --db "$RUNNER_TEMP/ci.sqlite" --now 2026-11-28T12:00:00Z | grep '"already_processed": true'
+      - name: P02 workflow demo (synthetic DEMO-C, 10 steps, no sending)
+        run: python -m project_flow.demo --workdir "$RUNNER_TEMP/demo" > "$RUNNER_TEMP/demo.json" && grep -c '"step"' "$RUNNER_TEMP/demo.json"
