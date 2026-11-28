@@ -18,6 +18,10 @@ STATUSES = {'TODO': ('do wykonania', 'not started'), 'IN_PROGRESS': ('w realizac
             'BLOCKED': ('zablokowane', 'blocked'), 'DONE': ('zakończone', 'completed')}
 MAX_FILE = 5 * 1024 * 1024
 MAX_UNPACKED = 30 * 1024 * 1024
+# OPC part names are case-insensitive: compare lower-cased names only.
+ACTIVE_PARTS = ('xl/macrosheets/', 'xl/activex/', 'xl/embeddings/')
+EXTERNAL_PARTS = ('xl/externallinks/', 'xl/connections.xml', 'xl/querytables/', 'xl/model/')
+SUBJECT = re.compile(r'\[([A-Z0-9-]+)\] (?i:status|status projektu)')
 
 
 class InputError(ValueError):
@@ -48,6 +52,16 @@ def confined(root: Path, relative: str) -> Path:
     return path
 
 
+def reject_active_or_external(archive: zipfile.ZipFile) -> None:
+    """Macros/ActiveX/OLE -> ACTIVE_CONTENT; links, connections, Power Query, data model -> EXTERNAL_DATA."""
+    for info in archive.infolist():
+        name = info.filename.lower()
+        if 'vbaproject' in name or name.startswith(ACTIVE_PARTS):
+            raise InputError('ACTIVE_CONTENT')
+        if name.startswith(EXTERNAL_PARTS) or (name.startswith('customxml/') and b'DataMashup' in archive.read(info)):
+            raise InputError('EXTERNAL_DATA')
+
+
 def read_snapshot(root: Path, project: dict, as_of: date) -> tuple[list[dict], str]:
     path = confined(root, project['workbook'])
     try:
@@ -58,9 +72,7 @@ def read_snapshot(root: Path, project: dict, as_of: date) -> tuple[list[dict], s
         with zipfile.ZipFile(io.BytesIO(raw)) as archive:
             if sum(x.file_size for x in archive.infolist()) > MAX_UNPACKED:
                 raise InputError('SOURCE_TOO_LARGE')
-            if any('vbaproject' in x.filename.lower() or x.filename.startswith('xl/externalLinks/')
-                   for x in archive.infolist()):
-                raise InputError('ACTIVE_CONTENT')
+            reject_active_or_external(archive)
         wb = load_workbook(io.BytesIO(raw), read_only=True, data_only=False, keep_links=False)
     except InputError:
         raise
@@ -133,11 +145,11 @@ def process(root: Path, mail: dict, as_of: date) -> dict:
             return manual('INVALID_MAIL')
         if mail['language'] not in ('pl', 'en'):
             return manual('UNSUPPORTED_LANGUAGE')
-        match = re.fullmatch(r'\[([A-Z0-9-]+)\] (status|status projektu)', mail['subject'].strip(), re.I)
+        match = SUBJECT.fullmatch(mail['subject'].strip())
         if not match:
             return manual('UNSUPPORTED_OR_AMBIGUOUS_SUBJECT')
         registry = json.loads((root / 'registry.json').read_text(encoding='utf-8'))
-        matches = [p for p in registry['projects'] if p['project_id'] == match[1].upper()]
+        matches = [p for p in registry['projects'] if p['project_id'] == match[1]]
         if len(matches) != 1 or mail['sender'].casefold() not in {s.casefold() for s in matches[0]['authorized_senders']}:
             return manual('UNAUTHORIZED_OR_UNKNOWN_PROJECT')
         project = matches[0]

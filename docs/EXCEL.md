@@ -1,9 +1,9 @@
 # Excel contract v1
 
-One Project_Master per project at start. Real engineering workbooks remain intact; map columns using configuration after inspecting anonymized samples. Source of truth per field documented, conflicts -> manual review. No arbitrary full-drive scanning. Read allowlisted file IDs or confined local paths, no macros, links or external formula evaluation. Do not overwrite XLSX. SharePoint adapter reads a stable version/etag, validates bytes, records hash. Excel formula cells must be converted to approved literal values or trusted refreshed exports; P00 rejects formulas anywhere in Tasks. Dates ISO YYYY-MM-DD (or Excel date normalized). Empty values are unknown, not zero or complete.
+One Project_Master per project at start. Real engineering workbooks remain intact; map columns using configuration after inspecting anonymized samples. Source of truth per field documented, conflicts -> manual review. No arbitrary full-drive scanning. Read allowlisted file IDs or confined local paths, no macros, links or external formula evaluation. P00 rejects (fail-closed) any workbook with active content (VBA, XLM macro sheets, ActiveX, OLE embeddings) -> `ACTIVE_CONTENT`, or external data (external links, data connections, query tables, Power Query/DataMashup, data model) -> `EXTERNAL_DATA`; part names compared case-insensitively. A controlled adapter for such sources is a separate future task. Do not overwrite XLSX. SharePoint adapter reads a stable version/etag, validates bytes, records hash. Excel formula cells must be converted to approved literal values or trusted refreshed exports; P00 rejects formulas anywhere in Tasks. Dates ISO YYYY-MM-DD (or Excel date normalized). Empty values are unknown, not zero or complete.
 
 ## P00 fixtures
-`fixtures/registry.json`: registered exact project_id, workbook path relative to fixtures root, exact authorized synthetic customer addresses. Mail JSON: message_id, sender, subject, body, language (pl/en). Sender is simulated, NOT evidence of real authorization. Code in subject must be `[PROJECT-ID]` and only one code may appear. P00 is status-only: exact subject suffix `status` / `status projektu`; body nonempty, used only as untrusted data and never rendered; no free-form intent support. Human checks the draft against original mail.
+`fixtures/registry.json`: registered exact project_id, workbook path relative to fixtures root, exact authorized synthetic customer addresses. Mail JSON: message_id, sender, subject, body, language (pl/en). Sender is simulated, NOT evidence of real authorization. Code in subject must be `[PROJECT-ID]`, exactly as registered (case-sensitive, no normalization), and only one code may appear; the `status` keyword is case-insensitive. P00 is status-only: exact subject suffix `status` / `status projektu`; body nonempty, used only as untrusted data and never rendered; no free-form intent support. Human checks the draft against original mail.
 
 `Tasks` sheet headers, exact order:
 
@@ -17,10 +17,10 @@ One Project_Master per project at start. Real engineering workbooks remain intac
 | status | TODO / IN_PROGRESS / BLOCKED / DONE |
 | due_date | internal due date optional ISO |
 | updated_at | business update date ISO |
-| public_summary | approved external phrase; blank means private task |
-| public_status | optional approved external status from same enum; must equal status in v1 |
+| public_summary | approved external phrase, max 300 chars; required when public_approved=YES (blank + YES rejects the whole snapshot); ignored when NO |
+| public_status | approved external status from same enum; required when public_approved=YES, must equal status in v1; when NO may be blank |
 | public_due_date | optional approved date, must equal due_date in v1 |
-| public_approved | YES/NO; only YES yields external fields |
+| public_approved | YES/NO; only YES yields external fields; a task is private unless YES |
 
 P00 entire snapshot rejected if a row is invalid, stale (>7 calendar days relative to --as-of), duplicate, other project, or unknown status. Public fields are explicitly approved by responsible humans and stored in workbook. Real deployment must protect those columns with permissions/workflow, not trust arbitrary editors. Public claims reference physical row index + task ID + hash. No spreadsheet data copied to external service in P00. Blank dates not invented. For production stale cutoff per project/data type, timestamps UTC and business approval timestamp, last retrieved time separate. Preserve original workbook and formulas.
 

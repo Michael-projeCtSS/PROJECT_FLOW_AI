@@ -1,5 +1,24 @@
 # Raport weryfikacyjny
 
+## 2026-11-28 — P00.1: poprawki audytu P00
+
+Środowisko jak w ETAP 0 (Python 3.12.10, zależności z `requirements.lock.txt`).
+
+| ID | Zmiana | Dowód (test) |
+|---|---|---|
+| F1 | `encoding='utf-8'` w testach; `pytest.ini`: `error::EncodingWarning` (wyjątek tylko dla wewnętrznego zapisu openpyxl); CI ustawia `PYTHONWARNDEFAULTENCODING=1` | cały zestaw pod `-X warn_default_encoding` |
+| F2 | nazwy części OPC porównywane bez rozróżniania wielkości liter | `test_active_or_external_content_rejected[xl/ExternalLinks…]`, `[XL/Connections.xml]` |
+| F3 | odrzucanie (fail-closed): VBA, XLM macrosheets, ActiveX, OLE → `ACTIVE_CONTENT`; externalLinks, connections, queryTables, data model, Power Query (DataMashup w customXml) → `EXTERNAL_DATA` | `test_active_or_external_content_rejected` (11 przypadków), `test_harmless_custom_xml_allowed` |
+| F4 | testy dla: SOURCE_TOO_LARGE (plik i rozpakowanie), MISSING_SHEET, EMPTY_SNAPSHOT, SCHEMA_MISMATCH (×2), INVALID_ROW, INVALID_DATE, INVALID_PUBLIC_SUMMARY (×2), MISSING_PUBLIC_STATUS, UNSUPPORTED_LANGUAGE, nieznany projekt, nadawca z nazwą, uszkodzony rejestr | `test_invalid_snapshot`, `test_invalid_workbook_structure`, `test_size_limits`, `test_mail_rejections`, `test_malformed_registry` |
+| D1, D2 | EXCEL.md zgodny z kodem: `public_status` i `public_summary` wymagane przy YES; puste przy YES odrzuca snapshot | istniejące testy + F4 |
+| D3 | kod projektu w temacie dokładnie jak w rejestrze (bez normalizacji); słowo `status` bez rozróżniania wielkości liter | `test_mail_rejections[[demo-a]…]`, `test_status_keyword_case_insensitive` |
+
+**Wyniki:** testy pisane najpierw — przed poprawką 11 failed / 39 passed (dokładnie przypadki F2, F3, D3); po poprawce `python -m pytest -q` → **50 passed**, `python -X warn_default_encoding -m pytest -q` → **50 passed**. Demo status_en/status_pl/unknown identyczne z `fixtures/demo_output_*.json`.
+
+**Zabezpieczenia Claude Code:** `.claude/settings.json` wdrożony (składnia wg code.claude.com/docs/en/permissions): `disableBypassPermissionsMode: disable`; deny odczytu sekretów (.env* poza .env.example, private/, runtime/, logs/, klucze, ~/.ssh, ~/.aws, ~/.azure, dane gh), deny edycji własnych ustawień, deny `gh auth token`, force push, `gh repo delete`, publicznego repo i zmiany widoczności; ask: `gh pr merge`, `git reset --hard`, `git clean -f`. Sprawdzone: próba `Read(.env)` → odmowa przez ustawienia. Ograniczenia: reguły dopasowują typowe wywołania, nie skrypty Python/Node ani wywołania przez pełną ścieżkę programu; brak sandboxa na natywnym Windows.
+
+**`.gitignore`/`.gitattributes`:** ignorowane realne dane (xls/xlsx/xlsm/xlsb/csv poza `fixtures/**/*.xlsx`), poczta (eml/msg/mbox/pst/ost), sekrety, środowiska wirtualne, cache, logi, bazy; LF wymuszone dla tekstu, xlsx binarne. Sprawdzone `git check-ignore` na 20 ścieżkach.
+
 ## 2026-11-28 — ETAP 0: środowisko + audyt P00
 
 **Środowisko:** Windows 11 Pro, Python 3.12.10 (`.venv`, base `%LOCALAPPDATA%\Programs\Python\Python312`), SQLite 3.49.1 (bundled), Git 2.56.0. Python 3.15.0 zainstalowany obok, nieużywany przez projekt. Zależności: openpyxl 3.1.5, et-xmlfile 2.0.0, pytest 9.2.0, pluggy 1.7.0, iniconfig 2.3.1, packaging 26.4, pygments 2.21.0, colorama 0.4.6, pip 25.0.1.
