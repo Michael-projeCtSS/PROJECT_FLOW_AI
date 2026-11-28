@@ -1,0 +1,18 @@
+{% extends 'base.html' %}{% from '_ui.html' import icon, page_head %}
+{% block title %}Nowa sprawa{% endblock %}
+{% block content %}
+{{ page_head('Nowa sprawa', (('Zatwierdzenia', '/approvals'), ('Nowa', '')), 'Decyzja projektowa albo wniosek o zmianę. Dowody to wskazane zadania z aktualnych danych projektu; decyduje kierownik projektu.') }}
+{% if error %}<div class="banner danger" role="alert">{{ icon('alert') }}<div><strong>{{ error }}</strong></div></div>{% endif %}
+<form class="card" method="post" action="/approvals"><div class="card-body grid">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <div class="grid grid-2">
+    <div class="field"><label for="n-project">Projekt</label><select class="input" id="n-project" name="project_id">{% for p in projects %}<option value="{{ p }}" {% if values.project_id == p %}selected{% endif %}>{{ p }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="n-type">Typ</label><select class="input" id="n-type" name="case_type">{% for t in types %}<option value="{{ t }}" {% if values.case_type == t %}selected{% endif %}>{{ labels[t] }}</option>{% endfor %}</select></div>
+  </div>
+  <div class="field"><label for="n-title">Tytuł</label><input class="input" id="n-title" name="title" value="{{ values.title }}" required maxlength="200"></div>
+  <div class="field"><label for="n-body">Propozycja</label><textarea class="input" id="n-body" name="body" rows="5" maxlength="8000">{{ values.body }}</textarea></div>
+  <div class="field"><label for="n-why">Uzasadnienie</label><textarea class="input" id="n-why" name="rationale" rows="3" maxlength="4000">{{ values.rationale }}</textarea></div>
+  <div class="field"><label for="n-tasks">Dotyczy zadań (identyfikatory po przecinku)</label><input class="input" id="n-tasks" name="tasks" value="{{ values.tasks }}" required maxlength="400" placeholder="np. C-AS-01, C-CO-01"></div>
+  <div class="actions"><a class="btn" href="/approvals">Anuluj</a><button class="btn btn-primary" type="submit">Utwórz i przekaż do decyzji</button></div>
+</div></form>
+{% endblock %}

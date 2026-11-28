@@ -266,7 +266,40 @@ CREATE TABLE consolidated_marks (
 ) STRICT;
 """
 
-MIGRATIONS: tuple[str, ...] = (SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6)
+# v7 (Sprint 06 / P05): handoff decisions taken in the application (approval engine) and consolidated marks for
+# readiness AND handoff states (one event per real change, also when a decision comes from the application).
+SCHEMA_V7 = """
+CREATE TABLE app_decisions (
+  id INTEGER PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(project_id),
+  handoff_id TEXT NOT NULL,
+  doc_id TEXT NOT NULL,
+  revision TEXT NOT NULL,
+  from_department TEXT NOT NULL,
+  to_department TEXT NOT NULL,
+  decision TEXT NOT NULL CHECK (decision IN ('ACCEPTED', 'REJECTED')),
+  decided_at TEXT NOT NULL,
+  decided_by TEXT NOT NULL,
+  case_key TEXT NOT NULL UNIQUE,
+  recorded_at TEXT NOT NULL
+) STRICT;
+CREATE TABLE consolidated_state_marks (
+  project_id TEXT NOT NULL REFERENCES projects(project_id),
+  entity_kind TEXT NOT NULL CHECK (entity_kind IN ('Readiness', 'HandoffState')),
+  entity_key TEXT NOT NULL,
+  fields_json TEXT NOT NULL CHECK (json_valid(fields_json)),
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (project_id, entity_kind, entity_key)
+) STRICT;
+INSERT INTO consolidated_state_marks SELECT project_id, 'Readiness', task_id, json_object('readiness', readiness), updated_at
+  FROM consolidated_marks;
+DROP TABLE consolidated_marks;
+""" + _append_only('app_decisions')
+
+MIGRATIONS: tuple[str, ...] = (SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7)
+CONSOLIDATED_KINDS = ('Readiness', 'HandoffState')
+CONSOLIDATED_EVENTS = frozenset({'TASK_READINESS_CHANGED', 'HANDOFF_READY', 'HANDOFF_ACCEPTED', 'HANDOFF_REJECTED',
+                                 'HANDOFF_REACCEPTANCE_REQUIRED', 'HANDOFF_WITHDRAWN'})
 
 
 def key(*parts: Any) -> str:
@@ -395,7 +428,7 @@ def ingest_project(conn: sqlite3.Connection, root: Path, project_id: str, as_of:
             _ensure_project(conn, project_id)
             if snapshot:
                 info = _record_snapshot(conn, snapshot, as_of, stamp, project.get('workflow'),
-                                        consolidated=bool(project.get('extra_sources')))
+                                        consolidated=bool(project.get('extra_sources')) or has_app_decisions(conn, project_id))
             else:
                 _record_failure(conn, project_id, project['workbook'], error, as_of, stamp, project.get('workflow'))
                 info = {'outcome': 'FAILED', 'snapshot_id': None, 'activated': False, 'recovered': False}
@@ -600,8 +633,8 @@ def _after_activation(conn, project_id: str, prev_id: int | None, snapshot_id: i
                                        (activation_id, project_id, activation_id)).fetchone()[0]
         prev = derive(_state(conn, prev_id), _stale_at(conn, prev_activation))
         events = detect(prev, new)
-        if consolidated:  # readiness of a multi-source project is detected on the consolidated model (record_consolidated)
-            events = [e for e in events if e.event_type != 'TASK_READINESS_CHANGED']
+        if consolidated:  # readiness and handoff states of a consolidated project come from record_consolidated()
+            events = [e for e in events if e.event_type not in CONSOLIDATED_EVENTS]
     sha = conn.execute('SELECT sha256 FROM snapshots WHERE id = ?', (snapshot_id,)).fetchone()[0]
     # Routing only: entities of the project's other sources resolve selectors such as 'impacted' or 'receivers'
     # (e.g. a material ETA change reaches the department of the task in the schedule). Detection uses this source only.
@@ -734,11 +767,11 @@ def _document_ref(ev: Event, look: State) -> dict:
 
 
 def _emit(conn, project_id: str, events: list[Event], prev: State, new: State, workflow: dict | None, stamp: str,
-          anchor: tuple[str, int], provenance: dict) -> None:
+          anchor: tuple[str, int], provenance: dict, dedup_extra: tuple = ()) -> None:
     """Persist business change events, then plan notifications (status PLANNED; transport is P09)."""
     ids: dict[Event, int] = {}
     for ev in events:
-        dedup = key('change', *anchor, ev.event_type, ev.entity_kind, ev.entity_key)
+        dedup = key('change', *anchor, ev.event_type, ev.entity_kind, ev.entity_key, *((*dedup_extra, ev.old, ev.new) if dedup_extra else ()))
         conn.execute('INSERT INTO change_events (project_id, activation_id, check_id, event_type, entity_kind, entity_key, '
                      'field, old_value, new_value, created_at, dedup_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) '
                      'ON CONFLICT (dedup_key) DO NOTHING',
@@ -811,30 +844,61 @@ def current_activations(conn: sqlite3.Connection, project_id: str, moment: str) 
         'GROUP BY source_id', (project_id, moment))}
 
 
-def record_consolidated(conn: sqlite3.Connection, project_id: str, readiness: dict[str, str], look: State,
-                        provenance: dict, workflow: dict | None, now: datetime) -> list[str]:
-    """Sprint 06 / C09: readiness and risk resulting from several sources together. One TASK_READINESS_CHANGED event
-    per real change of the consolidated value (dedup by the last mark); the first call only stores the baseline.
-    The caller passes a complete model only (never while a source is unavailable or stale)."""
-    stamp = utc_stamp(now)
-    changed: list[str] = []
+def has_app_decisions(conn: sqlite3.Connection, project_id: str) -> bool:
+    return conn.execute('SELECT 1 FROM app_decisions WHERE project_id = ? LIMIT 1', (project_id,)).fetchone() is not None
+
+
+def app_decisions(conn: sqlite3.Connection, project_id: str, moment: str | None = None) -> list[dict]:
+    keys = ('handoff_id', 'doc_id', 'revision', 'from_department', 'to_department', 'decision', 'decided_at', 'decided_by', 'case_key')
+    return [dict(zip(keys, r)) for r in conn.execute(
+        f'SELECT {", ".join(keys)} FROM app_decisions WHERE project_id = ? AND recorded_at <= ? ORDER BY id',
+        (project_id, moment or '9999'))]
+
+
+def record_app_decision(conn: sqlite3.Connection, project_id: str, decision: dict, now: datetime) -> bool:
+    """Idempotent (unique case key): a handoff decision taken in the application. Source workbooks stay untouched."""
     try:
         with transaction(conn):
-            marks = dict(conn.execute('SELECT task_id, readiness FROM consolidated_marks WHERE project_id = ?', (project_id,)))
+            _ensure_project(conn, project_id)
+            return conn.execute('INSERT INTO app_decisions (project_id, handoff_id, doc_id, revision, from_department, to_department, '
+                                'decision, decided_at, decided_by, case_key, recorded_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) '
+                                'ON CONFLICT (case_key) DO NOTHING',
+                                (project_id, decision['handoff_id'], decision['doc_id'], decision['revision'], decision['from_department'],
+                                 decision['to_department'], decision['decision'], decision['decided_at'], decision['decided_by'],
+                                 decision['case_key'], utc_stamp(now))).rowcount == 1
+    except Exception as exc:
+        raise StoreError('STORE_WRITE_FAILED') from exc
+
+
+def has_consolidated_marks(conn: sqlite3.Connection, project_id: str) -> bool:
+    return conn.execute('SELECT 1 FROM consolidated_state_marks WHERE project_id = ? LIMIT 1', (project_id,)).fetchone() is not None
+
+
+def record_consolidated(conn: sqlite3.Connection, project_id: str, current: State, look: State,
+                        provenance: dict, workflow: dict | None, now: datetime) -> list[str]:
+    """Sprint 06 / C09 + P05: readiness and handoff states of the consolidated model (several sources and application
+    decisions). Events come from the regular detection rules applied to the last marks and the current values, one per
+    real change; the first call only stores the baseline. The caller passes a complete model only."""
+    stamp = utc_stamp(now)
+    try:
+        with transaction(conn):
+            prev = {(k, e): json.loads(f) for k, e, f in conn.execute(
+                'SELECT entity_kind, entity_key, fields_json FROM consolidated_state_marks WHERE project_id = ?', (project_id,))}
+            new = {k: v for k, v in current.items() if k[0] in CONSOLIDATED_KINDS}
             anchor = conn.execute('SELECT max(id) FROM snapshot_activations WHERE project_id = ?', (project_id,)).fetchone()[0]
-            events = [Event('TASK_READINESS_CHANGED', 'Readiness', task, 'readiness', marks[task], value)
-                      for task, value in sorted(readiness.items()) if marks and task in marks and marks[task] != value]
-            conn.execute('DELETE FROM consolidated_marks WHERE project_id = ?', (project_id,))
-            conn.executemany('INSERT INTO consolidated_marks VALUES (?, ?, ?, ?)',
-                             [(project_id, t, v, stamp) for t, v in sorted(readiness.items())])
+            events = [e for e in detect(prev, new) if e.event_type in CONSOLIDATED_EVENTS] if prev else []
+            conn.execute('DELETE FROM consolidated_state_marks WHERE project_id = ?', (project_id,))
+            conn.executemany('INSERT INTO consolidated_state_marks VALUES (?, ?, ?, ?, ?)',
+                             [(project_id, k, e, json.dumps(f, sort_keys=True, ensure_ascii=False), stamp)
+                              for (k, e), f in sorted(new.items())])
             if events and anchor is not None:
-                prov = {**provenance, 'consolidated': True}
                 for ev in events:
-                    prov_ev = {**prov, 'waiting_on': look.get(('Readiness', ev.entity_key), {}).get('waiting_on', '')}
-                    _emit(conn, project_id, [ev], look, look, workflow, stamp, ('activation', anchor), prov_ev)
-                changed = [ev.entity_key for ev in events]
+                    prov = {**provenance, 'consolidated': True,
+                            'waiting_on': look.get(('Readiness', ev.entity_key), {}).get('waiting_on', '') if ev.entity_kind == 'Readiness' else '',
+                            'decision_source': look.get(('Handoff', ev.entity_key), {}).get('decision_source', '')}
+                    _emit(conn, project_id, [ev], {**look, **prev}, look, workflow, stamp, ('activation', anchor), prov, ('consolidated', stamp))
     except StoreError:
         raise
     except Exception as exc:
         raise StoreError('STORE_WRITE_FAILED') from exc
-    return changed
+    return [f'{e.event_type} {e.entity_key}' for e in events]

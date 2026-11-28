@@ -54,7 +54,7 @@ def test_pre_control_auth_database_migrates_without_losing_users(tmp_path):
     raw.commit()
     raw.close()
     conn = auth.connect(path)
-    assert conn.execute('PRAGMA user_version').fetchone()[0] == 5  # v1 -> v2 Control -> v3 Connect -> v4 Automate -> v5 import hardening
+    assert conn.execute('PRAGMA user_version').fetchone()[0] == 6  # v1 -> v2 Control -> v3 Connect -> v4 Automate -> v5 import hardening -> v6 approvals
     assert conn.execute('SELECT count(*) FROM mapping_templates').fetchone()[0] == 0
     assert conn.execute("SELECT username, must_change_password FROM users").fetchall() == [('old', 0)]
     assert auth.authenticate(conn, 'old', PASSWORD) is not None

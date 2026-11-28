@@ -128,7 +128,38 @@ ALTER TABLE import_previews ADD COLUMN identity TEXT NOT NULL DEFAULT '';
 ALTER TABLE import_previews ADD COLUMN expires_at TEXT NOT NULL DEFAULT '';
 UPDATE import_previews SET state = 'USED' WHERE used = 1;
 """
-MIGRATIONS = (SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5)  # v1 = SCHEMA (created with IF NOT EXISTS, also covers pre-versioned P04 databases)
+# v6 (Sprint 06 / P05): approval engine — cases, immutable versions and an append-only decision history.
+SCHEMA_V6 = """
+CREATE TABLE approval_cases (
+  id INTEGER PRIMARY KEY, case_key TEXT NOT NULL UNIQUE, project_id TEXT NOT NULL REFERENCES projects(project_id),
+  case_type TEXT NOT NULL CHECK (case_type IN ('CLIENT_REPLY', 'INTERNAL_NOTIFICATION', 'DOCUMENT_HANDOFF', 'CHANGE_REQUEST',
+                                               'PROJECT_DECISION', 'AUTOMATION_ACTIVATION', 'DATA_CONFLICT', 'REMINDER_PROPOSAL')),
+  origin TEXT NOT NULL,
+  state TEXT NOT NULL CHECK (state IN ('DRAFT', 'PENDING_REVIEW', 'CHANGES_REQUESTED', 'APPROVED', 'REJECTED', 'EXPIRED',
+                                       'INVALIDATED', 'CANCELLED')),
+  version INTEGER NOT NULL CHECK (version >= 1), priority TEXT NOT NULL CHECK (priority IN ('LOW', 'NORMAL', 'HIGH')),
+  approver_roles_json TEXT NOT NULL CHECK (json_valid(approver_roles_json)), expires_at TEXT, dedup_key TEXT UNIQUE,
+  created_at TEXT NOT NULL, created_by TEXT NOT NULL, updated_at TEXT NOT NULL, row_version INTEGER NOT NULL DEFAULT 1
+) STRICT;
+CREATE TABLE approval_versions (
+  case_id INTEGER NOT NULL REFERENCES approval_cases(id), version INTEGER NOT NULL,
+  proposal_json TEXT NOT NULL CHECK (json_valid(proposal_json)), rationale TEXT NOT NULL,
+  evidence_json TEXT NOT NULL CHECK (json_valid(evidence_json)), items_json TEXT NOT NULL CHECK (json_valid(items_json)),
+  config_json TEXT NOT NULL CHECK (json_valid(config_json)), binding_json TEXT NOT NULL CHECK (json_valid(binding_json)),
+  binding_hash TEXT NOT NULL, created_at TEXT NOT NULL, created_by TEXT NOT NULL, PRIMARY KEY (case_id, version)
+) STRICT;
+CREATE TABLE approval_decisions (
+  id INTEGER PRIMARY KEY, case_id INTEGER NOT NULL REFERENCES approval_cases(id), version INTEGER NOT NULL,
+  action TEXT NOT NULL, from_state TEXT, to_state TEXT NOT NULL, actor TEXT NOT NULL, actor_user_id INTEGER, role TEXT,
+  reason TEXT NOT NULL DEFAULT '', binding_hash TEXT NOT NULL, at TEXT NOT NULL
+) STRICT;
+CREATE TRIGGER approval_versions_no_update BEFORE UPDATE ON approval_versions BEGIN SELECT RAISE(ABORT, 'IMMUTABLE_VERSION'); END;
+CREATE TRIGGER approval_versions_no_delete BEFORE DELETE ON approval_versions BEGIN SELECT RAISE(ABORT, 'APPEND_ONLY'); END;
+CREATE TRIGGER approval_decisions_no_update BEFORE UPDATE ON approval_decisions BEGIN SELECT RAISE(ABORT, 'APPEND_ONLY'); END;
+CREATE TRIGGER approval_decisions_no_delete BEFORE DELETE ON approval_decisions BEGIN SELECT RAISE(ABORT, 'APPEND_ONLY'); END;
+CREATE TRIGGER approval_cases_no_delete BEFORE DELETE ON approval_cases BEGIN SELECT RAISE(ABORT, 'APPEND_ONLY'); END;
+"""
+MIGRATIONS = (SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6)  # v1 = SCHEMA (created with IF NOT EXISTS, also covers pre-versioned P04 databases)
 
 
 def connect(path: Path) -> sqlite3.Connection:

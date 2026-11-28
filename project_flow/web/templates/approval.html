@@ -1,0 +1,50 @@
+{% extends 'base.html' %}{% from '_ui.html' import icon, badge, empty, page_head %}
+{% block title %}{{ case.case_key }}{% endblock %}
+{% block content %}
+{% set v = case.current %}
+{{ page_head(v.proposal.title, (('Zatwierdzenia', '/approvals'), (case.case_key, '')), types[case.case_type] ~ ' · ' ~ case.project_id ~ ' · wersja v' ~ case.version ~ ' · ' ~ states[case.state]) }}
+{% if message %}<div class="banner info" role="status">{{ icon('check') }}<div><strong>{{ message }}</strong></div></div>{% endif %}
+{% if error %}<div class="banner danger" role="alert">{{ icon('alert') }}<div><strong>{{ error }}</strong></div></div>{% endif %}
+<div class="banner warn" role="note">{{ icon('info') }}<div><strong>Zatwierdzenie nie wysyła wiadomości i nie wykonuje operacji.</strong><p>Decyzja dotyczy wersji v{{ case.version }} (skrót powiązania <code>{{ v.binding_hash[:12] }}</code>): treści, odbiorców, projektu, wartości dowodów, konfiguracji i polityki {{ v.binding.policy }}. Zmiana któregokolwiek z nich unieważnia akceptację.</p></div></div>
+<div class="grid grid-2">
+  <section class="card">
+    <div class="card-head"><h2>{{ icon('file') }}Proponowana operacja</h2><span class="badge {{ 'danger' if case.priority == 'HIGH' else 'info' }} plain">{{ case.priority }}</span></div>
+    <div class="card-body"><dl class="kv kv-160">
+      <dt class="faint">Operacja</dt><dd><code>{{ v.proposal.operation.type }}</code></dd>
+      <dt class="faint">Odbiorcy</dt><dd>{{ v.proposal.recipients|join(', ') or '—' }}</dd>
+      <dt class="faint">Decydują role</dt><dd>{{ case.approver_roles|map('label')|join(', ') }}</dd>
+      <dt class="faint">Źródło sprawy</dt><dd>{{ case.origin }}</dd>
+      <dt class="faint">Ważna do</dt><dd>{{ case.expires_at or '—' }}</dd>
+    </dl>
+    <p class="pf-pre">{{ v.proposal.body or '—' }}</p>
+    {% if v.rationale %}<p class="faint">Uzasadnienie: {{ v.rationale }}</p>{% endif %}</div>
+  </section>
+  <section class="card">
+    <div class="card-head"><h2>{{ icon('database') }}Dowody i dane źródłowe</h2></div>
+    {% if v.evidence %}<div class="table-wrap"><table class="table"><thead><tr><th>ID</th><th>Rekord</th><th>Pole</th><th>Wartość</th><th>Źródło</th></tr></thead>
+      <tbody>{% for e in v.evidence %}<tr><td>{{ e.id }}</td><td>{{ e.kind }} {{ e.key }}</td><td>{{ e.field }}</td><td>{{ e.value if e.value is not none else 'brak informacji' }}</td><td class="faint">{{ e.source_id }}{% if e.snapshot_id %} · snapshot {{ e.snapshot_id }}{% endif %}</td></tr>{% endfor %}</tbody></table></div>
+    {% else %}{{ empty('Brak dowodów', '', 'database') }}{% endif %}
+  </section>
+</div>
+{% if can_decide %}<section class="card"><div class="card-head"><h2>{{ icon('shield') }}Decyzja</h2></div><div class="card-body grid">
+  <form class="actions" method="post" action="/approvals/{{ case.case_key }}/decide"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="version" value="{{ case.version }}"><input type="hidden" name="binding_hash" value="{{ v.binding_hash }}"><button class="btn btn-primary" type="submit" name="action" value="APPROVE">{{ 'Potwierdzam odbiór' if case.case_type == 'DOCUMENT_HANDOFF' else 'Zatwierdź wersję v' ~ case.version }}</button></form>
+  <form class="grid" method="post" action="/approvals/{{ case.case_key }}/decide"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="version" value="{{ case.version }}"><input type="hidden" name="binding_hash" value="{{ v.binding_hash }}">
+    <div class="field"><label for="d-reason">Uzasadnienie (wymagane przy odrzuceniu i zwrocie)</label><textarea class="input" id="d-reason" name="reason" rows="2" maxlength="2000"></textarea></div>
+    <div class="actions"><button class="btn" type="submit" name="action" value="REQUEST_CHANGES">Zwróć do poprawy</button><button class="btn" type="submit" name="action" value="REJECT">Odrzuć</button></div></form>
+</div></section>{% endif %}
+{% if can_edit %}<form class="card" method="post" action="/approvals/{{ case.case_key }}/edit"><div class="card-head"><h2>{{ icon('settings') }}Popraw szkic (nowa wersja)</h2></div><div class="card-body grid">
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="version" value="{{ case.version }}">
+  <div class="field"><label for="e-title">Tytuł</label><input class="input" id="e-title" name="title" value="{{ v.proposal.title }}" maxlength="200" required></div>
+  <div class="field"><label for="e-body">Treść</label><textarea class="input" id="e-body" name="body" rows="6" maxlength="8000">{{ v.proposal.body }}</textarea></div>
+  <div class="field"><label for="e-why">Uzasadnienie</label><textarea class="input" id="e-why" name="rationale" rows="2" maxlength="4000">{{ v.rationale }}</textarea></div>
+  <div class="actions"><button class="btn" type="submit">Zapisz nową wersję</button></div>
+</div></form>{% endif %}
+{% if can_submit or can_cancel %}<div class="actions">
+  {% if can_submit %}<form method="post" action="/approvals/{{ case.case_key }}/decide"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="version" value="{{ case.version }}"><input type="hidden" name="binding_hash" value="{{ v.binding_hash }}"><button class="btn btn-primary" type="submit" name="action" value="SUBMIT">Przekaż do decyzji</button></form>{% endif %}
+  {% if can_cancel %}<form method="post" action="/approvals/{{ case.case_key }}/decide" data-confirm="Anulować sprawę? Historia zostanie zachowana."><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="version" value="{{ case.version }}"><input type="hidden" name="binding_hash" value="{{ v.binding_hash }}"><button class="btn" type="submit" name="action" value="CANCEL">Anuluj sprawę</button></form>{% endif %}
+</div>{% endif %}
+<section class="card"><div class="card-head"><h2>{{ icon('clock') }}Historia decyzji</h2><span class="faint">wersje: {{ case.versions|join(', ') }}</span></div>
+  <div class="table-wrap"><table class="table"><thead><tr><th>Czas (UTC)</th><th>Wersja</th><th>Operacja</th><th>Stan</th><th>Kto</th><th>Uzasadnienie</th></tr></thead>
+    <tbody>{% for h in case.history|reverse %}<tr><td>{{ h.at }}</td><td>v{{ h.version }}</td><td>{{ h.action }}</td><td>{{ states.get(h.from_state, '—') }} → {{ states[h.to_state] }}</td><td>{{ h.actor }}{% if h.role %} <span class="faint">({{ h.role|label }})</span>{% endif %}</td><td>{{ h.reason or '—' }}</td></tr>{% endfor %}</tbody></table></div>
+</section>
+{% endblock %}
