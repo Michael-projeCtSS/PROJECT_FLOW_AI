@@ -574,7 +574,8 @@ def _bindings(project_id: str, raw: State) -> dict[str, tuple[str, str | None]]:
         doc = raw.get(('Document', h.get('doc_id', '')), {})
         revision = doc.get('revision', '') if doc.get('status') == 'APPROVED' else ''
         binding = key(project_id, h['source_task_id'], h.get('doc_id', ''), revision, h['from_department'], h['to_department'])
-        decision = key(h['decision'], h.get('decision_revision', ''), h.get('decided_at', '')) if h.get('decision') else None
+        decision = key(h['decision'], h.get('decision_revision', ''), h.get('decided_at', ''),
+                       *([h['decision_ref']] if h.get('decision_ref') else [])) if h.get('decision') else None
         out[hid] = (binding, decision)
     return out
 
@@ -614,9 +615,27 @@ def current_state(conn: sqlite3.Connection, project_id: str, source_id: str) -> 
     """Derived state of the current snapshot (latest check successful) or None — never a historical one."""
     if current_snapshot(conn, project_id, source_id) is None:
         return None
-    activation = conn.execute('SELECT id, snapshot_id FROM snapshot_activations WHERE project_id = ? AND source_id = ? '
+    activation = conn.execute('SELECT id FROM snapshot_activations WHERE project_id = ? AND source_id = ? '
                               'ORDER BY id DESC LIMIT 1', (project_id, source_id)).fetchone()
-    return derive(_state(conn, activation[1]), _stale_at(conn, activation[0]))
+    return state_of_activation(conn, activation[0])
+
+
+def state_at(conn: sqlite3.Connection, project_id: str, source_id: str, moment: str) -> State | None:
+    """Derived state as known at `moment` (UTC text): ignores later reads, activations and decisions.
+    None when the source had not been read yet or its latest read before `moment` failed."""
+    check = conn.execute('SELECT outcome FROM source_checks WHERE project_id = ? AND source_id = ? AND checked_at <= ? '
+                         'ORDER BY id DESC LIMIT 1', (project_id, source_id, moment)).fetchone()
+    if check is None or check[0] == 'FAILED':
+        return None
+    activation = conn.execute('SELECT id FROM snapshot_activations WHERE project_id = ? AND source_id = ? '
+                              'AND activated_at <= ? ORDER BY id DESC LIMIT 1', (project_id, source_id, moment)).fetchone()
+    return state_of_activation(conn, activation[0]) if activation else None
+
+
+def state_of_activation(conn: sqlite3.Connection, activation_id: int) -> State:
+    """Derived state exactly as it was at a given activation (for historical report items)."""
+    snapshot_id = conn.execute('SELECT snapshot_id FROM snapshot_activations WHERE id = ?', (activation_id,)).fetchone()[0]
+    return derive(_state(conn, snapshot_id), _stale_at(conn, activation_id))
 
 
 def _document_ref(ev: Event, look: State) -> dict:

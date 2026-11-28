@@ -1,5 +1,19 @@
 # Raport weryfikacyjny
 
+## 2026-11-28 — Sprint 04 / P03.1 (PR #4)
+
+| # | Problem | Test reprodukujący (przed poprawką) | Poprawka |
+|---|---|---|---|
+| 1 | pozycje historyczne pokazywały dzisiejsze wartości | `test_historical_items_use_the_snapshot_of_the_event` | atrybuty ze snapshotu aktywacji zdarzenia |
+| 2 | raport dla wcześniejszej chwili widział późniejsze odczyty/aktywacje | `test_report_for_an_earlier_time_ignores_later_activations_events_and_decisions` | `state_at(moment)`, odczyty i zdarzenia ≤ `now` |
+| 3 | ujemny czas blokady | `test_block_duration_is_never_negative` | zdarzenia ≤ `now`, wartość < 0 → UNKNOWN |
+| 4 | ręczna reguła DST | `test_presentation_uses_standard_zoneinfo` | `zoneinfo` + `tzdata==2026.6` w locku (`tools/update_lock.py`) |
+| 5 | brak danych / niedostępność / brak uprawnień / pusty wynik nierozróżnione | `test_no_data_unavailable_forbidden_and_empty_are_distinguished` | `unknown_reason`, `section_status`, osobne komunikaty |
+| 6 | raport zewnętrzny ujawniał ścieżkę źródła, hash, ID zadań | `test_external_report_exposes_no_internal_identifiers_or_locators` | tylko podsumowanie, status, zatwierdzony termin, data danych |
+| 7 | ograniczenie P02.1: ponowna akceptacja tego samego dnia | `test_same_day_reacceptance_with_new_decision_reference` | opcjonalna kolumna `Handoffs.decision_ref` |
+
+Wynik: `python -X warn_default_encoding -m pytest -q` → **173 passed**; przykłady w `docs/examples/` zregenerowane (nowe komunikaty).
+
 ## 2026-11-28 — Sprint 03 / P03: raportowanie i kontrola projektu (PR #4)
 
 Testy przed implementacją (23 w `tests/test_reports.py`): strefa Europe/Warsaw (zima, lato, oba przełączenia czasu, przejście doby), zegar bez strefy odrzucony, klasy dat; raport dzienny (opóźnione C-WH-01, dzisiaj C-PU-01, bez terminu C-PM-01, zagrożone zależności, niepotwierdzone przekazania H-01/H-02, nowe rewizje B i C, brak materiału M-01, decyzja CH-01); źródło nieaktualne (walidacja z wczoraj → STALE) i niedostępne (→ UNAVAILABLE) — wszystkie sekcje UNKNOWN; progi eskalacji konfigurowalne i walidowane; raporty działów (Automatyka, Elektryka, Zaopatrzenie, nieznana rola odrzucona), zmiany terminu i właściciela; raport tygodniowy; analityka z danymi i bez (UNKNOWN, brak procentów); raport zewnętrzny tylko z zatwierdzonych i aktualnych danych publicznych; renderery Markdown/HTML (escapowanie `<script>`, brak linków, UNKNOWN); CLI.

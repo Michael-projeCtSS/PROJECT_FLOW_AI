@@ -9,7 +9,8 @@
 - P02.1 (Sprint 03 / W01–W05): BLOCKED nigdy READY; akceptacja przekazania ważna tylko dla bieżącego powiązania (projekt, rezultat, rewizja, nadawca, odbiorca) — B→C→B i zmiana odbiorcy wymagają nowej decyzji (migracja v4 `handoff_bindings`); bezpieczny lokalizator dokumentu (kolumna opcjonalna `locator`); daty biznesowe nie mogą być w przyszłości, decyzja sprzed zatwierdzenia nie obowiązuje — 142 passed; na `feature/p02-workflow` (PR #3).
 - P02 flake: demo zapisywało skoroszyty z bieżącym czasem (ZIP, `docProps`) → identyczne dane dawały NEW zamiast REACTIVATED zależnie od sekundy; naprawione deterministycznym zapisem (`67fa0c3`, PR #3).
 - P03: raportowanie i kontrola projektu (`project_flow/reports.py`) — dzienny kierownika, działu, tygodniowy, analityka przepływu informacji, raport zewnętrzny; JSON/Markdown/HTML; Europe/Warsaw; progi konfigurowalne; przykłady `docs/examples/` — 166 passed; gałąź `feature/p03-reporting`, PR #4 z bazą `feature/p02-workflow`.
-- **Punkt wznowienia:** audyt PR #1–#4; P04 (panel FastAPI) dopiero po akceptacji.
+- P03.1 (Sprint 04): raporty na chwilę bez późniejszych danych, historia ze snapshotów zdarzeń, brak ujemnych czasów, `zoneinfo`+`tzdata`, rozróżnione statusy, raport zewnętrzny bez metadanych wewnętrznych, `decision_ref` — 173 passed; PR #4.
+- **Punkt wznowienia:** P04 (aplikacja WWW) na `feature/p04-web`, PR z bazą `feature/p03-reporting`.
 - Repozytorium: prywatne GitHub `PROJECT_FLOW_AI`; `main` = stabilna wersja; etapy przez gałęzie `feature/*` / `fix/*` i PR; bez force push.
 - Decyzje: Excel read-only; lokalny dry-run; brak modelu/realnej poczty w P00; Microsoft 365 tylko hipoteza do potwierdzenia; brak autonomicznych odpowiedzi klientom; **Python 3.12 oficjalną wersją projektu (kod zgodny z 3.11+)**; zależności instalowane z `requirements.lock.txt` (`--require-hashes`).
 - Otwarte: rzeczywiste formaty plików, dostawca poczty, licencje, role i odpowiedzialność, polityka AI/RODO, sposób hostowania.

@@ -27,6 +27,7 @@ SHEETS: dict[str, dict[str, Any]] = {
     'Handoffs': {'kind': 'Handoff', 'key': ('handoff_id',),
                  'headers': ('handoff_id', 'source_task_id', 'from_department', 'to_department', 'doc_id', 'due_date',
                              'decision', 'decision_revision', 'decided_at', 'reject_reason'),
+                 'optional': ('decision_ref',),  # v2.2: identifies a new decision (e.g. same-day re-acceptance)
                  'required': ('handoff_id', 'source_task_id', 'from_department', 'to_department'),
                  'enums': {'decision': ('ACCEPTED', 'REJECTED')}, 'dates': ('due_date', 'decided_at')},
     'Materials': {'kind': 'Material', 'key': ('material_id',),
@@ -144,7 +145,7 @@ def _cross_validate(entities: list[Entity], tasks: dict[str, dict]) -> None:
             needed = ('decided_at', 'decision_revision') if f.get('doc_id') else ('decided_at',)
             valid = (all(f.get(x) for x in needed) and (decision == 'REJECTED') == bool(f.get('reject_reason'))
                      and (f.get('doc_id') or not f.get('decision_revision'))) if decision else \
-                not any(f.get(x) for x in ('decision_revision', 'decided_at', 'reject_reason'))
+                not any(f.get(x) for x in ('decision_revision', 'decided_at', 'reject_reason', 'decision_ref'))
             if not valid:
                 raise InputError('HANDOFFS_INVALID_DECISION')
         if kind == 'Material' and f['task_id'] not in tasks:

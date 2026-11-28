@@ -1,5 +1,5 @@
 # Raport działu — PURCHASING — DEMO-C
-Data raportu: 2026-11-28 (Europe/Warsaw); wygenerowano 2026-11-28 17:00 (2026-11-28T16:00:00Z); odbiorcy: wewnętrzni  
+Data raportu: 2026-11-28 (Europe/Warsaw); wygenerowano 2026-11-28 17:00; odbiorcy: wewnętrzni  
 Źródło projects/DEMO-C.xlsx: AVAILABLE; ostatnia poprawna walidacja: 2026-11-28  
 
 ## Zadania do wykonania
@@ -9,16 +9,16 @@ Data raportu: 2026-11-28 (Europe/Warsaw); wygenerowano 2026-11-28 17:00 (2026-11
 - event_type: MATERIAL_SHORTAGE | entity_kind: Material | entity_key: M-01 | old: ORDERED | new: SHORTAGE | at_local: 2026-11-28 10:20
 
 ## Przekazania oczekujące na potwierdzenie
-- brak
+- Brak pozycji
 
 ## Na co czekają inne działy
-- brak
+- Brak pozycji
 
 ## Zadania możliwe do rozpoczęcia
-- brak
+- Brak pozycji
 
 ## Zadania zablokowane lub oczekujące (przyczyna)
-- brak
+- Brak pozycji
 
 ## Zmiany terminów i odpowiedzialności
-- brak
+- Brak pozycji

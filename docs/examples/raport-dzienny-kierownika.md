@@ -1,5 +1,5 @@
 # Raport dzienny kierownika projektu — DEMO-C
-Data raportu: 2026-11-28 (Europe/Warsaw); wygenerowano 2026-11-28 17:00 (2026-11-28T16:00:00Z); odbiorcy: wewnętrzni  
+Data raportu: 2026-11-28 (Europe/Warsaw); wygenerowano 2026-11-28 17:00; odbiorcy: wewnętrzni  
 Źródło projects/DEMO-C.xlsx: AVAILABLE; ostatnia poprawna walidacja: 2026-11-28  
 
 ## Zadania opóźnione
@@ -12,7 +12,7 @@ Data raportu: 2026-11-28 (Europe/Warsaw); wygenerowano 2026-11-28 17:00 (2026-11
 - task_id: C-PM-01 | title: Koordynacja projektu | department: Kierownictwo projektu | status: IN_PROGRESS | date_class: UNKNOWN | readiness: READY
 
 ## Zadania zablokowane
-- brak
+- Brak pozycji
 
 ## Zagrożone zależności
 - task_id: C-WH-01 | title: Przyjęcie dostaw | department: Magazyn | status: TODO | due_date: 2026-11-27 | date_class: OVERDUE | readiness: AT_RISK | waiting_on: task:C-PU-01

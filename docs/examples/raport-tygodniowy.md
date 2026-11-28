@@ -1,12 +1,12 @@
 # Raport tygodniowy projektu — DEMO-C
-Data raportu: 2026-11-28 (Europe/Warsaw); wygenerowano 2026-11-28 17:00 (2026-11-28T16:00:00Z); odbiorcy: wewnętrzni  
+Data raportu: 2026-11-28 (Europe/Warsaw); wygenerowano 2026-11-28 17:00; odbiorcy: wewnętrzni  
 Źródło projects/DEMO-C.xlsx: AVAILABLE; ostatnia poprawna walidacja: 2026-11-28  
 
 ## Zakończone zadania
-- task_id: C-EL-01 | title: Schematy elektryczne szafy | department: Elektryka | status: DONE | due_date: 2026-12-01 | date_class: FUTURE | readiness: DONE | completed_at_local: 2026-11-28 09:20
+- task_id: C-EL-01 | title: Schematy elektryczne szafy | department: Elektryka | status: DONE | due_date: 2026-12-01 | completed_at_local: 2026-11-28 09:20
 
 ## Nowe zadania
-- brak
+- Brak pozycji
 
 ## Zmiany projektowe
 - change_id: CH-01 | title: Dodatkowy czujnik ciśnienia | department: Kierownictwo projektu | status: PROPOSED | affected_task_ids: C-AU-01

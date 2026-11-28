@@ -223,3 +223,120 @@ def test_cli(dconn, capsys):
                          '--role', 'ASSEMBLY', '--now', '2026-11-28T16:00:00Z', '--format', 'md']) == 0
     out = capsys.readouterr().out
     assert out.startswith('# ') and 'ASSEMBLY' in out
+
+
+# --- Sprint 04 / P03.1 ---
+
+def _scenario(tmp_path, steps):
+    """steps: list of (utc_hour, mutate) applied in order; returns (root, conn)."""
+    root = tmp_path / 'fixtures'
+    demo.prepare(root)
+    conn = connect(tmp_path / 'p31.sqlite')
+    data = demo.base_data()
+    for hour, mutate in steps:
+        data = copy.deepcopy(data)
+        if mutate:
+            mutate(data)
+        demo.write_workbook(root / demo.SOURCE, data)
+        ingest_project(conn, root, demo.PROJECT, date(2026, 11, 28), datetime(2026, 11, 28, hour, 0, tzinfo=UTC))
+    return root, conn
+
+
+def _done(d):
+    d['Tasks'][1][5] = 'DONE'
+
+
+def _reopen_and_rename(d):
+    d['Tasks'][1][5] = 'IN_PROGRESS'
+    d['Tasks'][1][2] = 'Schematy — nowa nazwa'
+
+
+def test_historical_items_use_the_snapshot_of_the_event(tmp_path):  # 1
+    root, conn = _scenario(tmp_path, [(8, None), (9, _done), (10, _reopen_and_rename)])
+    done = reports.build(conn, root, demo.PROJECT, 'weekly', NOW)['sections']['completed_tasks']
+    assert [(t['task_id'], t['status'], t['title']) for t in done] == [('C-EL-01', 'DONE', 'Schematy elektryczne szafy')]
+    conn.close()
+
+
+def test_report_for_an_earlier_time_ignores_later_activations_events_and_decisions(tmp_path):  # 2
+    def approve(d):
+        d['Documents'][0][3:6] = ['B', 'APPROVED', '2026-11-27']
+        d['Tasks'][4][5] = 'BLOCKED'
+    root, conn = _scenario(tmp_path, [(8, None), (12, approve)])
+    early = reports.build(conn, root, demo.PROJECT, 'daily', datetime(2026, 11, 28, 10, 0, tzinfo=UTC))
+    assert early['sources'][0]['last_checked_utc'] == '2026-11-28T08:00:00Z'
+    assert early['sections']['new_document_revisions'] == [] and early['sections']['blocked'] == []
+    late = reports.build(conn, root, demo.PROJECT, 'daily', NOW)
+    assert late['sections']['new_document_revisions'] and ids(late['sections']['blocked']) == ['C-WH-01']
+    before_any = reports.build(conn, root, demo.PROJECT, 'daily', datetime(2026, 11, 28, 7, 0, tzinfo=UTC))
+    assert before_any['data_status'] == 'UNKNOWN' and before_any['unknown_reason'] == 'SOURCE_NOT_INGESTED'
+    conn.close()
+
+
+def test_block_duration_is_never_negative(tmp_path):  # 3
+    def block(d):
+        d['Tasks'][7][5] = 'BLOCKED'
+    root, conn = _scenario(tmp_path, [(8, None), (9, block)])
+    for hour, minute in ((8, 30), (9, 0), (16, 0)):
+        a = reports.build(conn, root, demo.PROJECT, 'analytics', datetime(2026, 11, 28, hour, minute, tzinfo=UTC))['sections']
+        assert all(d['hours'] == 'UNKNOWN' or d['hours'] >= 0 for d in a['block_durations'])
+    conn.close()
+
+
+def test_presentation_uses_standard_zoneinfo():  # 4
+    assert reports.warsaw(NOW).tzinfo.key == 'Europe/Warsaw'
+
+
+def test_no_data_unavailable_forbidden_and_empty_are_distinguished(tmp_path, dconn):  # 5
+    root, conn = dconn
+    ok = reports.build(conn, root, demo.PROJECT, 'daily', NOW)
+    assert ok['section_status']['blocked'] == 'EMPTY' and ok['section_status']['overdue'] == 'DATA'
+    a = reports.build(conn, root, demo.PROJECT, 'analytics', NOW)
+    assert a['section_status']['handoff_time_to_accept_days'] == 'NO_DATA'
+    denied = reports.build(conn, root, demo.PROJECT, 'daily', NOW, allowed=False)
+    assert denied['data_status'] == 'UNKNOWN' and denied['unknown_reason'] == 'FORBIDDEN' and denied['sections'] == {}
+    stale = reports.build(conn, root, demo.PROJECT, 'daily', datetime(2026, 12, 2, 12, 0, tzinfo=UTC))
+    assert stale['unknown_reason'] == 'SOURCE_STALE' and set(stale['section_status'].values()) == {'SOURCE_STALE'}
+    texts = {reason: reports.render(r, 'md') for reason, r in (('ok', ok), ('a', a), ('denied', denied), ('stale', stale))}
+    assert 'Brak pozycji' in texts['ok'] and 'Brak wiarygodnych danych' in texts['a']
+    assert 'Brak uprawnień' in texts['denied'] and 'Dane źródłowe nieaktualne' in texts['stale']
+
+
+def test_external_report_exposes_no_internal_identifiers_or_locators(tmp_path):  # 6
+    conn = connect(tmp_path / 'x.sqlite')
+    ingest_project(conn, FIXTURES, 'DEMO-A', date(2026, 11, 28), NOW)
+    for r in (reports.build(conn, FIXTURES, 'DEMO-A', 'external', NOW),
+              reports.build(conn, FIXTURES, 'DEMO-A', 'external', datetime(2026, 11, 30, 12, 0, tzinfo=UTC))):
+        text = json.dumps(r, ensure_ascii=False) + reports.render(r, 'md') + reports.render(r, 'html')
+        for leak in ('projects/', '.xlsx', 'sha256', 'task_id', 'source', 'A-00', 'locator', 'threshold', 'Tasks!'):
+            assert leak not in text, leak
+    conn.close()
+
+
+def test_same_day_reacceptance_with_new_decision_reference(tmp_path):  # 7 (P02.1 limitation)
+    from project_flow.store import current_state
+
+    def b(d):
+        d['Documents'][0][3:6] = ['B', 'APPROVED', '2026-11-28']
+        d['Tasks'][1][5] = 'DONE'
+        d['Handoffs'][0][6:11] = ['ACCEPTED', 'B', '2026-11-28', None, 'ACK-1']
+
+    def c(d):
+        d['Documents'][0][3:6] = ['C', 'APPROVED', '2026-11-28']
+
+    def back_to_b(d):
+        d['Documents'][0][3:6] = ['B', 'APPROVED', '2026-11-28']
+
+    def reaccept(d):
+        d['Handoffs'][0][10] = 'ACK-2'
+
+    root, conn = _scenario(tmp_path, [(8, None), (9, b), (10, c), (11, back_to_b)])
+    status = lambda: current_state(conn, demo.PROJECT, demo.SOURCE)[('HandoffState', 'H-01')]['status']
+    assert status() == 'READY'  # the old same-day acceptance is not restored
+    data = demo.base_data()
+    for m in (b, back_to_b, reaccept):
+        m(data)
+    demo.write_workbook(root / demo.SOURCE, data)
+    ingest_project(conn, root, demo.PROJECT, date(2026, 11, 28), datetime(2026, 11, 28, 12, 0, tzinfo=UTC))
+    assert status() == 'ACCEPTED'
+    conn.close()

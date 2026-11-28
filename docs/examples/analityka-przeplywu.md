@@ -1,9 +1,9 @@
 # Analityka przepływu informacji — DEMO-C
-Data raportu: 2026-11-28 (Europe/Warsaw); wygenerowano 2026-11-28 17:00 (2026-11-28T16:00:00Z); odbiorcy: wewnętrzni  
+Data raportu: 2026-11-28 (Europe/Warsaw); wygenerowano 2026-11-28 17:00; odbiorcy: wewnętrzni  
 Źródło projects/DEMO-C.xlsx: AVAILABLE; ostatnia poprawna walidacja: 2026-11-28  
 
 ## Czas od przekazania do akceptacji [dni]
-- UNKNOWN
+- **UNKNOWN — Brak wiarygodnych danych**
 
 ## Niepotwierdzone przekazania
 - 2
@@ -15,7 +15,7 @@ Data raportu: 2026-11-28 (Europe/Warsaw); wygenerowano 2026-11-28 17:00 (2026-11
 - 0
 
 ## Czas trwania blokad [h]
-- brak
+- Brak pozycji
 
 ## Zmiany wg działów (7 dni)
 - Automatyka: 2

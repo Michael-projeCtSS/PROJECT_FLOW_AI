@@ -15,13 +15,15 @@ from collections import Counter
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterator
+from zoneinfo import ZoneInfo
 
 from .core import registered
-from .store import StoreError, connect, current_public_facts, current_state
+from .store import StoreError, connect, current_public_facts, state_at, state_of_activation
 from .workflow import ROLES
 
 UNKNOWN = 'UNKNOWN'
 TIMEZONE = 'Europe/Warsaw'
+ZONE = ZoneInfo(TIMEZONE)  # tzdata package on Windows (requirements.lock.txt)
 DEFAULT_THRESHOLDS = {'handoff_ack_days': 1, 'decision_days': 2, 'risk_horizon_days': 7, 'source_max_age_days': 0}
 TITLES = {'daily': 'Raport dzienny kierownika projektu', 'department': 'Raport działu',
           'weekly': 'Raport tygodniowy projektu', 'analytics': 'Analityka przepływu informacji',
@@ -58,19 +60,11 @@ DATE_ORDER = {'OVERDUE': 0, 'TODAY': 1, 'FUTURE': 2, 'UNKNOWN': 3}
 
 # --- time ---
 
-def _last_sunday(year: int, month: int) -> date:
-    last = date(year, month, 31)
-    return last - timedelta(days=(last.weekday() + 1) % 7)
-
-
 def warsaw(moment: datetime) -> datetime:
-    """Europe/Warsaw: CET (+1), CEST (+2) from the last Sunday of March to the last Sunday of October, 01:00 UTC."""
+    """Presentation time in Europe/Warsaw (standard zoneinfo)."""
     if moment.tzinfo is None or moment.utcoffset() is None:
         raise ValueError('clock must be timezone-aware')
-    u = moment.astimezone(timezone.utc)
-    summer = (datetime.combine(_last_sunday(u.year, 3), time(1), timezone.utc) <= u
-              < datetime.combine(_last_sunday(u.year, 10), time(1), timezone.utc))
-    return u.astimezone(timezone(timedelta(hours=2 if summer else 1)))
+    return moment.astimezone(ZONE)
 
 
 def _utc(moment: datetime) -> str:
@@ -86,11 +80,7 @@ def _local(stamp: str) -> str:
 
 
 def _day_start_utc(day: date) -> str:
-    for hours in (1, 2):
-        candidate = datetime.combine(day, time(0), timezone.utc) - timedelta(hours=hours)
-        if warsaw(candidate).time() == time(0):
-            return _utc(candidate)
-    raise ValueError('no local midnight')  # pragma: no cover
+    return _utc(datetime.combine(day, time(0), ZONE))
 
 
 def date_class(due: str | None, today: date) -> str:
@@ -111,6 +101,7 @@ class _Ctx:
                  thresholds: dict, departments: list[str] | None, role: str | None):
         self.conn, self.project_id, self.state, self.today, self.now = conn, project_id, state, today, now
         self.t, self.depts, self.role = thresholds, set(departments or ()), role
+        self._history: dict[int, dict] = {}
 
     def of(self, kind: str) -> dict[str, dict[str, str]]:
         return {k: f for (kd, k), f in self.state.items() if kd == kind}
@@ -145,11 +136,21 @@ class _Ctx:
 
     def events(self, start_day: date, types: tuple[str, ...] | None = None) -> list[dict]:
         rows = self.conn.execute(
-            'SELECT event_type, entity_kind, entity_key, field, old_value, new_value, created_at FROM change_events '
+            'SELECT event_type, entity_kind, entity_key, field, old_value, new_value, created_at, activation_id FROM change_events '
             'WHERE project_id = ? AND created_at >= ? AND created_at <= ? ORDER BY id',
             (self.project_id, _day_start_utc(start_day), _utc(self.now))).fetchall()
-        keys = ('event_type', 'entity_kind', 'entity_key', 'field', 'old', 'new', 'created_at')
+        keys = ('event_type', 'entity_kind', 'entity_key', 'field', 'old', 'new', 'created_at', 'activation_id')
         return [dict(zip(keys, r)) for r in rows if types is None or r[0] in types]
+
+    def task_at(self, event: dict) -> dict[str, Any]:
+        """Task attributes as recorded in the snapshot of the event's activation (not today's values)."""
+        if not event.get('activation_id'):
+            return {'task_id': event['entity_key'], 'title': UNKNOWN, 'department': UNKNOWN, 'status': UNKNOWN}
+        if event['activation_id'] not in self._history:
+            self._history[event['activation_id']] = state_of_activation(self.conn, event['activation_id'])
+        t = self._history[event['activation_id']].get(('Task', event['entity_key']), {})
+        return {'task_id': event['entity_key'], 'title': t.get('title', UNKNOWN), 'department': t.get('department', UNKNOWN),
+                'status': t.get('status', UNKNOWN), 'due_date': t.get('due_date') or None}
 
     def decisions(self) -> list[dict]:
         items = [{'id': cid, 'kind': 'CHANGE_PROPOSED', 'title': c.get('title', ''), 'department': c.get('department', ''),
@@ -257,7 +258,7 @@ def _weekly(c: _Ctx) -> dict:
     start = c.today - timedelta(days=6)
     open_tasks = c.open_tasks()
     horizon = (c.today + timedelta(days=c.t['risk_horizon_days'])).isoformat()
-    done = [{**c.task(e['entity_key']), 'completed_at_local': _local(e['created_at'])}
+    done = [{**c.task_at(e), 'completed_at_local': _local(e['created_at'])}
             for e in c.events(start, ('TASK_STATUS_CHANGED',)) if e['new'] == 'DONE']
     issues = [{'kind': 'OVERDUE', 'id': t['task_id'], 'detail': t['due_date']} for t in open_tasks if t['date_class'] == 'OVERDUE']
     issues += [{'kind': 'BLOCKED', 'id': t['task_id'], 'detail': t['waiting_on']} for t in open_tasks
@@ -268,7 +269,7 @@ def _weekly(c: _Ctx) -> dict:
                for e in c.events(start, ('SOURCE_UNAVAILABLE',))]
     return {
         'completed_tasks': done,
-        'new_tasks': [{**c.task(e['entity_key']), 'added_at_local': _local(e['created_at'])}
+        'new_tasks': [{**c.task_at(e), 'added_at_local': _local(e['created_at'])}
                       for e in c.events(start, ('TASK_ADDED',))],
         'project_changes': [{'change_id': cid, 'title': ch.get('title', ''), 'department': ch.get('department', ''),
                              'status': ch.get('status'), 'affected_task_ids': ch.get('affected_task_ids') or None}
@@ -292,9 +293,10 @@ def _analytics(c: _Ctx) -> dict:
     durations = []
     for tid in sorted(t for t, f in tasks.items() if f.get('status') == 'BLOCKED'):
         last = c.conn.execute("SELECT new_value, created_at FROM change_events WHERE project_id = ? AND entity_kind = 'Task' "
-                              "AND entity_key = ? AND event_type = 'TASK_STATUS_CHANGED' ORDER BY id DESC LIMIT 1",
-                              (c.project_id, tid)).fetchone()
+                              "AND entity_key = ? AND event_type = 'TASK_STATUS_CHANGED' AND created_at <= ? "
+                              "ORDER BY id DESC LIMIT 1", (c.project_id, tid, _utc(c.now))).fetchone()
         hours = round((c.now - _parse_utc(last[1])).total_seconds() / 3600, 1) if last and last[0] == 'BLOCKED' else UNKNOWN
+        hours = UNKNOWN if hours != UNKNOWN and hours < 0 else hours
         durations.append({'task_id': tid, 'hours': hours})
     pairs: dict[str, dict[str, list[int]]] = {}
     for _, h in hs:
@@ -323,12 +325,12 @@ BUILDERS = {'daily': _daily, 'department': _department, 'weekly': _weekly, 'anal
 def _external(conn: sqlite3.Connection, project: dict, today: date) -> dict:
     """Customer-facing: only approved public facts of the current snapshot validated for today."""
     try:
-        _, sha, facts = current_public_facts(conn, project['project_id'], project['workbook'], today)
+        _, _, facts = current_public_facts(conn, project['project_id'], project['workbook'], today)
     except StoreError as exc:
         return {'status': 'UNAVAILABLE', 'reason': exc.code, 'facts': []}
-    return {'status': 'AVAILABLE', 'snapshot_sha256': sha,
-            'facts': [{'task_id': f.task_id, 'summary': f.summary, 'status': f.status, 'approved_due_date': f.due,
-                       'business_updated_at': f.updated_at} for f in facts]}
+    # No internal identifiers, file paths, hashes, locators or thresholds leave the organisation.
+    return {'status': 'AVAILABLE', 'data_as_of': today.isoformat(),
+            'facts': [{'summary': f.summary, 'status': f.status, 'approved_due_date': f.due} for f in facts]}
 
 
 def _thresholds(cfg: dict, override: dict | None) -> dict:
@@ -338,9 +340,9 @@ def _thresholds(cfg: dict, override: dict | None) -> dict:
     return t
 
 
-def _source(conn: sqlite3.Connection, project_id: str, source_id: str, today: date, max_age: int) -> dict:
+def _source(conn: sqlite3.Connection, project_id: str, source_id: str, today: date, max_age: int, moment: str) -> dict:
     rows = conn.execute('SELECT outcome, as_of, checked_at, error_code FROM source_checks WHERE project_id = ? '
-                        'AND source_id = ? ORDER BY id DESC', (project_id, source_id)).fetchall()
+                        'AND source_id = ? AND checked_at <= ? ORDER BY id DESC', (project_id, source_id, moment)).fetchall()
     last_ok = next((r for r in rows if r[0] != 'FAILED'), None)
     out = {'source_id': source_id, 'status': 'AVAILABLE', 'error_code': None,
            'last_checked_utc': rows[0][2] if rows else None, 'last_valid_as_of': last_ok[1] if last_ok else None}
@@ -353,8 +355,18 @@ def _source(conn: sqlite3.Connection, project_id: str, source_id: str, today: da
     return out
 
 
+REASONS = {'UNAVAILABLE': 'SOURCE_UNAVAILABLE', 'STALE': 'SOURCE_STALE', 'NOT_INGESTED': 'SOURCE_NOT_INGESTED'}
+
+
+def _section_status(value: Any) -> str:
+    if value == UNKNOWN:
+        return 'NO_DATA'
+    return 'EMPTY' if isinstance(value, (list, dict)) and not value else 'DATA'
+
+
 def build(conn: sqlite3.Connection, root: Path, project_id: str, report_type: str, now: datetime,
-          role: str | None = None, thresholds: dict | None = None) -> dict:
+          role: str | None = None, thresholds: dict | None = None, allowed: bool = True) -> dict:
+    """allowed=False (decided by the caller's ACL) yields an explicit FORBIDDEN report without reading data."""
     if report_type not in TITLES:
         raise ValueError('UNKNOWN_REPORT_TYPE')
     matches = registered(root, project_id)
@@ -365,26 +377,35 @@ def build(conn: sqlite3.Connection, root: Path, project_id: str, report_type: st
     t = _thresholds(cfg, thresholds)
     local = warsaw(now)
     today = local.date()
-    src = _source(conn, project_id, project['workbook'], today, t['source_max_age_days'])
+    if report_type == 'external' and allowed:
+        return {'report_type': report_type, 'title': TITLES[report_type], 'project_id': project_id, 'audience': 'external',
+                'generated_at_local': local.strftime('%Y-%m-%d %H:%M'), 'report_date_local': today.isoformat(),
+                'timezone': TIMEZONE, **_external(conn, project, today)}
+    src = _source(conn, project_id, project['workbook'], today, t['source_max_age_days'], _utc(now))
     report: dict[str, Any] = {
         'report_type': report_type, 'title': TITLES[report_type], 'project_id': project_id,
         'audience': 'external' if report_type == 'external' else 'internal',
         'generated_at_utc': _utc(now), 'generated_at_local': local.strftime('%Y-%m-%d %H:%M'),
         'report_date_local': today.isoformat(), 'timezone': TIMEZONE, 'sources': [src]}
-    if report_type == 'external':
-        return {**report, **_external(conn, project, today)}
+    if not allowed:
+        return {**report, 'sources': [], 'data_status': UNKNOWN, 'unknown_reason': 'FORBIDDEN', 'sections': {},
+                'section_status': {}}
     departments = None
     if report_type == 'department':
         if role not in ROLES:
             raise ValueError('UNKNOWN_ROLE')
         departments = sorted(d for d, r in cfg.get('departments', {}).items() if r == role)
         report.update(title=f"{TITLES['department']} — {role}", role=role, departments=departments)
-    state = current_state(conn, project_id, project['workbook']) if src['status'] == 'AVAILABLE' else None
+    state = state_at(conn, project_id, project['workbook'], _utc(now)) if src['status'] == 'AVAILABLE' else None
     report['thresholds'] = t
     if state is None:
-        return {**report, 'data_status': UNKNOWN, 'sections': {name: None for name in SECTIONS[report_type]}}
-    ctx = _Ctx(conn, project_id, state, today, now, t, departments, role)
-    return {**report, 'data_status': 'AVAILABLE', 'sections': BUILDERS[report_type](ctx)}
+        reason = REASONS.get(src['status'], 'SOURCE_UNAVAILABLE')
+        return {**report, 'data_status': UNKNOWN, 'unknown_reason': reason,
+                'sections': {name: None for name in SECTIONS[report_type]},
+                'section_status': {name: reason for name in SECTIONS[report_type]}}
+    sections = BUILDERS[report_type](_Ctx(conn, project_id, state, today, now, t, departments, role))
+    return {**report, 'data_status': 'AVAILABLE', 'unknown_reason': None, 'sections': sections,
+            'section_status': {name: _section_status(value) for name, value in sections.items()}}
 
 
 # --- rendering (Markdown for people, HTML as a future e-mail template; text only, no links) ---
@@ -398,28 +419,40 @@ def _fmt(value: Any) -> str:
     return str(value)
 
 
+MESSAGES = {'SOURCE_UNAVAILABLE': 'UNKNOWN — Źródło danych niedostępne; starsze dane nie są prezentowane jako aktualne',
+            'SOURCE_STALE': 'UNKNOWN — Dane źródłowe nieaktualne dla daty raportu',
+            'SOURCE_NOT_INGESTED': 'UNKNOWN — Źródło nie zostało jeszcze wczytane',
+            'FORBIDDEN': 'Brak uprawnień do tego raportu', 'EMPTY': 'Brak pozycji',
+            'NO_DATA': 'UNKNOWN — Brak wiarygodnych danych'}
+
+
 def _blocks(r: dict) -> Iterator[tuple[str, str]]:
     yield 'h1', f"{r['title']} — {r['project_id']}"
-    yield 'meta', (f"Data raportu: {r['report_date_local']} ({r['timezone']}); wygenerowano {r['generated_at_local']} "
-                   f"({r['generated_at_utc']}); odbiorcy: {'wewnętrzni' if r['audience'] == 'internal' else 'zewnętrzni'}")
-    for s in r['sources']:
-        yield 'meta', (f"Źródło {s['source_id']}: {s['status']}" + (f" ({s['error_code']})" if s.get('error_code') else '')
-                       + f"; ostatnia poprawna walidacja: {s['last_valid_as_of'] or UNKNOWN}")
+    yield 'meta', (f"Data raportu: {r['report_date_local']} ({r['timezone']}); wygenerowano {r['generated_at_local']}"
+                   f"; odbiorcy: {'wewnętrzni' if r['audience'] == 'internal' else 'zewnętrzni'}")
     if r['report_type'] == 'external':
         yield 'h2', 'Zatwierdzone informacje'
         if r['status'] != 'AVAILABLE':
-            yield 'unknown', f"UNKNOWN — {r['reason']}"
+            yield 'unknown', 'UNKNOWN — Brak aktualnych zatwierdzonych informacji'
         for f in r['facts']:
             yield 'item', _fmt(f)
         return
+    for s in r['sources']:
+        yield 'meta', (f"Źródło {s['source_id']}: {s['status']}" + (f" ({s['error_code']})" if s.get('error_code') else '')
+                       + f"; ostatnia poprawna walidacja: {s['last_valid_as_of'] or UNKNOWN}")
+    if r.get('unknown_reason') == 'FORBIDDEN':
+        yield 'h2', 'Dostęp'
+        yield 'unknown', MESSAGES['FORBIDDEN']
+        return
     for name, value in r['sections'].items():
         yield 'h2', SECTION_TITLES.get(name, name)
-        if value is None:
-            yield 'unknown', 'UNKNOWN — brak aktualnych danych źródłowych'
+        status = r['section_status'][name]
+        if value is None or status in ('NO_DATA', 'EMPTY'):
+            yield ('unknown' if status != 'EMPTY' else 'empty'), MESSAGES.get(status, MESSAGES['SOURCE_UNAVAILABLE'])
         elif isinstance(value, list):
-            yield from (('item', _fmt(v)) for v in value) if value else [('empty', 'brak')]
+            yield from (('item', _fmt(v)) for v in value)
         elif isinstance(value, dict):
-            yield from (('item', f'{k}: {_fmt(v)}') for k, v in value.items()) if value else [('empty', 'brak')]
+            yield from (('item', f'{k}: {_fmt(v)}') for k, v in value.items())
         else:
             yield 'item', str(value)
 
