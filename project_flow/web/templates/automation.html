@@ -1,0 +1,19 @@
+{% extends 'base.html' %}{% from '_ui.html' import icon, badge, empty, page_head %}
+{% block title %}Reguły automatyzacji{% endblock %}
+{% block content %}
+{% call page_head('Reguły automatyzacji', (('Administracja', '/admin'), ('Reguły automatyzacji', '')), 'Reguły są danymi, nie kodem: zdarzenie, warunki, zakres, odbiorcy logiczni, priorytet, planowana akcja i eskalacja. Każda zmiana tworzy nową wersję.') %}
+  <a class="btn" href="/admin/automation/simulate">{{ icon('chart', 'i-sm') }}Symulator</a>
+  <a class="btn btn-primary" href="/admin/automation/new">{{ icon('spark', 'i-sm') }}Nowa reguła</a>
+{% endcall %}
+{% if message %}<div class="banner info" role="status">{{ icon('check') }}<div><strong>{{ message }}</strong></div></div>{% endif %}
+<div class="banner warn" role="note">{{ icon('info') }}<div><strong>Edytor i symulator — bez aktywacji w silniku</strong><p>Wersja „zatwierdzona do aktywacji” zostanie włączona do routingu dopiero z cyklem akceptacji (P05) i harmonogramem powiadomień (P09). Obecne powiadomienia wynikają wyłącznie z konfiguracji workflow projektu. Żadna reguła nie wysyła wiadomości, nie wykonuje poleceń, nie łączy się z adresami URL i nie zmienia sterowników PLC.</p></div></div>
+<div class="card">
+  {% if rules %}<div class="table-wrap"><table class="table"><thead><tr><th>Reguła</th><th>Zdarzenie</th><th>Zakres</th><th>Akcja</th><th>Wersje</th><th>Do aktywacji</th><th></th></tr></thead>
+    <tbody>{% for r in rules %}<tr><td><div class="cell-title"><strong>{{ r.name }}</strong><span>{{ r.rule_key }} · v{{ r.version }} · {{ r.created_by }}</span></div></td>
+      <td><code>{{ r.event_type }}</code></td><td>{{ r.project_id or 'cała organizacja' }}{% if r.definition.departments %}<div class="faint">{{ r.definition.departments|join(', ') }}</div>{% endif %}</td>
+      <td>{{ actions[r.definition.action] }}</td><td>{{ r.versions }}</td>
+      <td>{% if r.status == 'RETIRED' %}<span class="badge neutral">wycofana</span>{% elif r.approved %}<span class="badge ok">v{{ r.approved }}</span>{% else %}<span class="badge info">szkic</span>{% endif %}</td>
+      <td class="u-right"><a class="btn" href="/admin/automation/{{ r.rule_key }}">Edytuj</a></td></tr>{% endfor %}</tbody></table></div>
+  {% else %}{{ empty('Brak reguł', 'Utwórz pierwszą regułę i sprawdź ją w symulatorze na zdarzeniach projektu.', 'spark') }}{% endif %}
+</div>
+{% endblock %}

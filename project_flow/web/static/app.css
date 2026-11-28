@@ -332,3 +332,4 @@ dialog .actions { justify-content: flex-end; }
 .pf-steps li.done { color: var(--ok); background: var(--ok-bg); border-color: transparent; }
 .pf-steps li[aria-current="step"] { color: var(--accent-text); background: var(--accent-soft); border-color: transparent; }
 .pf-card-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); }
+.span-3 { grid-column: 1 / -1; }

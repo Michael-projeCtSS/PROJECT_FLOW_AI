@@ -1,0 +1,154 @@
+"""Automate Foundation web views: rule editor (versions, approval for activation) and simulator. Admin only, CSRF on
+every POST. The simulator shows event identifiers and logical recipients, not cell values (old/new values are used
+only to evaluate conditions on the server)."""
+from __future__ import annotations
+
+import re
+from urllib.parse import quote
+
+from fastapi import Request
+from fastapi.responses import RedirectResponse
+
+from .. import automate, connect, control, reports
+from ..workflow import EVENT_TYPES, PRIORITIES, ROLES, SELECTORS, Event
+from . import data
+
+CONDITION_ROWS = 5
+
+
+def install(app, cfg, dbs, user_of, render, read_form, one, admin_of) -> None:
+    def form_rule(form: dict) -> dict:
+        return {'name': one(form, 'name'), 'project_id': one(form, 'project_id'), 'event_type': one(form, 'event_type'),
+                'conditions': [{'field': one(form, f'cond_field_{i}'), 'op': one(form, f'cond_op_{i}', 'eq'),
+                                'value': one(form, f'cond_value_{i}')} for i in range(CONDITION_ROWS)],
+                'departments': form.get('departments', []), 'recipients': form.get('recipients', []),
+                'priority': one(form, 'priority', 'NORMAL'), 'action': one(form, 'action'),
+                'escalation_hours': one(form, 'escalation_hours'), 'escalation_to': form.get('escalation_to', [])}
+
+    def editor(request, aconn, values: dict, rule_key: str | None = None, error: str = '', history=None):
+        return render(request, 'automation_rule.html', {
+            'active': 'admin-automation', 'values': values, 'rule_key': rule_key, 'error': error, 'history': history or [],
+            'projects': [p for p in control.projects(aconn) if p['status'] != 'ARCHIVED'],
+            'departments': control.departments(aconn, active_only=True), 'event_types': sorted(EVENT_TYPES),
+            'roles': ROLES, 'selectors': SELECTORS, 'priorities': PRIORITIES, 'actions': automate.ACTIONS,
+            'operators': automate.OPERATORS, 'fields': automate.EVENT_FIELDS, 'rows': range(CONDITION_ROWS)},
+            400 if error else 200)
+
+    def values_of(rule: dict) -> dict:
+        d = rule['definition']
+        return {'name': rule['name'], 'project_id': rule['project_id'] or '', 'event_type': rule['event_type'],
+                'conditions': d['conditions'], 'departments': d['departments'], 'recipients': d['recipients'],
+                'priority': d['priority'], 'action': d['action'],
+                'escalation_hours': str(d['escalation']['after_hours']) if d['escalation'] else '',
+                'escalation_to': d['escalation']['to'] if d['escalation'] else []}
+
+    @app.get('/admin/automation')
+    def automation(request: Request, done: str = ''):
+        message = 'Zmieniono status wersji.' if done == 'status' else (f'Zapisano wersję {done}.' if re.fullmatch(r'v\d{1,4}', done) else '')
+        with dbs() as (_, aconn):
+            admin_of(request, aconn)
+            return render(request, 'automation.html', {'active': 'admin-automation', 'rules': automate.rules(aconn),
+                                                       'actions': automate.ACTIONS, 'message': message})
+
+    @app.get('/admin/automation/new')
+    def automation_new(request: Request):
+        with dbs() as (_, aconn):
+            admin_of(request, aconn)
+            return editor(request, aconn, {'priority': 'NORMAL', 'action': 'INTERNAL_NOTIFICATION', 'conditions': []})
+
+    @app.post('/admin/automation')
+    async def automation_create(request: Request):
+        with dbs() as (_, aconn):
+            actor = admin_of(request, aconn)
+            form = await read_form(request, actor)
+            values = form_rule(form)
+            try:
+                key, _ = automate.save(aconn, actor, values)
+            except automate.AutomateError as exc:
+                return editor(request, aconn, values, error=str(exc))
+        return RedirectResponse(f'/admin/automation/{quote(key)}', status_code=303)
+
+    @app.get('/admin/automation/simulate')
+    def simulate_form(request: Request):
+        with dbs() as (_, aconn):
+            admin_of(request, aconn)
+            return simulator(request, aconn, {'source': 'history', 'limit': '50'})
+
+    def simulator(request, aconn, values: dict, results=None, error: str = '', status: int = 200):
+        return render(request, 'automation_simulate.html', {
+            'active': 'admin-automation', 'values': values, 'results': results, 'error': error,
+            'projects': [p for p in control.projects(aconn) if p['status'] != 'ARCHIVED'],
+            'rules': [r for r in automate.rules(aconn) if r['status'] != 'RETIRED'], 'event_types': sorted(EVENT_TYPES)},
+            400 if error else status)
+
+    @app.post('/admin/automation/simulate')
+    async def simulate_run(request: Request):
+        with dbs() as (dconn, aconn):
+            actor = admin_of(request, aconn)
+            form = await read_form(request, actor)
+            values = {k: one(form, k) for k in ('project_id', 'rule', 'source', 'limit', 'event_type', 'entity_kind',
+                                                'entity_key', 'field', 'old', 'new')}
+            try:
+                return simulator(request, aconn, values, run_simulation(dconn, aconn, values))
+            except automate.AutomateError as exc:
+                return simulator(request, aconn, values, error=str(exc))
+
+    def run_simulation(dconn, aconn, values: dict) -> dict:
+        pid = values['project_id']
+        entry = next((e for e in data.registry_projects(cfg.root) if e['project_id'] == pid), None)
+        if entry is None:
+            raise automate.AutomateError('Wybierz aktywny projekt.')
+        if values['rule']:
+            key, _, version = values['rule'].partition(':')
+            candidates = [automate.rule_version(aconn, key, int(version) if version.isdigit() else -1)]
+        else:  # all non-retired rules: the approved version where one exists, otherwise the latest
+            candidates = []
+            for r in automate.rules(aconn):
+                if r['status'] == 'RETIRED':
+                    continue
+                candidates.append(automate.rule_version(aconn, r['rule_key'], r['approved'] or r['version']))
+        now = cfg.clock()
+        moment = reports.utc_text(now)
+        look = connect.consolidated_state(dconn, entry, moment)[0] or {}
+        if values['source'] == 'test':
+            if values['event_type'] not in EVENT_TYPES:
+                raise automate.AutomateError('Zdarzenie testowe: wybierz typ zdarzenia.')
+            fields = {k: values[k].strip()[:120] for k in ('entity_kind', 'entity_key', 'field', 'old', 'new')}
+            events = [Event(values['event_type'], fields['entity_kind'] or 'Task', fields['entity_key'], fields['field'],
+                            fields['old'], fields['new'])]
+        else:
+            limit = int(values['limit']) if values['limit'].isdigit() else 50
+            events = automate.history_events(dconn, pid, moment, limit)
+        results = automate.simulate(candidates, events, look, entry.get('workflow') or {}, pid)
+        return {'items': results, 'events': len(events), 'matched': sum(1 for r in results if r['rules']),
+                'rules': [f"{c['rule_key']} v{c['version']}" for c in candidates], 'state_available': bool(look)}
+
+    @app.get('/admin/automation/{rule_key}')
+    def automation_rule(request: Request, rule_key: str):
+        with dbs() as (_, aconn):
+            admin_of(request, aconn)
+            history = automate.versions(aconn, rule_key[:20])
+            if not history:
+                raise control.ControlError('Nie znaleziono reguły.')
+            return editor(request, aconn, values_of(history[0]), rule_key=history[0]['rule_key'], history=history)
+
+    @app.post('/admin/automation/{rule_key}')
+    async def automation_update(request: Request, rule_key: str):
+        with dbs() as (_, aconn):
+            actor = admin_of(request, aconn)
+            form = await read_form(request, actor)
+            history = automate.versions(aconn, rule_key[:20])
+            if not history:
+                raise control.ControlError('Nie znaleziono reguły.')
+            try:
+                if one(form, 'status'):
+                    version = one(form, 'version')
+                    automate.set_status(aconn, actor, history[0]['rule_key'], int(version) if version.isdigit() else -1, one(form, 'status'))
+                    done = 'status'
+                else:
+                    _, version = automate.save(aconn, actor, form_rule(form), history[0]['rule_key'])
+                    done = f'v{version}'
+            except automate.AutomateError as exc:
+                return editor(request, aconn, form_rule(form) if not one(form, 'status') else values_of(history[0]),
+                              rule_key=history[0]['rule_key'], error=str(exc), history=history)
+        return RedirectResponse(f'/admin/automation?done={done}', status_code=303)

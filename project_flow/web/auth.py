@@ -101,7 +101,21 @@ CREATE TABLE import_previews (
   used INTEGER NOT NULL DEFAULT 0 CHECK (used IN (0, 1))
 ) STRICT;
 """
-MIGRATIONS = (SCHEMA_V2, SCHEMA_V3)  # v1 = SCHEMA (created with IF NOT EXISTS, also covers pre-versioned P04 databases)
+# v4 (Sprint 05 Automate): versioned automation rules (data only); a version's definition is immutable.
+SCHEMA_V4 = """
+CREATE TABLE automation_rules (
+  id INTEGER PRIMARY KEY, rule_key TEXT NOT NULL, version INTEGER NOT NULL, name TEXT NOT NULL,
+  project_id TEXT REFERENCES projects(project_id), event_type TEXT NOT NULL,
+  definition_json TEXT NOT NULL CHECK (json_valid(definition_json)),
+  status TEXT NOT NULL DEFAULT 'DRAFT' CHECK (status IN ('DRAFT', 'APPROVED', 'RETIRED')),
+  created_at TEXT NOT NULL, created_by TEXT NOT NULL, UNIQUE (rule_key, version)
+) STRICT;
+CREATE UNIQUE INDEX automation_rules_approved ON automation_rules(rule_key) WHERE status = 'APPROVED';
+CREATE TRIGGER automation_rules_immutable BEFORE UPDATE OF rule_key, version, name, project_id, event_type, definition_json,
+  created_at, created_by ON automation_rules BEGIN SELECT RAISE(ABORT, 'IMMUTABLE_VERSION'); END;
+CREATE TRIGGER automation_rules_no_delete BEFORE DELETE ON automation_rules BEGIN SELECT RAISE(ABORT, 'APPEND_ONLY'); END;
+"""
+MIGRATIONS = (SCHEMA_V2, SCHEMA_V3, SCHEMA_V4)  # v1 = SCHEMA (created with IF NOT EXISTS, also covers pre-versioned P04 databases)
 
 
 def connect(path: Path) -> sqlite3.Connection:

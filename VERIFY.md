@@ -1,5 +1,11 @@
 # Raport weryfikacyjny
 
+## 2026-11-28 — Sprint 05 / Automate Foundation
+
+Testy (`tests/test_automate.py`, 26): 13 przypadków odrzucenia reguły spoza zamkniętego słownika (zdarzenie, akcje `SMTP_SEND`/`CALL_URL`, adres e-mail jako odbiorca, pole `__import__(...)`, operator `regex`, zbyt długa lub pusta wartość, eskalacja, nieznany dział lub projekt, powiadomienie bez odbiorców); tylko ADMIN, wersje niezmienne (`IMMUTABLE_VERSION`), brak usuwania (`APPEND_ONLY`), jedna wersja zatwierdzona do aktywacji, audyt; 8 przypadków ewaluacji warunków; symulacja: odbiorcy z `workflow.route` (selektor `impacted` → Montaż), porównanie z obecnym routingiem, eskalacja, zakres działów i projektu; test statyczny: brak importów `subprocess/os/smtplib/urllib/http/socket/requests/httpx/importlib` i wywołań `eval/exec/compile/__import__`; web: 403 dla kierownika, CSRF, zapis wersji, błąd walidacji 400, symulacja historii i zdarzenia testowego bez zmiany liczby zdarzeń i powiadomień.
+
+Wynik: `python -X warn_default_encoding -m pytest -q` → **289 passed**, 1 ostrzeżenie (Starlette/httpx). Uzasadniona zmiana asercji: wersja schematu kontrolnego 4 w teście migracji.
+
 ## 2026-11-28 — Sprint 05 / Connect + DEMO-D
 
 Kryteria z `docs/CONNECT.md`:
