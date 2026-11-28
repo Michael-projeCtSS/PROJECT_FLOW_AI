@@ -1,0 +1,25 @@
+{% extends 'base.html' %}{% from '_ui.html' import icon, badge, empty, page_head %}
+{% block title %}Projekty{% endblock %}
+{% block content %}
+{{ page_head('Projekty', (('Organizacja', ''), ('Projekty', '')), 'Projekty, do których masz dostęp, i stan ich źródeł danych.') }}
+<div class="card" data-table>
+  <div class="toolbar">
+    <input class="input grow" type="search" data-filter="text" placeholder="Filtruj projekty…" aria-label="Filtruj projekty">
+    <select class="input" data-filter="source" aria-label="Stan źródła"><option value="">Każdy stan źródła</option>{% for s in ('AVAILABLE', 'STALE', 'UNAVAILABLE', 'NOT_INGESTED') %}<option value="{{ s }}">{{ s|label }}</option>{% endfor %}</select>
+  </div>
+  <div class="table-wrap"><table class="table">
+    <thead><tr><th data-sort>Projekt</th><th data-sort>Twoja rola</th><th data-sort>Źródło danych</th><th data-sort>Otwarte zadania</th><th data-sort>Blokady</th><th></th></tr></thead>
+    <tbody>{% for r in rows %}
+      <tr data-source="{{ r.source.status }}">
+        <td><div class="cell-title"><strong>{{ r.project_id }}</strong><span>{{ 'Workflow skonfigurowany' if r.workflow else 'Bez konfiguracji workflow' }}</span></div></td>
+        <td>{{ r.role|label if r.role else '—' }}</td>
+        <td>{{ badge(r.source.status) }}<div class="faint">walidacja: {{ r.source.last_valid_as_of or 'brak' }}</div></td>
+        <td data-value="{{ r.open if r.open is not none else -1 }}">{{ r.open if r.open is not none else '—' }}</td>
+        <td data-value="{{ r.blocked if r.blocked is not none else -1 }}">{% if r.blocked %}<span class="badge danger">{{ r.blocked }}</span>{% else %}{{ r.blocked if r.blocked is not none else '—' }}{% endif %}</td>
+        <td class="u-right">{% if r.link %}<a class="btn" href="/p/{{ r.project_id }}/dashboard">Otwórz {{ icon('arrow', 'i-sm') }}</a>{% else %}<span class="faint" data-tip="Administrator widzi stan źródeł, ale nie dane biznesowe projektu">{{ icon('lock', 'i-sm') }} bez dostępu do danych</span>{% endif %}</td>
+      </tr>{% endfor %}
+    </tbody></table>
+    <div data-empty {% if rows %}hidden{% endif %}>{{ empty('Brak projektów', 'Poproś administratora o przypisanie do projektu.', 'grid') }}</div>
+  </div>
+</div>
+{% endblock %}

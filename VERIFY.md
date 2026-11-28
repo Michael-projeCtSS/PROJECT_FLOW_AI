@@ -1,5 +1,15 @@
 # Raport weryfikacyjny
 
+## 2026-11-28 — Sprint 04 / P04: aplikacja WWW (PR #5)
+
+**Testy (`tests/test_web.py`, 24):** logowanie wymagane (303 → /login; API 401), CSRF logowania i wylogowania (403), błędne hasło (401, komunikat po polsku), ciasteczko HttpOnly + SameSite=Strict, hasła wyłącznie jako `scrypt$…` (brak hasła w pliku bazy), podmieniona sesja odrzucona, wszystkie 8 widoków projektu + projekty/ustawienia/Mail Center/Approvals/wyszukiwanie dla 4 ról, pulpity zależne od roli (kierownik/automatyk/zakupy/montaż), dział widzi tylko swoje i powiązane zadania, cudzy i nieistniejący projekt = 403 (bez enumeracji), rola nie do zmiany przez URL (`role`, `user_id`, raporty kierownika = 403), administrator: konfiguracja bez danych projektu, wyszukiwanie z ACL, API diagramu z backendu, niedostępne źródło bez starych danych, XSS z Excela escapowany, brak tras wysyłki/akceptacji (404/405), nagłówki (CSP bez `unsafe-inline`, X-Frame-Options, nosniff, no-store), brak dostępu do bazy/runtime/private/fixtures/docs/openapi przez HTTP, zły nagłówek Host = 400, domyślny bind 127.0.0.1, eksport MD/JSON, brak atrybutów `style`, skryptów inline i `innerHTML`.
+
+**Wynik:** `python -X warn_default_encoding -m pytest -q` → **197 passed**, 1 ostrzeżenie (Starlette: klient testowy na `httpx` oznaczony jako przestarzały; zmiana pakietu odłożona — wymaga weryfikacji nowego pakietu).
+
+**Kontrola wizualna (przeglądarka wbudowana, uruchomiona aplikacja `python -m project_flow.web --demo`):** logowanie; pulpit kierownika 1366×768 (jasny i ciemny); Information Flow (interakcja: wybór działu, panel szczegółów); dokumentacja; raporty (tygodniowy, działowy); mobile 375×812 (pulpit, menu). Znalezione i poprawione: nieczytelny poziomy układ diagramu, style inline blokowane przez CSP (kolory awatarów, strzałek, odstępy), surowe kody zamiast etykiet, ikona motywu, zawijanie pigułki statusu, menu mobilne, przepełnione zakładki raportów, etykieta statusu przekazania, domyślny projekt. Nie wykonano: zrzutów wszystkich widoków w obu motywach i na tablecie, testu czytnika ekranu, pomiaru kontrastu.
+
+**Zależności:** `fastapi 0.165.0`, `starlette 1.10.0`, `jinja2 3.1.6`, `uvicorn 0.55.0`, `httpx 0.29.0` (testy), `tzdata 2026.6`; lock z hashami wszystkich kół cp312 dla pakietów binarnych (`pydantic-core`, `markupsafe`) — sprawdzone pobraniem kół manylinux z weryfikacją hashy i czystą instalacją Windows. Font Inter 4.1 (OFL) z oficjalnego wydania.
+
 ## 2026-11-28 — Sprint 04 / P03.1 (PR #4)
 
 | # | Problem | Test reprodukujący (przed poprawką) | Poprawka |

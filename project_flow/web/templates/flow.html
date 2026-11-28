@@ -1,0 +1,62 @@
+{% extends 'base.html' %}{% from '_ui.html' import icon, empty, source_banner, page_head, badge %}
+{% block title %}Information Flow{% endblock %}
+{% block content %}
+{{ page_head('Information Flow', ((access.project_id, '/p/' ~ access.project_id ~ '/dashboard'), ('Information Flow', '')),
+             'Rzeczywiste zależności i przekazania między działami z bieżącego snapshotu projektu. Kliknij dział lub połączenie, aby zobaczyć szczegóły.') }}
+{{ source_banner(source) }}
+{% if not graph %}
+<div class="card">{{ empty('Brak aktualnych danych do diagramu', 'Diagram powstaje wyłącznie z danych backendu — po wczytaniu arkusza.', 'flow') }}</div>
+{% else %}
+<div class="flow-layout">
+  <section class="card">
+    <div class="toolbar">
+      <div class="chips" role="group" aria-label="Status połączeń">
+        <button class="chip" type="button" data-flow-status="all" aria-pressed="true">Wszystkie</button>
+        <button class="chip" type="button" data-flow-status="open" aria-pressed="false">Otwarte</button>
+        <button class="chip" type="button" data-flow-status="BLOCKED" aria-pressed="false">Zablokowane</button>
+        <button class="chip" type="button" data-flow-status="READY" aria-pressed="false">Do potwierdzenia</button>
+        <button class="chip" type="button" data-flow-status="REJECTED" aria-pressed="false">Odrzucone</button>
+      </div>
+      <div class="u-ml-auto chips" role="group" aria-label="Rodzaj połączeń">
+        <button class="chip" type="button" data-flow-kind="all" aria-pressed="true">Wszystko</button>
+        <button class="chip" type="button" data-flow-kind="handoff" aria-pressed="false">Przekazania</button>
+        <button class="chip" type="button" data-flow-kind="dependency" aria-pressed="false">Zależności</button>
+      </div>
+    </div>
+    <div class="card-body">
+      <div class="flow-canvas" id="flow-canvas"><div class="u-h420 skeleton" aria-label="Ładowanie diagramu"></div></div>
+      <div class="u-mt12 flow-legend">
+        <span><i class="c-ok legend-line"></i>potwierdzone / spełnione</span>
+        <span><i class="c-info legend-line"></i>do potwierdzenia</span>
+        <span><i class="c-warn legend-line"></i>oczekuje</span>
+        <span><i class="c-danger legend-line"></i>zablokowane / odrzucone</span>
+        <span><i class="legend-line dep"></i>zależność zadań (przerywana)</span>
+      </div>
+    </div>
+  </section>
+  <aside class="u-start grid">
+    <section class="card">
+      <div class="card-head"><h2 id="flow-detail-title">Szczegóły</h2></div>
+      <p class="card-body faint" id="flow-detail-hint">Wybierz dział lub połączenie na diagramie.</p>
+      <ul class="list" id="flow-detail-list"></ul>
+    </section>
+    <section class="card">
+      <div class="card-head"><h2>{{ icon('arrow') }}{{ 'Otwarte przekazania' if graph.coordinator else 'Na kogo czekamy' }}</h2><span class="faint">{{ graph.waits_on|length }}</span></div>
+      {% if graph.waits_on %}<ul class="list">{% for e in graph.waits_on %}<li><span class="attention-mark {{ tone(e.status) }}"></span><div class="grow"><div class="title">{{ e.source ~ ' → ' ~ e.target if graph.coordinator else e.source }}</div><div class="sub">{{ 'Przekazanie' if e.kind == 'handoff' else 'Zależności' }} · {{ e.label }}</div></div>{{ badge(e.status, 'handoff') }}</li>{% endfor %}</ul>
+      {% else %}{{ empty('Nie czekasz na inne działy') }}{% endif %}
+    </section>
+    <section class="card">
+      <div class="card-head"><h2>{{ icon('user') }}{{ 'Oczekujące zależności' if graph.coordinator else 'Kto czeka na nas' }}</h2><span class="faint">{{ graph.waited_by|length }}</span></div>
+      {% if graph.waited_by %}<ul class="list">{% for e in graph.waited_by %}<li><span class="attention-mark {{ tone(e.status) }}"></span><div class="grow"><div class="title">{{ e.source ~ ' → ' ~ e.target if graph.coordinator else e.target }}</div><div class="sub">{{ 'Przekazanie' if e.kind == 'handoff' else 'Zależności' }} · {{ e.label }}</div></div>{{ badge(e.status, 'handoff') }}</li>{% endfor %}</ul>
+      {% else %}{{ empty('Nikt nie czeka na Twój dział') }}{% endif %}
+    </section>
+  </aside>
+</div>
+<section class="u-mt16 card">
+  <div class="card-head"><h2>{{ icon('handoff') }}Połączenia (widok tabelaryczny)</h2></div>
+  <div class="table-wrap"><table class="table"><thead><tr><th>Od</th><th>Do</th><th>Rodzaj</th><th>Opis</th><th>Status</th></tr></thead>
+    <tbody>{% for e in graph.edges %}<tr><td>{{ e.source }}</td><td>{{ e.target }}</td><td>{{ 'Przekazanie' if e.kind == 'handoff' else 'Zależności zadań' }}</td><td>{{ e.label }}</td><td>{{ badge(e.status, 'handoff') }}</td></tr>{% endfor %}</tbody></table></div>
+</section>
+<script type="application/json" id="flow-data">{{ graph|tojson }}</script>
+{% endif %}
+{% endblock %}

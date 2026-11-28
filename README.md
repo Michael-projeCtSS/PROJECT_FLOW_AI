@@ -40,6 +40,16 @@ Raporty P03 (deterministyczne, bez LLM i poczty; JSON / Markdown / HTML; czas Eu
 ```
 Typy: `daily` (kierownik), `department --role <ROLA>`, `weekly`, `analytics`, `external` (tylko zatwierdzone i aktualne dane publiczne). Przykłady: `docs/examples/`.
 
+## Aplikacja WWW (P04, lokalnie)
+Tryb demonstracyjny (nowa, osobna baza syntetyczna DEMO-C + DEMO-A w `runtime\demo\session-*`; istniejące bazy nie są nadpisywane):
+
+```powershell
+.\start_demo.ps1
+```
+Skrypt wypisuje adres `http://127.0.0.1:8765/` oraz konta demo (`kierownik`, `elektryk`, `automatyk`, `zakupy`, `monter`, `admin`) z **jednorazowymi hasłami** tej sesji (także w `demo-credentials.txt` w katalogu sesji). Własne hasło demo: zmienna `PROJECTFLOW_DEMO_PASSWORD`. Aplikacja nasłuchuje tylko na 127.0.0.1, nie wysyła wiadomości i nie modyfikuje arkuszy. Projekt wizualny: `DESIGN.md`, propozycje grafik: `DESIGN_ASSETS.md`.
+
+Praca na własnych danych: `python -m project_flow.web --root <katalog z registry.json> --data-db runtime/project_flow.sqlite --auth-db runtime/web_auth.sqlite`; użytkownika tworzy `python -m project_flow.web --add-user LOGIN --display-name "Nazwa" --project-role PROJEKT:ROLA` (hasło pobierane bez echa, min. 10 znaków). Brak domyślnych haseł.
+
 Wynik: JSON z decyzją `DRAFT_REVIEW` albo `MANUAL_REVIEW`, tekstem szkicu, odwołaniami do źródeł i problemami do koordynatora. Nic nie jest wysyłane. W demonstracji nie używa się modelu AI ani sieci. Data --as-of jest jawnie zamrożona dla fixture.
 
 ## Uruchom Claude Code
