@@ -42,11 +42,62 @@ MIN_PASSWORD = 10
 _DUMMY = None
 
 
+# v2 (Sprint 05 Control): organisation, departments, operational project registry, data sources, audit.
+SCHEMA_V2 = """
+CREATE TABLE organization (id INTEGER PRIMARY KEY CHECK (id = 1), name TEXT NOT NULL) STRICT;
+CREATE TABLE departments (
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE CHECK (length(name) BETWEEN 1 AND 80),
+  role TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1))
+) STRICT;
+ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0 CHECK (must_change_password IN (0, 1));
+ALTER TABLE users ADD COLUMN department_id INTEGER REFERENCES departments(id);
+CREATE TABLE projects (
+  project_id TEXT PRIMARY KEY CHECK (length(project_id) BETWEEN 2 AND 32),
+  name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', customer TEXT NOT NULL DEFAULT '',
+  manager_user_id INTEGER REFERENCES users(id), planned_start TEXT, planned_end TEXT,
+  status TEXT NOT NULL CHECK (status IN ('PLANNED', 'ACTIVE', 'ON_HOLD', 'COMPLETED', 'ARCHIVED')),
+  workflow_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(workflow_json)),
+  senders_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(senders_json)),
+  version INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+) STRICT;
+CREATE TABLE project_departments (
+  project_id TEXT NOT NULL REFERENCES projects(project_id), department_id INTEGER NOT NULL REFERENCES departments(id),
+  PRIMARY KEY (project_id, department_id)
+) STRICT;
+CREATE TABLE data_sources (
+  source_id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(project_id),
+  name TEXT NOT NULL, type TEXT NOT NULL, owner_department_id INTEGER REFERENCES departments(id),
+  path TEXT NOT NULL, config_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(config_json)),
+  mapping_version INTEGER NOT NULL DEFAULT 1, is_primary INTEGER NOT NULL DEFAULT 0 CHECK (is_primary IN (0, 1)),
+  active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)), created_at TEXT NOT NULL
+) STRICT;
+CREATE UNIQUE INDEX data_sources_primary ON data_sources(project_id) WHERE is_primary = 1 AND active = 1;
+CREATE TABLE audit_log (
+  id INTEGER PRIMARY KEY, at TEXT NOT NULL, actor_user_id INTEGER, actor TEXT NOT NULL, action TEXT NOT NULL,
+  project_id TEXT, target TEXT, old_json TEXT, new_json TEXT,
+  result TEXT NOT NULL CHECK (result IN ('OK', 'DENIED', 'ERROR'))
+) STRICT;
+CREATE TRIGGER audit_log_no_update BEFORE UPDATE ON audit_log BEGIN SELECT RAISE(ABORT, 'APPEND_ONLY'); END;
+CREATE TRIGGER audit_log_no_delete BEFORE DELETE ON audit_log BEGIN SELECT RAISE(ABORT, 'APPEND_ONLY'); END;
+"""
+MIGRATIONS = (SCHEMA_V2,)  # v1 = SCHEMA (created with IF NOT EXISTS, also covers pre-versioned P04 databases)
+
+
 def connect(path: Path) -> sqlite3.Connection:
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(path, isolation_level=None, timeout=5)
     conn.execute('PRAGMA foreign_keys = ON')
     conn.executescript(SCHEMA)
+    version = max(conn.execute('PRAGMA user_version').fetchone()[0], 1)
+    if version - 1 > len(MIGRATIONS):
+        raise RuntimeError('AUTH_SCHEMA_TOO_NEW')
+    for number, script in enumerate(MIGRATIONS[version - 1:], version + 1):
+        try:
+            conn.executescript(f'BEGIN IMMEDIATE;\n{script}\nPRAGMA user_version = {number};\nCOMMIT;')
+        except sqlite3.Error:
+            if conn.in_transaction:
+                conn.execute('ROLLBACK')
+            raise
     return conn
 
 
@@ -117,14 +168,17 @@ def new_session(conn: sqlite3.Connection, user_id: int, now: datetime, hours: in
 def session_user(conn: sqlite3.Connection, token: str | None, now: datetime) -> dict | None:
     if not token or len(token) > 100:
         return None
-    row = conn.execute('SELECT u.id, u.username, u.display_name, u.system_role, s.csrf FROM sessions s '
-                       'JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ? AND u.active = 1',
-                       (_token_hash(token), _stamp(now))).fetchone()
+    row = conn.execute('SELECT u.id, u.username, u.display_name, u.system_role, s.csrf, u.must_change_password '
+                       'FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ? '
+                       'AND u.active = 1', (_token_hash(token), _stamp(now))).fetchone()
     if row is None:
         return None
-    projects = dict(conn.execute('SELECT project_id, role FROM user_projects WHERE user_id = ? ORDER BY project_id', (row[0],)))
+    # roles and project assignments are read on every request: permission changes apply to existing sessions
+    projects = dict(conn.execute("SELECT up.project_id, up.role FROM user_projects up LEFT JOIN projects p "
+                                 "ON p.project_id = up.project_id WHERE up.user_id = ? "
+                                 "AND (p.status IS NULL OR p.status <> 'ARCHIVED') ORDER BY up.project_id", (row[0],)))
     return {'id': row[0], 'username': row[1], 'display_name': row[2], 'system_role': row[3], 'csrf': row[4],
-            'projects': projects}
+            'must_change_password': bool(row[5]), 'projects': projects}
 
 
 def end_session(conn: sqlite3.Connection, token: str | None) -> None:

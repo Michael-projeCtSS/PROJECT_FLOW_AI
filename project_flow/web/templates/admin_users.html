@@ -1,0 +1,29 @@
+{% extends 'base.html' %}{% from '_ui.html' import icon, badge, empty, page_head %}
+{% block title %}Użytkownicy{% endblock %}
+{% block content %}
+{{ page_head('Użytkownicy', (('Administracja', '/admin'), ('Użytkownicy', '')), 'Konta lokalne. Hasła przechowywane wyłącznie jako skróty; nowe konto dostaje hasło tymczasowe do zmiany przy pierwszym logowaniu.') }}
+{% if temporary %}<div class="banner warn" role="status">{{ icon('lock') }}<div><strong>Utworzono konto {{ created }}. Hasło tymczasowe (pokazywane jednorazowo): <code>{{ temporary }}</code></strong><p>Przekaż je bezpiecznym kanałem. Użytkownik musi je zmienić przy pierwszym logowaniu.</p></div></div>{% endif %}
+{% if error %}<div class="banner danger" role="alert">{{ icon('alert') }}<div><strong>{{ error }}</strong></div></div>{% endif %}
+<div class="grid grid-2">
+  <section class="card span-2" data-table>
+    <div class="toolbar"><input class="input grow" type="search" data-filter="text" placeholder="Szukaj użytkownika…" aria-label="Szukaj użytkownika">
+      <select class="input" data-filter="state" aria-label="Stan konta"><option value="">Wszystkie konta</option><option value="active">Aktywne</option><option value="inactive">Nieaktywne</option></select></div>
+    <div class="table-wrap"><table class="table"><thead><tr><th data-sort>Użytkownik</th><th data-sort>Dział</th><th>Rola systemowa</th><th>Projekty</th><th>Stan</th><th></th></tr></thead>
+      <tbody>{% for u in users %}<tr data-state="{{ 'active' if u.active else 'inactive' }}"><td><div class="cell-title"><strong>{{ u.display_name }}</strong><span>{{ u.username }}{% if u.must_change_password %} · hasło tymczasowe{% endif %}</span></div></td>
+        <td>{{ u.department or '—' }}</td><td>{{ 'Administrator' if u.system_role == 'ADMIN' else 'Użytkownik' }}</td>
+        <td class="faint">{% for pid, role in u.projects.items() %}{{ pid }} · {{ role|label }}{% if not loop.last %}<br>{% endif %}{% else %}—{% endfor %}</td>
+        <td>{{ badge('AVAILABLE' if u.active else 'UNAVAILABLE') }}</td><td class="u-right"><a class="btn" href="/admin/users/{{ u.id }}">Zarządzaj</a></td></tr>{% endfor %}</tbody></table></div>
+  </section>
+  <section class="card span-2">
+    <div class="card-head"><h2>{{ icon('user') }}Nowy użytkownik</h2></div>
+    <form class="card-body grid grid-3" method="post" action="/admin/users">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <div class="field"><label for="u-login">Login</label><input class="input" id="u-login" name="username" value="{{ values.username if values else '' }}" required pattern="[a-z0-9][a-z0-9._\-]{1,39}" title="2–40 znaków: małe litery, cyfry, . _ -"></div>
+      <div class="field"><label for="u-name">Nazwa wyświetlana</label><input class="input" id="u-name" name="display_name" value="{{ values.display_name if values else '' }}" required maxlength="80"></div>
+      <div class="field"><label for="u-dept">Dział</label><select class="input" id="u-dept" name="department_id"><option value="">— brak —</option>{% for d in departments %}<option value="{{ d.id }}">{{ d.name }}</option>{% endfor %}</select></div>
+      <div class="field"><label for="u-role">Rola systemowa</label><select class="input" id="u-role" name="system_role"><option value="USER">Użytkownik</option><option value="ADMIN">Administrator</option></select></div>
+      <div class="u-start"><button class="btn btn-primary u-mt18" type="submit">Utwórz konto</button></div>
+    </form>
+  </section>
+</div>
+{% endblock %}

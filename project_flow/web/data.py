@@ -41,11 +41,14 @@ class RegistryError(Exception):
 
 
 def registry_projects(root: Path) -> list[dict]:
+    """Validated registry entries from the data root's operational registry (control DB) or legacy registry.json."""
+    from .. import core
     try:
-        registry = json.loads((root / 'registry.json').read_text(encoding='utf-8'))
-    except (OSError, ValueError) as exc:
+        projects = core.registry_entries(root)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
         raise RegistryError('REGISTRY_UNREADABLE') from exc
-    projects = registry.get('projects') if isinstance(registry, dict) else None
+    except Exception as exc:  # e.g. control database unavailable
+        raise RegistryError('REGISTRY_UNAVAILABLE') from exc
     if not isinstance(projects, list):
         raise RegistryError('REGISTRY_INVALID')
     for p in projects:

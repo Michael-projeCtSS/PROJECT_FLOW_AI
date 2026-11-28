@@ -27,7 +27,16 @@
     {% endif %}
     <nav class="nav" aria-label="Organizacja">
       <div class="nav-label">Organizacja</div>
+      {% if user and 'PROJECT_MANAGER' in user.projects.values() %}<a href="/organization" {% if active == 'organization' %}aria-current="page"{% endif %} title="Pulpit organizacji">{{ icon('home') }}<span class="label">Pulpit organizacji</span></a>{% endif %}
       <a href="/projects" {% if active == 'projects' %}aria-current="page"{% endif %} title="Projekty">{{ icon('grid') }}<span class="label">Projekty</span></a>
+      {% if user and user.system_role == 'ADMIN' %}
+      <div class="nav-label">Administracja</div>
+      <a href="/admin" {% if active == 'admin' %}aria-current="page"{% endif %} title="Diagnostyka i stan systemu">{{ icon('database') }}<span class="label">Diagnostyka</span></a>
+      <a href="/admin/projects" {% if active == 'admin-projects' %}aria-current="page"{% endif %} title="Zarządzanie projektami">{{ icon('folder') }}<span class="label">Zarządzanie projektami</span></a>
+      <a href="/admin/users" {% if active == 'admin-users' %}aria-current="page"{% endif %} title="Użytkownicy">{{ icon('user') }}<span class="label">Użytkownicy</span></a>
+      <a href="/admin/organization" {% if active == 'admin-org' %}aria-current="page"{% endif %} title="Organizacja i działy">{{ icon('grid') }}<span class="label">Działy</span></a>
+      <a href="/admin/audit" {% if active == 'admin-audit' %}aria-current="page"{% endif %} title="Historia operacji">{{ icon('clock') }}<span class="label">Historia operacji</span></a>
+      {% endif %}
       <a href="/settings" {% if active == 'settings' %}aria-current="page"{% endif %} title="Ustawienia">{{ icon('settings') }}<span class="label">Ustawienia</span></a>
       <div class="nav-label">Wkrótce</div>
       <a class="soon" href="/mail-center" {% if active == 'mail' %}aria-current="page"{% endif %} title="Centrum korespondencji — etap P06–P08">{{ icon('mail') }}<span class="label">Centrum korespondencji</span><span class="soon-tag">P06</span></a>

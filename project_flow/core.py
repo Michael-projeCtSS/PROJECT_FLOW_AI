@@ -230,10 +230,24 @@ def manual(reason: str) -> dict:
             'evidence': [], 'coordinator_issue': reason, 'send_enabled': False}
 
 
+REGISTRY_PROVIDERS: dict[str, Any] = {}  # resolved data root -> callable returning registry entries
+
+
+def register_registry_provider(root: Path, provider: Any) -> None:
+    """Make a data root use an operational registry (e.g. the control database) instead of registry.json."""
+    REGISTRY_PROVIDERS[str(Path(root).resolve())] = provider
+
+
+def registry_entries(root: Path) -> list[dict]:
+    provider = REGISTRY_PROVIDERS.get(str(Path(root).resolve()))
+    if provider is not None:
+        return provider()
+    return json.loads((root / 'registry.json').read_text(encoding='utf-8'))['projects']
+
+
 def registered(root: Path, project_id: str) -> list[dict]:
     """Registry entries with exactly this project_id (callers require exactly one)."""
-    registry = json.loads((root / 'registry.json').read_text(encoding='utf-8'))
-    return [p for p in registry['projects'] if p['project_id'] == project_id]
+    return [p for p in registry_entries(root) if p['project_id'] == project_id]
 
 
 def resolve(root: Path, mail: Any) -> dict:

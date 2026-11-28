@@ -290,19 +290,33 @@ def test_department_scope_across_views_and_exports(as_user):  # A03
     assert 'H-01' in client.get('/p/DEMO-C/history').text  # incoming handoff events stay visible
 
 
-def test_corrupted_registry_is_not_treated_as_empty(tmp_path):  # A04
+BROKEN_REGISTRIES = ('{broken', '[]', '{"projects": {}}', '{"projects": [{"project_id": 7, "workbook": "x.xlsx"}]}',
+                     '{"projects": [{"project_id": "X", "workbook": "a.xlsx"}, {"project_id": "X", "workbook": "b.xlsx"}]}')
+
+
+@pytest.mark.parametrize('content', BROKEN_REGISTRIES)
+def test_corrupted_registry_is_not_treated_as_empty(tmp_path, content):  # A04 (legacy registry.json, no control DB yet)
+    (tmp_path / 'registry.json').write_text(content, encoding='utf-8')
+    with pytest.raises(web_data.RegistryError):
+        web_data.registry_projects(tmp_path)
+
+
+def test_corrupted_registry_before_migration_fails_closed_and_later_edits_are_ignored(tmp_path):  # A04 + Control
     ws = prepare_demo(tmp_path, password=PASSWORD)
-    client = make_client(ws)
+    good = (ws['root'] / 'registry.json').read_text(encoding='utf-8')
+    (ws['root'] / 'registry.json').write_text(BROKEN_REGISTRIES[4], encoding='utf-8')
+    client = make_client(ws)  # first start: migration of the broken registry fails
     login(client, 'kierownik')
-    for content in ('{broken', '[]', '{"projects": {}}', '{"projects": [{"project_id": 7, "workbook": "x.xlsx"}]}',
-                    '{"projects": [{"project_id": "X", "workbook": "a.xlsx"}, {"project_id": "X", "workbook": "b.xlsx"}]}'):
-        (ws['root'] / 'registry.json').write_text(content, encoding='utf-8')
-        with pytest.raises(web_data.RegistryError):
-            web_data.registry_projects(ws['root'])
-        for url in ('/projects', '/p/DEMO-C/dashboard', '/search?q=C-', '/'):
-            r = client.get(url)
-            assert r.status_code == 503 and 'Konfiguracja projektów jest uszkodzona' in r.text and 'Brak projektów' not in r.text, (content, url)
-        assert client.get('/api/p/DEMO-C/flow').status_code == 503
+    for url in ('/projects', '/p/DEMO-C/dashboard', '/search?q=C-', '/'):
+        r = client.get(url)
+        assert r.status_code == 503 and 'Konfiguracja projektów jest uszkodzona' in r.text and 'Brak projektów' not in r.text, url
+    assert client.get('/api/p/DEMO-C/flow').status_code == 503
+    (ws['root'] / 'registry.json').write_text(good, encoding='utf-8')
+    client = make_client(ws)  # fixed: migrated once into the control database (single source of truth)
+    login(client, 'kierownik')
+    assert client.get('/p/DEMO-C/dashboard').status_code == 200
+    (ws['root'] / 'registry.json').write_text('{broken', encoding='utf-8')
+    assert client.get('/p/DEMO-C/dashboard').status_code == 200  # registry.json is no longer read
 
 
 def test_login_throttle_memory_is_bounded_and_entries_expire():  # A05
