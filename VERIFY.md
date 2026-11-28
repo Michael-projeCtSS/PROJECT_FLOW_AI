@@ -1,5 +1,19 @@
 # Raport weryfikacyjny
 
+## 2026-11-28 — Sprint 02 / ETAP A: audyt P01 (PR #2)
+
+| ID | Znalezisko | Reprodukcja (przed poprawką) | Poprawka |
+|---|---|---|---|
+| A1 | błąd `COMMIT` zostawiał otwartą transakcję | `test_commit_failure_rolls_back_and_connection_stays_usable` — surowy `IntegrityError`, połączenie w transakcji | COMMIT w bloku try; ROLLBACK; `StoreError` |
+| A2 | A → FAILED → A = zwykłe UNCHANGED | `test_recovery_after_failure_emits_event_without_new_snapshot` | `recovered=1`, zdarzenia `SOURCE_UNAVAILABLE`/`SOURCE_RECOVERED` (po jednym na przejście), bez nowego snapshotu |
+| A3 | kolizja `message:{mailbox}:{id}` (`a:b`+`c` = `a`+`b:c`) — drugie zdarzenie gubione | `test_dedup_keys_do_not_collide` | klucze jako tablica JSON; migracja v2 konwertuje istniejące (`test_v1_database_migrates_preserving_history`) |
+| A4 | uszkodzony rejestr / wyrejestrowany projekt → stary snapshot nadal „bieżący” | `test_broken_or_changed_configuration_does_not_present_old_data_as_current` (×2) | FAILED dla wszystkich znanych źródeł projektu; `active = 0` przy wyrejestrowaniu |
+| A5 | walidacja XLSX tylko po nazwach | PR #1 (13 testów) | metadane pakietu: typy zawartości, relacje, `TargetMode=External`, nazwy |
+| A6 | aktywacja mogła wskazywać odczyt innego snapshotu lub odczyt FAILED | `test_activation_must_reference_matching_successful_check` (DID NOT RAISE) | złożony FK aktywacja → `(check, project, source, snapshot)` |
+| A7 | generator mógł użyć dowolnego `snapshot_id` | `test_reply_generation_refuses_historical_stale_or_invalidated_snapshot` | `current_public_facts()` z kontrolą aktywności, dostępności i daty walidacji; używane przez `handle_message` |
+
+Wynik: 8 testów reprodukujących czerwonych przed poprawką; po poprawce `python -X warn_default_encoding -m pytest -q` → **97 passed**. Istniejące migracje zachowane (v1 bez zmian, v2 dodana); żaden test nie usunięty.
+
 ## 2026-11-28 — Sprint 02 / A5: granice walidacji pakietu XLSX (PR #1)
 
 Audyt: walidacja oparta wyłącznie na nazwach części była niewystarczająca. Testy reprodukujące (przed poprawką 12 failed): zawartość aktywna zadeklarowana tylko typem zawartości pod niewinną nazwą (`xl/custom.bin` + `application/vnd.ms-office.vbaProject`), główny skoroszyt `macroEnabled`/`template`, typ `connections+xml` pod inną nazwą, relacja `TargetMode="External"` dowolnego typu oraz `oleObject`, DOCTYPE i niepoprawny XML w `.rels`, nazwy `../`, `//`, `:` oraz duplikaty różniące się wielkością liter.
@@ -7,6 +21,29 @@ Audyt: walidacja oparta wyłącznie na nazwach części była niewystarczająca.
 Poprawka (`core.reject_active_or_external`): kontrola nazw (ścieżki, separatory, szyfrowanie, duplikaty bez rozróżniania wielkości liter) → `INVALID_PACKAGE`; `[Content_Types].xml` wymagany, typy aktywne → `ACTIVE_CONTENT`, zewnętrzne → `EXTERNAL_DATA`, główny typ musi być `spreadsheetml.sheet.main+xml`; wszystkie `.rels`: typy aktywne/zewnętrzne (porównanie ostatniego segmentu URI) oraz każda relacja `External` poza hyperlinkiem → odrzucenie; DTD/encje w metadanych → `INVALID_PACKAGE`. Wynik: `python -X warn_default_encoding -m pytest -q` → **63 passed**; demo bez zmian.
 
 Ograniczenie: deny-lista nad metadanymi pakietu, nie dowód bezpieczeństwa parsera openpyxl ani pełna walidacja OPC/schematów XML. Hyperlinki zewnętrzne są dozwolone (nie pobierają danych).
+## 2026-11-28 — P01: SQLite, snapshoty, idempotencja
+
+Środowisko: Python 3.12.10, SQLite 3.49.1 (lokalnie); CI: ubuntu-latest, Python 3.12 (setup-python).
+
+| Wymaganie | Test(y) |
+|---|---|
+| migracje: świeża baza, ponowne uruchomienie, baza nowsza niż kod, atomowość nieudanej migracji | `test_migrate_fresh_and_idempotent`, `test_schema_newer_than_code_rejected`, `test_failed_migration_is_atomic` |
+| identyczny hash: brak duplikatu, ale ponowna walidacja aktualności | `test_identical_hash_creates_no_duplicate`, `test_identical_hash_is_revalidated_for_freshness` |
+| A → B → A: 2 snapshoty, 3 aktywacje, pełna historia | `test_a_b_a_keeps_two_snapshots_and_full_history` |
+| błąd źródła: brak fallbacku, historia zachowana; nieznany projekt nic nie zapisuje | `test_source_failure_keeps_history_without_fallback`, `test_unknown_project_ingest_writes_nothing` |
+| transakcje: błąd w trakcie zapisu → pełny rollback; zajęta baza → `DB_BUSY` | `test_write_failure_rolls_back_everything`, `test_busy_database_fails_closed` |
+| historia append-only (UPDATE/DELETE zablokowane) | `test_append_only_tables` |
+| izolacja projektów w SQL (6 prób naruszenia → IntegrityError) | `test_sql_enforces_project_isolation` |
+| szkic zewnętrzny wyłącznie z interfejsu danych publicznych | `test_public_interface_returns_only_approved_public_data`, `test_external_draft_uses_public_interface`, `test_persistent_result_matches_p00` |
+| wiadomości: jednokrotne przetworzenie, osobne skrzynki, MANUAL_REVIEW = przetworzona, FAILED → bezpieczne ponowienie, błąd zapisu → FAILED i ponowienie, brak zapisu wiadomości bez ID, zegar musi mieć strefę | `test_message_processed_once`, `test_same_provider_id_in_other_mailbox_is_separate`, `test_business_manual_review_is_processed_not_failed`, `test_failed_processing_is_retryable_without_duplicates`, `test_store_failure_marks_message_failed_and_allows_retry`, `test_invalid_mail_is_not_persisted`, `test_naive_clock_rejected` |
+| brak treści, tematu i nadawcy wiadomości w bazie | `test_no_message_content_or_sender_stored` |
+| CLI: bez `--db` bajtowo jak P00; `--db` domyślnie `runtime/project_flow.sqlite`; `--ingest` | `test_cli_without_db_is_byte_compatible`, `test_cli_db_default_location_and_idempotency`, `test_cli_ingest` |
+
+**Wyniki:** `python -X warn_default_encoding -m pytest -q` → **76 passed** (50 P00/P00.1 + 26 P01). Demo bez `--db` identyczne z `fixtures/demo_output_{en,pl,blocked}.json`. Demo `--db` uruchomione 2× → `PROCESSED`, potem `already_processed: true`, `attempts: 1`. `--ingest DEMO-B --db` → `NEW`, aktywowany.
+
+**CI (P00.1, run 46142240425):** instalacja z `requirements.lock.txt --require-hashes` na Linuksie: 7 pakietów (colorama pominięta znacznikiem `sys_platform == "win32"`), `pip check` OK, 50 passed, demo OK — lock zgodny ze środowiskiem CI.
+
+**Ograniczenia:** jeden lokalny zapisujący (brak leasingu); powtórka przetworzonej wiadomości nie zwraca treści szkicu; retencja i backup/restore niezaimplementowane (zaprojektowane: P10/migracja); interfejs publiczny zwraca też metadane pochodzenia (task_id, komórka, hash, data biznesowa) — wymagane do provenance, nie trafiają do treści szkicu.
 
 ## 2026-11-28 — P00.1: poprawki audytu P00
 
