@@ -247,3 +247,158 @@ def test_views_have_no_inline_styles_or_scripts_blocked_by_csp(as_user):
 def make_client_login_page(client):
     client.cookies.clear()
     return client.get('/login').text
+
+
+# --- Sprint 05 / P04.1 hardening (A01-A10) ---
+import json
+from datetime import datetime, timedelta, timezone
+
+from project_flow.web import auth as web_auth
+from project_flow.web import data as web_data
+
+
+def test_documents_visible_only_to_owner_receivers_and_manager(as_user):  # A01
+    assert 'D-EL-01' not in as_user('zakupy').get('/p/DEMO-C/documents').text
+    auto = as_user('automatyk').get('/p/DEMO-C/documents').text
+    assert 'D-EL-01' in auto and 'H-01' in auto and 'H-02' not in auto
+    elec = as_user('elektryk').get('/p/DEMO-C/documents').text
+    assert 'H-01' in elec and 'H-02' in elec
+    assert 'D-EL-01' not in as_user('zakupy').get('/search?q=D-EL').text
+    assert 'D-EL-01' in as_user('automatyk').get('/search?q=D-EL').text
+
+
+def test_flow_hides_links_and_counts_of_other_departments(as_user):  # A02
+    auto = as_user('automatyk')
+    api = auto.get('/api/p/DEMO-C/flow').json()
+    assert api['edges'] and all('Automatyka' in (e['source'], e['target']) for e in api['edges'])
+    text = json.dumps(api, ensure_ascii=False)
+    assert 'H-02' not in text and 'H-03' not in text
+    assert all(n['open'] is None and n['blocked'] is None for n in api['nodes'] if n['id'] != 'Automatyka')
+    page = auto.get('/p/DEMO-C/flow').text
+    assert 'H-02' not in page and 'H-03' not in page
+    pm = as_user('kierownik').get('/api/p/DEMO-C/flow').json()
+    assert {'handoff:H-02', 'handoff:H-03'} <= {e['id'] for e in pm['edges']}
+
+
+def test_department_scope_across_views_and_exports(as_user):  # A03
+    client = as_user('automatyk')
+    for url in ('/p/DEMO-C/dashboard', '/p/DEMO-C/history', '/p/DEMO-C/notifications', '/p/DEMO-C/project',
+                '/p/DEMO-C/reports?type=department', '/p/DEMO-C/reports?type=department&format=json',
+                '/p/DEMO-C/reports?type=department&format=md'):
+        text = client.get(url).text
+        assert 'H-02' not in text and 'M-01' not in text and 'C-WH-01' not in text, url
+    assert 'H-01' in client.get('/p/DEMO-C/history').text  # incoming handoff events stay visible
+
+
+def test_corrupted_registry_is_not_treated_as_empty(tmp_path):  # A04
+    ws = prepare_demo(tmp_path, password=PASSWORD)
+    client = make_client(ws)
+    login(client, 'kierownik')
+    for content in ('{broken', '[]', '{"projects": {}}', '{"projects": [{"project_id": 7, "workbook": "x.xlsx"}]}',
+                    '{"projects": [{"project_id": "X", "workbook": "a.xlsx"}, {"project_id": "X", "workbook": "b.xlsx"}]}'):
+        (ws['root'] / 'registry.json').write_text(content, encoding='utf-8')
+        with pytest.raises(web_data.RegistryError):
+            web_data.registry_projects(ws['root'])
+        for url in ('/projects', '/p/DEMO-C/dashboard', '/search?q=C-', '/'):
+            r = client.get(url)
+            assert r.status_code == 503 and 'Konfiguracja projektów jest uszkodzona' in r.text and 'Brak projektów' not in r.text, (content, url)
+        assert client.get('/api/p/DEMO-C/flow').status_code == 503
+
+
+def test_login_throttle_memory_is_bounded_and_entries_expire():  # A05
+    clock = [0.0]
+    throttle = web_auth.LoginThrottle(max_keys=100, window=300, limit=5, clock=lambda: clock[0])
+    for i in range(2000):
+        throttle.fail(f'user{i}')
+    assert len(throttle) <= 100
+    for _ in range(5):
+        throttle.fail('victim')
+    assert throttle.blocked('victim')
+    clock[0] += 301
+    assert not throttle.blocked('victim') and len(throttle) == 0
+
+
+def test_sessions_expire_on_the_security_clock_even_with_frozen_demo_clock(workspace):  # A06
+    real = [datetime(2030, 1, 1, 8, 0, tzinfo=timezone.utc)]
+    client = make_client(workspace, security_clock=lambda: real[0])
+    assert login(client, 'automatyk').status_code == 303
+    assert client.get('/p/DEMO-C/dashboard').status_code == 200
+    real[0] += timedelta(hours=9)
+    assert client.get('/p/DEMO-C/dashboard').status_code == 303
+
+
+def test_request_body_size_is_limited(workspace):  # A07
+    client = make_client(workspace)
+    r = client.post('/login', content=b'a' * (200 * 1024), headers={'content-type': 'application/x-www-form-urlencoded'})
+    assert r.status_code == 413
+
+
+def test_workspace_kpis_match_tasks_and_links_resolve(as_user, workspace):  # A09
+    page = as_user('kierownik').get('/p/DEMO-C/dashboard').text
+    anchors = re.findall(r'class="card kpi" href="#([^"]+)"', page)
+    assert anchors and all(f'id="{a}"' in page for a in anchors)
+    conn = connect(workspace['data_db'])
+    try:
+        for role, total in (('PROJECT_MANAGER', 8), ('AUTOMATION_ENGINEERING', 1), ('PURCHASING', 1)):
+            access = web_data.access_for({'projects': {'DEMO-C': role}}, 'DEMO-C', workspace['root'])
+            view = web_data.dashboard(conn, workspace['root'], access, demo.REPORT_NOW)
+            assert view['task_total'] == total and sum(view['task_counts'].values()) == total, role
+            assert sum(view['readiness_counts'].values()) == total, role
+        pm = web_data.dashboard(conn, workspace['root'], web_data.access_for({'projects': {'DEMO-C': 'PROJECT_MANAGER'}}, 'DEMO-C', workspace['root']), demo.REPORT_NOW)
+        assert pm['task_counts'] == {'TODO': 4, 'IN_PROGRESS': 2, 'BLOCKED': 0, 'DONE': 2}
+    finally:
+        conn.close()
+
+
+def test_workspace_kanban_dates_document_filter_and_zoom(as_user):  # A09
+    pm = as_user('kierownik')
+    project = pm.get('/p/DEMO-C/project').text
+    for view in ('list', 'board', 'dates'):
+        assert f'data-pf-view="{view}"' in project and f'data-pf-panel="{view}"' in project
+    board = project.split('data-pf-panel="board"', 1)[1].split('data-pf-panel="dates"', 1)[0]
+    cards = re.findall(r'data-pf-task="([^"]+)"', board)
+    assert sorted(cards) == sorted(set(cards)) and len(cards) == 8
+    dates = project.split('data-pf-panel="dates"', 1)[1]
+    assert 'Bez terminu' in dates and '2026-11-27' in dates
+    docs = pm.get('/p/DEMO-C/documents').text
+    assert all(marker in docs for marker in ('data-pf-doc-text', 'data-pf-doc-status', 'data-pf-doc-empty', 'data-pf-doc='))
+    assert 'data-pf-zoom' in pm.get('/p/DEMO-C/flow').text
+
+
+def test_long_names_cycles_empty_data_and_xss_in_workspace_elements(tmp_path):  # A09
+    ws = prepare_demo(tmp_path, password=PASSWORD)
+    data = demo.base_data()
+    long_dept = 'Dział ' + 'bardzo-długiej-nazwy-' * 6 + '<b>x</b>'
+    data['Tasks'][7][3] = long_dept
+    data['Tasks'][5][2] = '<script>alert(1)</script>'
+    data['Documents'][0][1] = '<img src=x onerror=alert(1)>'
+    data['Dependencies'] += [['C-PM-01', 'C-CO-01'], ['C-CO-01', 'C-PM-01']]  # cycle
+    demo.write_workbook(ws['root'] / demo.SOURCE, data)
+    conn = connect(ws['data_db'])
+    ingest_project(conn, ws['root'], demo.PROJECT, date(2026, 11, 28), demo.REPORT_NOW)
+    conn.close()
+    client = make_client(ws)
+    login(client, 'kierownik')
+    for view in ('dashboard', 'project', 'flow', 'documents', 'my-tasks'):
+        page = client.get(f'/p/DEMO-C/{view}').text
+        assert '<script>alert' not in page and '<img src=x' not in page and '<b>x</b>' not in page, view
+    api = client.get('/api/p/DEMO-C/flow').json()
+    assert any(n['id'] == long_dept for n in api['nodes'])
+    empty = client.get('/p/DEMO-A/documents').text
+    assert 'Arkusz projektu nie zawiera dokumentów' in empty
+
+
+def test_workspace_styles_are_responsive():  # A09 (structural; visual check documented separately)
+    from pathlib import Path
+    static = Path(__file__).resolve().parents[1] / 'project_flow/web/static'
+    for name in ('app.css', 'workspace-03.css', 'ui-refresh.css'):
+        assert '@media' in (static / name).read_text(encoding='utf-8'), name
+
+
+def test_user_facing_names_are_polish_and_dependencies_readable(as_user):  # A10
+    page = as_user('kierownik').get('/p/DEMO-C/flow').text
+    assert 'Przepływ informacji' in page and 'Information Flow' not in page
+    assert 'Centrum korespondencji' in page and 'Zatwierdzenia' in page and 'Mail Center' not in page and '>Approvals<' not in page
+    api = as_user('kierownik').get('/api/p/DEMO-C/flow').json()
+    dep_items = [i for e in api['edges'] if e['kind'] == 'dependency' for i in e['items']]
+    assert dep_items and all(i['from_title'] and i['to_title'] for i in dep_items)

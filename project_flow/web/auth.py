@@ -134,3 +134,38 @@ def end_session(conn: sqlite3.Connection, token: str | None) -> None:
 
 def same(a: str | None, b: str | None) -> bool:
     return bool(a) and bool(b) and hmac.compare_digest(a.encode(), b.encode())
+
+
+class LoginThrottle:
+    """Failed-login limiter with bounded memory: entries expire after `window` seconds and at most `max_keys`
+    usernames are tracked (oldest evicted first)."""
+
+    def __init__(self, max_keys: int = 1000, window: float = 300.0, limit: int = 5, clock=None):
+        import time
+        self.max_keys, self.window, self.limit = max_keys, window, limit
+        self.clock = clock or time.monotonic
+        self._failures: dict[str, list[float]] = {}
+
+    def _prune(self) -> float:
+        now = self.clock()
+        for key in [k for k, stamps in self._failures.items() if now - stamps[-1] >= self.window]:
+            del self._failures[key]
+        return now
+
+    def blocked(self, username: str) -> bool:
+        now = self._prune()
+        return sum(1 for s in self._failures.get(username, []) if now - s < self.window) >= self.limit
+
+    def fail(self, username: str) -> None:
+        now = self._prune()
+        stamps = [s for s in self._failures.pop(username, []) if now - s < self.window][-self.limit:]
+        self._failures[username] = stamps + [now]  # re-insert: dict order = recency
+        while len(self._failures) > self.max_keys:
+            del self._failures[next(iter(self._failures))]
+
+    def clear(self, username: str) -> None:
+        self._failures.pop(username, None)
+
+    def __len__(self) -> int:
+        self._prune()
+        return len(self._failures)
