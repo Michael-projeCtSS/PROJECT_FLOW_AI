@@ -38,3 +38,5 @@ Wykonano: logowanie, pulpit kierownika (1366×768, jasny i ciemny), Information 
 
 ## Workspace 03 (UI Refresh 01, Brand Identity 02) — obowiązująca identyfikacja
 Przygotowane przez ChatGPT, zastosowane przez Product Ownera (autor produktu: Michał Gomółka), zabezpieczone bez zmian w commicie `93acac7`. Zawiera: nowy znak marki (`brand-mark.svg`) i podpis autora, odświeżony ekran logowania (`engineering-flow.svg`), pulpit z wykresami statusów i osią terminów, widok Kanban projektu, poziomy diagram przepływu z zoomem, filtrowanie dokumentacji, zmodyfikowany panel ustawień, arkusze `ui-refresh.css`, `brand-02.css`, `workspace-03.css` i skrypt `workspace-03.js`. Kolejne etapy rozwijają tę identyfikację — nie wracamy do pierwotnego wyglądu P04. Warstwy CSS ładowane w kolejności: `app.css` (tokeny i komponenty) → `ui-refresh.css` → `brand-02.css` → `workspace-03.css`.
+
+Nazewnictwo (P04.1): „Przepływ informacji” (dawniej Information Flow), „Zatwierdzenia” (Approvals, P05), „Centrum korespondencji” (Mail Center, P06–P08). Zależności pokazują ID i nazwę zadania.

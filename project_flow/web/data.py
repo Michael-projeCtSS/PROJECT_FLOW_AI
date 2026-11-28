@@ -36,13 +36,27 @@ class Access:
         return self.role == PM
 
 
+class RegistryError(Exception):
+    """The project registry is missing or malformed: fail closed, never treat it as an empty registry."""
+
+
 def registry_projects(root: Path) -> list[dict]:
     try:
-        projects = json.loads((root / 'registry.json').read_text(encoding='utf-8'))['projects']
-    except (OSError, ValueError, KeyError, TypeError):
-        return []
-    ids = [p.get('project_id') for p in projects]
-    return [p for p in projects if isinstance(p, dict) and ids.count(p.get('project_id')) == 1]
+        registry = json.loads((root / 'registry.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError) as exc:
+        raise RegistryError('REGISTRY_UNREADABLE') from exc
+    projects = registry.get('projects') if isinstance(registry, dict) else None
+    if not isinstance(projects, list):
+        raise RegistryError('REGISTRY_INVALID')
+    for p in projects:
+        if not (isinstance(p, dict) and isinstance(p.get('project_id'), str) and p['project_id'].strip()
+                and isinstance(p.get('workbook'), str) and p['workbook'].strip()
+                and isinstance(p.get('authorized_senders', []), list) and isinstance(p.get('workflow', {}), dict)):
+            raise RegistryError('REGISTRY_INVALID_ENTRY')
+    ids = [p['project_id'] for p in projects]
+    if len(ids) != len(set(ids)):
+        raise RegistryError('REGISTRY_DUPLICATE_PROJECT')
+    return projects
 
 
 def access_for(user: dict, project_id: str, root: Path) -> Access:
@@ -113,7 +127,9 @@ def recent_events(conn: sqlite3.Connection, state: dict | None, access: Access, 
     for r in rows:
         ev = dict(zip(('id', 'event_type', 'entity_kind', 'entity_key', 'field', 'old', 'new', 'created_at'), r))
         if not access.is_pm and ev['entity_kind'] not in ('Source', 'Snapshot') \
-                and reports.event_department(ev, holder) not in access.departments:
+                and reports.event_department(ev, holder) not in access.departments \
+                and not (ev['entity_kind'] in ('Handoff', 'HandoffState')
+                         and holder.state.get((ev['entity_kind'], ev['entity_key']), {}).get('to_department') in access.departments):
             continue
         if ev['entity_kind'] == 'Snapshot':  # baseline: no old/new values to show
             ev.update(old='', new='', entity_key='stan bazowy projektu')
@@ -195,11 +211,13 @@ def flow(state: dict, access: Access) -> dict:
     depts = sorted({f.get('department', '') for f in tasks.values()} | {h[k] for h in of(state, 'HandoffState').values()
                                                                         for k in ('from_department', 'to_department')})
     nodes = []
-    for d in depts:
+    for d in depts:  # workload of other departments is visible to the coordinator only
         own = [t for t, f in tasks.items() if f.get('department') == d and f.get('status') != 'DONE']
-        nodes.append({'id': d, 'label': d, 'role': mapping.get(d, ''), 'open': len(own), 'mine': d in access.departments,
+        counted = access.is_pm or d in access.departments
+        nodes.append({'id': d, 'label': d, 'role': mapping.get(d, ''), 'open': len(own) if counted else None,
+                      'mine': d in access.departments,
                       'blocked': sum(1 for t in own if state.get(('Readiness', t), {}).get('readiness') == 'BLOCKED'
-                                     or tasks[t].get('status') == 'BLOCKED')})
+                                     or tasks[t].get('status') == 'BLOCKED') if counted else None})
     edges = []
     for hid, h in sorted(of(state, 'HandoffState').items()):
         show = access.is_pm or h['to_department'] in access.departments or h['from_department'] in access.departments
@@ -217,10 +235,14 @@ def flow(state: dict, access: Access) -> dict:
         waiting = [p for p in pairs if tasks[p[0]].get('status') != 'DONE']
         blocked = [p for p in pairs if state.get(('Readiness', p[1]), {}).get('readiness') == 'BLOCKED']
         edges.append({'id': f'dependency:{up}>{down}', 'kind': 'dependency', 'source': up, 'target': down,
-                      'status': 'BLOCKED' if blocked else 'WAITING' if waiting else 'DONE', 'label': f'{len(pairs)} zależn.',
-                      'items': [{'from_task': a, 'to_task': b, 'from_status': tasks[a].get('status'),
+                      'status': 'BLOCKED' if blocked else 'WAITING' if waiting else 'DONE',
+                      'label': f"{len(pairs)} {'zależność' if len(pairs) == 1 else 'zależności'}",
+                      'items': [{'from_task': a, 'to_task': b, 'from_title': tasks[a].get('title', ''),
+                                 'to_title': tasks[b].get('title', ''), 'from_status': tasks[a].get('status'),
                                  'to_readiness': state.get(('Readiness', b), {}).get('readiness')}
                                 for a, b in pairs if access.is_pm or a in visible or b in visible]})
+    if not access.is_pm:  # department view: only links that start or end in the user's departments
+        edges = [e for e in edges if e['source'] in access.departments or e['target'] in access.departments]
     open_edge = lambda e: e['status'] not in ('DONE', 'ACCEPTED')
     if access.is_pm:  # coordinator view: every open handoff and every open dependency chain
         return {'nodes': nodes, 'edges': edges, 'coordinator': True,
@@ -232,9 +254,18 @@ def flow(state: dict, access: Access) -> dict:
 
 
 def documents(state: dict, access: Access) -> list[dict]:
-    hs = of(state, 'HandoffState')
-    return [{'doc_id': did, **d, 'handoffs': [{'handoff_id': hid, **h} for hid, h in sorted(hs.items()) if h.get('doc_id') == did]}
-            for did, d in sorted(of(state, 'Document').items())]
+    """Visibility policy: the coordinator sees every document; the owning department sees its documents with all
+    receivers; a receiving department sees the document and only its own handoff; others see nothing."""
+    hs = sorted(of(state, 'HandoffState').items())
+    out = []
+    for did, d in sorted(of(state, 'Document').items()):
+        related = [(hid, h) for hid, h in hs if h.get('doc_id') == did]
+        if not access.is_pm and d.get('department') not in access.departments:
+            related = [(hid, h) for hid, h in related if h['to_department'] in access.departments]
+            if not related:
+                continue
+        out.append({'doc_id': did, **d, 'handoffs': [{'handoff_id': hid, **h} for hid, h in related]})
+    return out
 
 
 def notifications(conn: sqlite3.Connection, access: Access, now: datetime, limit: int = 200) -> list[dict]:
@@ -295,7 +326,8 @@ def search(conn: sqlite3.Connection, root: Path, user: dict, query: str, now: da
             if q in tid.casefold() or q in t.get('title', '').casefold():
                 results.append({'project_id': pid, 'kind': 'Zadanie', 'id': tid, 'title': t.get('title', ''),
                                 'meta': t.get('department', ''), 'href': f'/p/{pid}/project#task-{tid}'})
-        for did, d in sorted(of(state, 'Document').items()):
+        for d in documents(state, access):
+            did = d['doc_id']
             if q in did.casefold() or q in d.get('title', '').casefold():
                 results.append({'project_id': pid, 'kind': 'Dokument', 'id': did, 'title': d.get('title', ''),
                                 'meta': f"rev. {d.get('revision', '')}", 'href': f'/p/{pid}/documents#doc-{did}'})

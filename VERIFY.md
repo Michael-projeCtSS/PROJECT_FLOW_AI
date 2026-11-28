@@ -1,5 +1,22 @@
 # Raport weryfikacyjny
 
+## 2026-11-28 — Sprint 05 / P04.1: audyt bezpieczeństwa i jakości (PR #7)
+
+| ID | Wynik | Test (przed poprawką) | Poprawka |
+|---|---|---|---|
+| A01 | potwierdzony: dokumenty i przekazania całego projektu dla każdej roli | `test_documents_visible_only_to_owner_receivers_and_manager` | polityka: koordynator — wszystko; dział właściciela — swoje dokumenty z odbiorcami; odbiorca — dokument i własne przekazanie; inni — nic (także wyszukiwarka) |
+| A02 | potwierdzony: JSON/HTML diagramu ujawniały ID, rewizje, statusy i obciążenie innych działów | `test_flow_hides_links_and_counts_of_other_departments` | dział widzi tylko połączenia ze swoim udziałem; liczniki innych działów = brak (null) |
+| A03 | sprawdzony: brak wycieku w pulpicie, historii, powiadomieniach, raportach i eksportach; znaleziony odwrotny błąd — historia ukrywała przychodzące przekazania | `test_department_scope_across_views_and_exports` | widoczność zdarzeń przekazania także dla działu odbiorcy |
+| A04 | potwierdzony: uszkodzony rejestr = pusta lista | `test_corrupted_registry_is_not_treated_as_empty` (5 wariantów) | walidacja typów, struktury, wpisów i duplikatów; `RegistryError` → 503 z komunikatem |
+| A05 | potwierdzony: nieograniczony słownik prób | `test_login_throttle_memory_is_bounded_and_entries_expire` | `LoginThrottle`: wygaszanie po 300 s, maks. 1000 kont |
+| A06 | potwierdzony: sesje mierzone zamrożonym zegarem demo nigdy nie wygasały | `test_sessions_expire_on_the_security_clock_even_with_frozen_demo_clock` | osobny `security_clock` (czas rzeczywisty) dla sesji |
+| A07 | potwierdzony: brak limitu rozmiaru żądania | `test_request_body_size_is_limited` | 64 KB na formularz (413), brak długości = 411; importy będą miały własny limit |
+| A08 | zweryfikowany: Starlette 1.10 oznacza klienta testowego na `httpx` jako przestarzały, testy działają | — | nie zmieniono zależności „na ślepo”; zamiana pakietu wymaga weryfikacji pochodzenia — ograniczenie udokumentowane |
+| A09 | dowód poprawności Workspace 03 | `test_workspace_kpis_match_tasks_and_links_resolve`, `test_workspace_kanban_dates_document_filter_and_zoom`, `test_long_names_cycles_empty_data_and_xss_in_workspace_elements`, `test_workspace_styles_are_responsive` | bez zmian (testy zielone przed poprawkami) |
+| A10 | potwierdzony | `test_user_facing_names_are_polish_and_dependencies_readable` | Przepływ informacji, Zatwierdzenia, Centrum korespondencji; zależności z nazwami zadań |
+
+Wynik: 8 testów reprodukujących czerwonych przed poprawką; po: `python -X warn_default_encoding -m pytest -q` → **209 passed**, 1 ostrzeżenie (A08). Wygląd mobilny: test strukturalny (media queries); wizualnie sprawdzony w P04, Workspace 03 bez nowej kontroli wizualnej w tym etapie.
+
 ## 2026-11-28 — Sprint 05 / ETAP 0: zabezpieczenie Workspace 03
 
 Stan zastany: gałąź lokalna `feature/ui-redesign-chatgpt` (= `7934256`), 11 zmodyfikowanych i 7 nowych plików w `project_flow/web` (niezacommitowane). Bez reset/checkout/stash na tych plikach. Audyt przed commitem: brak sekretów, adresów e-mail i zewnętrznych URL; SVG bez skryptów, zdarzeń i zewnętrznych odwołań; szablony bez `style=`/skryptów inline (CSP); JS bez `innerHTML`/`eval`; brak kopii zapasowych i danych rzeczywistych. Kompletność: wszystkie nowe zasoby podpięte w szablonach; obecne: Kanban, oś terminów, wykresy, zoom diagramu, filtr dokumentów, podpis autora. Regresja: `python -X warn_default_encoding -m pytest -q` → **197 passed**, 1 ostrzeżenie (Starlette/httpx). Commit `93acac7`.

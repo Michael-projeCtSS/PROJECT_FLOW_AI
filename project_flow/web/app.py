@@ -35,7 +35,7 @@ SESSION_COOKIE, LOGIN_COOKIE = 'pf_session', 'pf_login_csrf'
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; "
        "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'")
 NAV = (('dashboard', 'Pulpit', 'home'), ('project', 'Projekt', 'folder'), ('my-tasks', 'Moje zadania', 'check'),
-       ('flow', 'Information Flow', 'flow'), ('documents', 'Dokumentacja', 'file'),
+       ('flow', 'Przepływ informacji', 'flow'), ('documents', 'Dokumentacja', 'file'),
        ('notifications', 'Powiadomienia', 'bell'), ('reports', 'Raporty', 'chart'), ('history', 'Historia', 'clock'))
 WEEKDAYS = ('poniedziałek', 'wtorek', 'środa', 'czwartek', 'piątek', 'sobota', 'niedziela')
 MONTHS = ('stycznia', 'lutego', 'marca', 'kwietnia', 'maja', 'czerwca', 'lipca', 'sierpnia', 'września',
@@ -47,7 +47,9 @@ class WebConfig:
     data_db: Path
     auth_db: Path
     root: Path
-    clock: Callable[[], datetime] = field(default=lambda: datetime.now(timezone.utc))
+    clock: Callable[[], datetime] = field(default=lambda: datetime.now(timezone.utc))  # business time (frozen in demo)
+    security_clock: Callable[[], datetime] = field(default=lambda: datetime.now(timezone.utc))  # sessions: always real
+    max_body: int = 64 * 1024  # bytes per form request (imports get their own limits)
     secure_cookies: bool = False   # set True behind TLS
     allowed_hosts: tuple[str, ...] = ('127.0.0.1', 'localhost')
     session_hours: int = 8
@@ -71,11 +73,15 @@ def create_app(cfg: WebConfig) -> FastAPI:
     templates.env.filters['label'] = t
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=list(cfg.allowed_hosts))
     app.mount('/static', StaticFiles(directory=str(HERE / 'static')), name='static')
-    failures: dict[str, list[float]] = {}
+    throttle = auth.LoginThrottle()
 
     @app.middleware('http')
     async def security_headers(request: Request, call_next):
-        response = await call_next(request)
+        length = request.headers.get('content-length', '')
+        if request.method in ('POST', 'PUT', 'PATCH', 'DELETE') and (not length.isdigit() or int(length) > cfg.max_body):
+            response = HTMLResponse('Żądanie jest zbyt duże lub nie ma określonej długości.', status_code=413 if length else 411)
+        else:
+            response = await call_next(request)
         response.headers.update({'Content-Security-Policy': CSP, 'X-Content-Type-Options': 'nosniff',
                                  'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer',
                                  'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
@@ -94,7 +100,7 @@ def create_app(cfg: WebConfig) -> FastAPI:
             a.close()
 
     def user_of(request: Request, aconn: sqlite3.Connection, required: bool = True) -> dict | None:
-        user = auth.session_user(aconn, request.cookies.get(SESSION_COOKIE), cfg.clock())
+        user = auth.session_user(aconn, request.cookies.get(SESSION_COOKIE), cfg.security_clock())
         request.state.user = user
         if user is None and required:
             raise LoginRequired()
@@ -131,6 +137,14 @@ def create_app(cfg: WebConfig) -> FastAPI:
                                               'message': 'Nie masz uprawnień do tego projektu lub widoku. '
                                                          'Jeśli to pomyłka, skontaktuj się z kierownikiem projektu.'}, 403)
 
+    @app.exception_handler(data.RegistryError)
+    async def registry_error(request: Request, exc: data.RegistryError):
+        if request.url.path.startswith('/api/'):
+            return JSONResponse({'error': 'project registry unavailable', 'code': str(exc)}, status_code=503)
+        return render(request, 'error.html', {'title': 'Konfiguracja projektów jest uszkodzona',
+                                              'message': f'Rejestr projektów nie przeszedł walidacji ({exc}). Dane projektów nie są '
+                                                         'wyświetlane, dopóki administrator nie poprawi konfiguracji.'}, 503)
+
     @app.exception_handler(StarletteHTTPException)
     async def http_error(request: Request, exc: StarletteHTTPException):
         if request.url.path.startswith(('/api/', '/static/')) or exc.status_code not in (404, 405):
@@ -161,16 +175,15 @@ def create_app(cfg: WebConfig) -> FastAPI:
             return render(request, 'error.html', {'title': 'Sesja formularza wygasła',
                                                   'message': 'Odśwież stronę logowania i spróbuj ponownie.'}, 403)
         username = form.get('username', '')[:40]
-        recent = [x for x in failures.get(username, []) if time.monotonic() - x < 300]
-        if len(recent) >= 5:
+        if throttle.blocked(username):
             return login_form(request, 'Zbyt wiele nieudanych prób. Spróbuj ponownie za kilka minut.', 429)
         with dbs() as (_, aconn):
             user_id = auth.authenticate(aconn, username, form.get('password', ''))
             if user_id is None:
-                failures[username] = recent + [time.monotonic()]
+                throttle.fail(username)
                 return login_form(request, 'Nieprawidłowy login lub hasło.', 401)
-            failures.pop(username, None)
-            token = auth.new_session(aconn, user_id, cfg.clock(), cfg.session_hours)
+            throttle.clear(username)
+            token = auth.new_session(aconn, user_id, cfg.security_clock(), cfg.session_hours)
         response = RedirectResponse('/', status_code=303)
         response.set_cookie(SESSION_COOKIE, token, httponly=True, samesite='strict', secure=cfg.secure_cookies,
                             max_age=cfg.session_hours * 3600, path='/')
@@ -344,7 +357,7 @@ def create_app(cfg: WebConfig) -> FastAPI:
     def mail_center(request: Request):
         with dbs() as (_, aconn):
             user_of(request, aconn)
-        return render(request, 'future.html', {'active': 'mail', 'title': 'Mail Center', 'stage': 'P06–P08',
+        return render(request, 'future.html', {'active': 'mail', 'title': 'Centrum korespondencji', 'stage': 'P06–P08',
                                                'text': 'Obsługa skrzynki projektowej, szkice odpowiedzi i triage wiadomości. '
                                                        'Wymaga akceptacji IT i osobnego etapu wdrożenia.'})
 
@@ -352,7 +365,7 @@ def create_app(cfg: WebConfig) -> FastAPI:
     def approvals(request: Request):
         with dbs() as (_, aconn):
             user_of(request, aconn)
-        return render(request, 'future.html', {'active': 'approvals', 'title': 'Approvals', 'stage': 'P05',
+        return render(request, 'future.html', {'active': 'approvals', 'title': 'Zatwierdzenia', 'stage': 'P05',
                                                'text': 'Cykl akceptacji szkiców: przegląd, zatwierdzenie lub odrzucenie, '
                                                        'blokada po zmianie treści, odbiorcy lub danych źródłowych.'})
 

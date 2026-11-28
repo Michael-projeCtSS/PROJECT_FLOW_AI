@@ -1,7 +1,7 @@
 {% extends 'base.html' %}{% from '_ui.html' import icon, empty, source_banner, page_head, badge %}
-{% block title %}Information Flow{% endblock %}
+{% block title %}Przepływ informacji{% endblock %}
 {% block content %}
-{{ page_head('Information Flow', ((access.project_id, '/p/' ~ access.project_id ~ '/dashboard'), ('Information Flow', '')),
+{{ page_head('Przepływ informacji', ((access.project_id, '/p/' ~ access.project_id ~ '/dashboard'), ('Przepływ informacji', '')),
              'Rzeczywiste zależności i przekazania między działami z bieżącego snapshotu projektu. Kliknij dział lub połączenie, aby zobaczyć szczegóły.') }}
 {{ source_banner(source) }}
 {% if not graph %}
