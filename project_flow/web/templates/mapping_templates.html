@@ -1,0 +1,12 @@
+{% extends 'base.html' %}{% from '_ui.html' import icon, empty, page_head %}
+{% block title %}Szablony importu{% endblock %}
+{% block content %}
+{{ page_head('Szablony importu', (('Administracja', '/admin'), ('Szablony importu', '')), 'Wersjonowane mapowania kolumn. Zapis tworzy nową wersję; wcześniejsze wersje pozostają bez zmian. Szablon zapisujesz w kroku 9 kreatora importu i stosujesz w kroku 6.') }}
+{% if templates %}<div class="grid">{% for t in templates %}
+<section class="card"><div class="card-head"><h2>{{ icon('copy') }}{{ t.name }} <span class="badge info plain">v{{ t.version }}</span></h2><span class="faint">{{ t.type }} · {{ t.created_at }} · {{ t.by }}</span></div>
+  <div class="table-wrap"><table class="table"><thead><tr><th>Kolumna</th><th>Pole</th><th>Typ</th><th>Wymagane</th></tr></thead>
+    <tbody>{% for h, c in t.config.columns.items() %}<tr><td>{{ h }}</td><td><code>{{ c.field }}</code>{% if c.field == t.config.key %} <span class="badge info plain">identyfikator</span>{% endif %}</td><td>{{ c.type }}</td><td>{{ 'tak' if c.required else '—' }}</td></tr>{% endfor %}</tbody></table></div>
+  {% if t.config.status_map %}<p class="card-body faint">Normalizacja statusów: {% for k, v in t.config.status_map.items() %}{{ k }} → {{ v }}{% if not loop.last %}, {% endif %}{% endfor %}</p>{% endif %}
+</section>{% endfor %}</div>
+{% else %}<div class="card">{{ empty('Brak szablonów', 'Zapisz mapowanie w kreatorze importu, aby użyć go ponownie dla kolejnych plików o tej samej strukturze.', 'copy') }}</div>{% endif %}
+{% endblock %}

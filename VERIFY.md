@@ -1,5 +1,24 @@
 # Raport weryfikacyjny
 
+## 2026-11-28 — Sprint 05 / Connect + DEMO-D
+
+Kryteria z `docs/CONNECT.md`:
+
+| # | Kryterium | Dowód (testy) |
+|---|---|---|
+| 1 | wiele źródeł z niezależną historią i aktualnością | `test_monitored_source_failure_is_isolated_and_recovery_creates_no_duplicates`, `test_consolidation_uses_priority_and_skips_unusable_sources` |
+| 2 | ponowny import bez zdarzeń, zmiana = jedno zdarzenie | `test_commit_records_snapshot_once_and_token_is_single_use`, `test_revision_change_is_detected_and_mapping_change_bumps_version`, DEMO-D krok 16 |
+| 3 | awaria jednego pliku izolowana, bez starszych danych, jedno zdarzenie odzyskania | `test_extra_source_failure_keeps_project_views_and_is_reported`, DEMO-D kroki 14–15 |
+| 4 | podgląd bez skutków, import związany z hashem pliku i mapowania | `test_preview_has_no_side_effects_and_commit_is_bound_to_file_and_mapping`, `test_wizard_rejects_tampered_state_and_reports_invalid_mapping` |
+| 5 | zera wiodące, typy, puste wartości, PL/EN, duplikaty | `test_mapping_keeps_leading_zeros_converts_types_and_normalises_status`, `test_mapping_reports_duplicates_required_fields_bad_types_and_unknown_status`, `test_polish_headers_with_title_row_are_suggested` |
+| 6 | relacje jawne, diagnostyka | `test_device_cards_and_diagnostics`, `test_duplicate_and_missing_anchor_keys_are_diagnosed`, `test_relation_requires_mapped_fields_of_two_project_sources` |
+| 7 | szablony wersjonowane | `test_mapping_templates_are_versioned_and_audited`, `test_mapping_template_saved_in_wizard_is_listed` |
+| 8 | zgodność z istniejącymi widokami | `test_full_wizard_imports_and_cards_respect_acl`, `test_web_demo_shows_demo_d_next_to_existing_projects` |
+
+Bezpieczeństwo importu: formuły i błędy komórek, powtórzone nagłówki, plik nie-XLSX, rozmiar > 5 MB, `.xlsm`, ścieżki `../`/bezwzględne/poza `projects/`, zmanipulowany identyfikator pliku, brak CSRF przy wysyłce (403), przekroczenie `max_upload` (413), dostęp nie-administratora (403), tekst „poleceń” w komórce traktowany jako dane. DEMO-D: `tests/test_demo_d.py` (16 kroków, ≥ 6 działów, 4 skoroszyty o różnych strukturach, powiadomienia PLANNED, brak wysyłki).
+
+Wynik: `python -X warn_default_encoding -m pytest -q` → **263 passed**, 1 ostrzeżenie (Starlette/httpx). Uzasadniona zmiana asercji: `test_pre_control_auth_database_migrates_without_losing_users` oczekuje wersji schematu 3 (nowa migracja Connect) zamiast 2.
+
 ## 2026-11-28 — Sprint 05 / Control (PR #8)
 
 Testy (`tests/test_control.py`, 11 + dostosowany A04): migracja bazy kont z P04 bez utraty użytkowników (v2); jednorazowa migracja registry.json i obsługa silnika z bazy kontrolnej (plik bez zmian, migracja nie powtarza się); widoki administracyjne tylko dla ADMIN (403, odmowy audytowane, brak `scrypt$` w HTML, brak samodzielnej eskalacji, CSRF); nowe konto z hasłem tymczasowym (pokazanym jednorazowo, nieobecnym w audycie) i wymuszoną zmianą; dezaktywacja kończy sesje, ostatni administrator chroniony (dezaktywacja i odebranie roli); nadanie i odebranie dostępu działa w otwartej sesji; reset hasła unieważnia stare hasło i sesje; kreator projektu (5 przypadków walidacji, w tym ścieżka `../`), przypisanie kierownika, cykl życia (niedozwolone przejście 400), archiwizacja bez usuwania i wyłączenie z silnika; konfigurowalne działy z domyślnymi 8 działami; pulpit organizacji tylko dla kierowników, bez fałszywych zer przy niedostępnym źródle, administrator techniczny bez treści; filtry audytu i niemożność usunięcia wpisów.

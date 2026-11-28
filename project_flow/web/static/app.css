@@ -323,3 +323,12 @@ dialog .actions { justify-content: flex-end; }
 .theme-sun { display: none; } [data-theme="dark"] .theme-sun { display: block; } [data-theme="dark"] .theme-moon { display: none; }
 .pill { white-space: nowrap; } @media (max-width: 720px) { .pill { height: 26px; padding: 0 9px; } .demo-strip { padding: 6px 16px; } }
 .table td:first-child { white-space: nowrap; }
+
+/* Connect: import wizard progress (Sprint 05) */
+.pf-steps { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 16px; padding: 0; list-style: none; counter-reset: pfstep; }
+.pf-steps li { counter-increment: pfstep; display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: var(--r-full);
+  border: 1px solid var(--border); background: var(--surface); color: var(--text-3); font-size: var(--fs-xs); font-weight: 600; }
+.pf-steps li::before { content: counter(pfstep); }
+.pf-steps li.done { color: var(--ok); background: var(--ok-bg); border-color: transparent; }
+.pf-steps li[aria-current="step"] { color: var(--accent-text); background: var(--accent-soft); border-color: transparent; }
+.pf-card-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); }

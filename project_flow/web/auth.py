@@ -80,7 +80,28 @@ CREATE TABLE audit_log (
 CREATE TRIGGER audit_log_no_update BEFORE UPDATE ON audit_log BEGIN SELECT RAISE(ABORT, 'APPEND_ONLY'); END;
 CREATE TRIGGER audit_log_no_delete BEFORE DELETE ON audit_log BEGIN SELECT RAISE(ABORT, 'APPEND_ONLY'); END;
 """
-MIGRATIONS = (SCHEMA_V2,)  # v1 = SCHEMA (created with IF NOT EXISTS, also covers pre-versioned P04 databases)
+# v3 (Sprint 05 Connect): source priority, versioned mapping templates, explicit relations, import previews.
+SCHEMA_V3 = """
+ALTER TABLE data_sources ADD COLUMN priority INTEGER NOT NULL DEFAULT 100;
+CREATE TABLE mapping_templates (
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL, source_type TEXT NOT NULL, version INTEGER NOT NULL,
+  config_json TEXT NOT NULL CHECK (json_valid(config_json)), created_at TEXT NOT NULL, created_by TEXT NOT NULL,
+  UNIQUE (name, version)
+) STRICT;
+CREATE TABLE source_relations (
+  id INTEGER PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(project_id), name TEXT NOT NULL,
+  from_source_id TEXT NOT NULL REFERENCES data_sources(source_id), from_field TEXT NOT NULL,
+  to_source_id TEXT NOT NULL REFERENCES data_sources(source_id), to_field TEXT NOT NULL,
+  cardinality TEXT NOT NULL CHECK (cardinality IN ('1:1', '1:N')), active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1))
+) STRICT;
+CREATE TABLE import_previews (
+  token TEXT PRIMARY KEY, project_id TEXT NOT NULL, source_id TEXT NOT NULL REFERENCES data_sources(source_id),
+  sha256 TEXT NOT NULL, mapping_hash TEXT NOT NULL, config_json TEXT NOT NULL CHECK (json_valid(config_json)),
+  summary_json TEXT NOT NULL CHECK (json_valid(summary_json)), created_at TEXT NOT NULL,
+  used INTEGER NOT NULL DEFAULT 0 CHECK (used IN (0, 1))
+) STRICT;
+"""
+MIGRATIONS = (SCHEMA_V2, SCHEMA_V3)  # v1 = SCHEMA (created with IF NOT EXISTS, also covers pre-versioned P04 databases)
 
 
 def connect(path: Path) -> sqlite3.Connection:

@@ -52,7 +52,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f'Utworzono użytkownika {args.add_user}.')
         return 0
     if args.demo:
-        ws = prepare_demo(Path('runtime/demo'), password=os.environ.get('PROJECTFLOW_DEMO_PASSWORD') or None)
+        ws = prepare_demo(Path('runtime/demo'), password=os.environ.get('PROJECTFLOW_DEMO_PASSWORD') or None,
+                        include_demo_d=True)
         cfg = WebConfig(data_db=ws['data_db'], auth_db=ws['auth_db'], root=ws['root'], clock=lambda: demo.REPORT_NOW,
                         demo=True, bind_host=args.host)
         print(f"Tryb demonstracyjny — dane syntetyczne w {ws['workdir']}")

@@ -10,7 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-from .. import reports
+from .. import connect, reports
 from ..store import state_at
 
 PM = 'PROJECT_MANAGER'
@@ -80,9 +80,17 @@ def snapshot(conn: sqlite3.Connection, access: Access, now: datetime) -> tuple[d
     entry = access.entry
     today = reports.warsaw(now).date()
     max_age = reports.thresholds_for(entry.get('workflow') or {})['source_max_age_days']
-    src = reports.source_status(conn, access.project_id, entry['workbook'], today, max_age, reports.utc_text(now))
-    state = state_at(conn, access.project_id, entry['workbook'], reports.utc_text(now)) if src['status'] == 'AVAILABLE' else None
-    return src, state
+    moment = reports.utc_text(now)
+    src = reports.source_status(conn, access.project_id, entry['workbook'], today, max_age, moment)
+    if src['status'] != 'AVAILABLE':
+        return src, None
+    extra = entry.get('extra_sources') or []
+    if not extra:
+        return src, state_at(conn, access.project_id, entry['workbook'], moment)
+    # Connect: consolidated project view; every additional source must itself be available and fresh.
+    checks = [{**s, **reports.source_status(conn, access.project_id, s['source_id'], today, max_age, moment)} for s in extra]
+    state, _, conflicts = connect.consolidated_state(conn, entry, moment, {c['source_id'] for c in checks if c['status'] == 'AVAILABLE'})
+    return {**src, 'extra': checks, 'conflicts': conflicts}, state
 
 
 def visible_tasks(state: dict, access: Access) -> set[str]:

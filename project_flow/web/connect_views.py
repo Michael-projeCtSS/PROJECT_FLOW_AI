@@ -1,0 +1,410 @@
+"""ProjectFlow Connect web views (docs/CONNECT.md). Administration of sources, the 10-step import wizard, mapping
+templates and relations require system role ADMIN and the session CSRF token. Wizard state travels in the form but
+is re-validated on every step, and the final import is bound to the previewed file hash and mapping hash.
+Device cards are a project view under the regular backend ACL."""
+from __future__ import annotations
+
+import json
+from email.parser import BytesParser
+from email.policy import HTTP
+from urllib.parse import quote
+
+from fastapi import Request
+from fastapi.responses import RedirectResponse
+
+from .. import connect, control, reports, store
+from ..core import MAX_FILE
+from . import auth, data
+
+STEPS = ('Projekt', 'Typ źródła', 'Plik', 'Arkusz', 'Wiersz nagłówków', 'Kolumny i identyfikator', 'Typy i pola wymagane',
+         'Normalizacja statusów', 'Podgląd i walidacja', 'Zatwierdzenie importu')
+MAX_PARTS = 4
+
+
+def parse_multipart(content_type: str, body: bytes) -> dict[str, tuple[str | None, bytes]]:
+    """Minimal multipart/form-data reader (stdlib only, no extra dependency); at most MAX_PARTS parts."""
+    if not content_type.lower().startswith('multipart/form-data') or 'boundary=' not in content_type:
+        raise connect.ConnectError('Oczekiwano formularza z plikiem (multipart/form-data).')
+    msg = BytesParser(policy=HTTP).parsebytes(b'Content-Type: ' + content_type.encode('latin-1') + b'\r\n\r\n' + body)
+    if not msg.is_multipart():
+        raise connect.ConnectError('Niepoprawny formularz przesyłania pliku.')
+    parts = list(msg.iter_parts())
+    if len(parts) > MAX_PARTS:
+        raise connect.ConnectError('Zbyt wiele pól formularza.')
+    out = {}
+    for part in parts:
+        name = part.get_param('name', header='content-disposition')
+        if name:
+            out[str(name)] = (part.get_filename(), part.get_payload(decode=True) or b'')
+    return out
+
+
+def install(app, cfg, dbs, user_of, render, read_form, one, admin_of) -> None:
+    def now_and_day():
+        now = cfg.clock()
+        return now, reports.warsaw(now).date()
+
+    def entry_of(pid: str) -> dict | None:
+        return next((e for e in data.registry_projects(cfg.root) if e['project_id'] == pid), None)
+
+    def workflow_of(pid: str) -> dict | None:
+        return (entry_of(pid) or {}).get('workflow')
+
+    def project_of(aconn, pid: str) -> dict:
+        project = next((p for p in control.projects(aconn) if p['project_id'] == pid), None)
+        if project is None:
+            raise control.ControlError('Nie znaleziono projektu.')
+        return project
+
+    def source_rows(dconn, project: dict) -> list[dict]:
+        now, today = now_and_day()
+        max_age = reports.thresholds_for(workflow_of(project['project_id']) or {})['source_max_age_days'] \
+            if project['status'] != 'ARCHIVED' else 0
+        rows = []
+        for s in project['sources']:
+            status = reports.source_status(dconn, project['project_id'], connect.engine_id(s), today, max_age, reports.utc_text(now))
+            rows.append({**s, 'status': status['status'], 'error_code': status['error_code'],
+                         'last_valid_as_of': status['last_valid_as_of'], 'mapped': bool(s['config']) or s['is_primary']})
+        return rows
+
+    # --- source manager (C1) ---
+
+    def sources_page(request, dconn, aconn, pid: str, status: int = 200, **extra):
+        project = project_of(aconn, pid)
+        return render(request, 'sources.html', {
+            'active': 'admin-sources', 'project': project, 'rows': source_rows(dconn, project),
+            'relations': connect.relations(aconn, pid), 'types': list(connect.KIND_BY_TYPE),
+            'departments': control.departments(aconn, active_only=True), **extra}, 400 if extra.get('error') else status)
+
+    @app.get('/admin/sources')
+    def admin_sources(request: Request, project: str = ''):
+        with dbs() as (dconn, aconn):
+            admin_of(request, aconn)
+            if project:
+                return sources_page(request, dconn, aconn, project[:32])
+            projects = [p for p in control.projects(aconn) if p['status'] != 'ARCHIVED']
+            return render(request, 'sources_index.html', {'active': 'admin-sources', 'projects': projects})
+
+    @app.post('/admin/sources')
+    async def admin_source_create(request: Request):
+        with dbs() as (dconn, aconn):
+            actor = admin_of(request, aconn)
+            form = await read_form(request, actor)
+            pid = one(form, 'project_id')[:32]
+            try:
+                sid = connect.add_source(aconn, actor, cfg.root, pid, {k: one(form, k) for k in ('type', 'name', 'owner', 'path', 'priority')})
+            except (connect.ConnectError, control.ControlError) as exc:
+                return sources_page(request, dconn, aconn, pid, error=str(exc))
+        return RedirectResponse(f'/admin/sources/{quote(sid, safe="")}', status_code=303)
+
+    def source_page(request, dconn, aconn, sid: str, **extra):
+        src = connect.source(aconn, sid)
+        project = project_of(aconn, src['project_id'])
+        row = next(r for r in source_rows(dconn, project) if r['source_id'] == sid)
+        checks = [dict(zip(('checked_at', 'outcome', 'error_code', 'recovered'), r)) for r in dconn.execute(
+            'SELECT checked_at, outcome, error_code, recovered FROM source_checks WHERE project_id = ? AND source_id = ? '
+            'ORDER BY id DESC LIMIT 20', (src['project_id'], connect.engine_id(src)))]
+        return render(request, 'source.html', {'active': 'admin-sources', 'project': project, 'src': row, 'checks': checks,
+                                               'departments': control.departments(aconn, active_only=True), **extra},
+                      400 if extra.get('error') else 200)
+
+    @app.get('/admin/sources/{sid}')
+    def admin_source(request: Request, sid: str):
+        with dbs() as (dconn, aconn):
+            admin_of(request, aconn)
+            try:
+                return source_page(request, dconn, aconn, sid)
+            except connect.ConnectError as exc:
+                raise control.ControlError(str(exc)) from exc
+
+    @app.post('/admin/sources/{sid}')
+    async def admin_source_update(request: Request, sid: str):
+        with dbs() as (dconn, aconn):
+            actor = admin_of(request, aconn)
+            form = await read_form(request, actor)
+            try:
+                connect.update_source(aconn, actor, cfg.root, sid, {k: one(form, k) for k in ('name', 'owner', 'path', 'priority', 'active')})
+                return source_page(request, dconn, aconn, sid, message='Zapisano ustawienia źródła.')
+            except (connect.ConnectError, control.ControlError) as exc:
+                return source_page(request, dconn, aconn, sid, error=str(exc))
+
+    def refresh(dconn, aconn, actor, src: dict) -> str:
+        now, today = now_and_day()
+        if src['is_primary']:
+            result = store.ingest_project(dconn, cfg.root, src['project_id'], today, now)
+            outcome, code = result.get('outcome'), result.get('error_code')
+        else:
+            if not src['path'] or not src['config']:
+                raise connect.ConnectError(f'{src["name"]}: brak ścieżki monitorowanej lub zatwierdzonego mapowania — użyj kreatora importu.')
+            result = connect.ingest(dconn, cfg.root, src, today, now, workflow_of(src['project_id']), entry_of(src['project_id']))
+            outcome, code = result['outcome'], result.get('error_code')
+        control.audit(aconn, actor, 'SOURCE_REFRESHED', project_id=src['project_id'], target=src['source_id'],
+                      new={'outcome': outcome, 'error_code': code})
+        return f'{src["name"]}: {outcome}' + (f' ({code})' if code else '')
+
+    @app.post('/admin/sources/{sid}/refresh')
+    async def admin_source_refresh(request: Request, sid: str):
+        with dbs() as (dconn, aconn):
+            actor = admin_of(request, aconn)
+            await read_form(request, actor)
+            try:
+                return source_page(request, dconn, aconn, sid, message=refresh(dconn, aconn, actor, connect.source(aconn, sid)))
+            except connect.ConnectError as exc:
+                return source_page(request, dconn, aconn, sid, error=str(exc))
+
+    @app.post('/admin/projects/{pid}/refresh')
+    async def admin_project_refresh(request: Request, pid: str):
+        with dbs() as (dconn, aconn):
+            actor = admin_of(request, aconn)
+            await read_form(request, actor)
+            results = []
+            for src in project_of(aconn, pid)['sources']:
+                if src['active'] and (src['is_primary'] or (src['path'] and src['config'])):
+                    results.append(refresh(dconn, aconn, actor, src))
+            return sources_page(request, dconn, aconn, pid, message='Odświeżono: ' + ('; '.join(results) or 'brak źródeł monitorowanych'))
+
+    # --- relations (C5) ---
+
+    @app.post('/admin/projects/{pid}/relations')
+    async def admin_relation_create(request: Request, pid: str):
+        with dbs() as (dconn, aconn):
+            actor = admin_of(request, aconn)
+            form = await read_form(request, actor)
+            try:
+                if one(form, 'relation_id'):
+                    connect.set_relation_active(aconn, actor, pid, int(one(form, 'relation_id')), one(form, 'active') == '1')
+                    return sources_page(request, dconn, aconn, pid, message='Zmieniono stan relacji.')
+                connect.add_relation(aconn, actor, pid, {k: one(form, k) for k in ('name', 'cardinality', 'from_source', 'from_field',
+                                                                                    'to_source', 'to_field')})
+                return sources_page(request, dconn, aconn, pid, message='Dodano relację.')
+            except (connect.ConnectError, control.ControlError, ValueError) as exc:
+                return sources_page(request, dconn, aconn, pid, error=str(exc) or 'Nieprawidłowe dane relacji.')
+
+    # --- import wizard (C2/C3/C7) ---
+
+    def wizard(request, aconn, src: dict, step: int, state: dict, status: int = 200, **extra):
+        return render(request, 'import.html', {'active': 'admin-sources', 'src': src, 'project': project_of(aconn, src['project_id']),
+                                               'steps': STEPS, 'step': step, 'state': state,
+                                               'state_json': json.dumps(state.get('config') or {}, ensure_ascii=False),
+                                               'templates': connect.templates(aconn, src['type']), **extra},
+                      400 if extra.get('error') else status)
+
+    def editable(aconn, sid: str) -> dict:
+        src = connect.source(aconn, sid)
+        if src['is_primary'] or src['type'] not in connect.KIND_BY_TYPE:
+            raise control.ControlError('Źródło główne (Tasks) czyta kontrakt arkusza P00/P02 — kreator dotyczy źródeł dodatkowych.')
+        if not src['active']:
+            raise control.ControlError('Źródło jest wyłączone.')
+        return src
+
+    @app.get('/admin/sources/{sid}/import')
+    def import_start(request: Request, sid: str):
+        with dbs() as (_, aconn):
+            admin_of(request, aconn)
+            try:
+                src = editable(aconn, sid)
+            except connect.ConnectError as exc:
+                raise control.ControlError(str(exc)) from exc
+            return wizard(request, aconn, src, 3, {})
+
+    def after_upload(request, aconn, src, raw: bytes):
+        sha = connect.store_upload(cfg.root, src['project_id'], raw)
+        names = connect.sheets(raw)
+        current = src['config'].get('sheet')
+        return wizard(request, aconn, src, 4, {'sha': sha, 'sheets': names,
+                                               'config': {'sheet': current if current in names else names[0],
+                                                          'header_row': src['config'].get('header_row', 1)}})
+
+    @app.post('/admin/sources/{sid}/import/upload')
+    async def import_upload(request: Request, sid: str):
+        with dbs() as (_, aconn):
+            actor = admin_of(request, aconn)
+            src = editable(aconn, sid)
+            body = await request.body()
+            try:
+                if len(body) > cfg.max_upload:
+                    raise connect.ConnectError('Plik jest większy niż dopuszczalne 5 MB.')
+                parts = parse_multipart(request.headers.get('content-type', ''), body)
+                if not auth.same(parts.get('csrf', (None, b''))[1].decode('utf-8', 'replace'), actor['csrf']):
+                    raise data.Forbidden('csrf')
+                filename, raw = parts.get('file', (None, b''))
+                if not filename or not filename.lower().endswith('.xlsx') or not raw:
+                    raise connect.ConnectError('Wybierz plik .xlsx.')
+                return after_upload(request, aconn, src, raw)
+            except connect.ConnectError as exc:
+                return wizard(request, aconn, src, 3, {}, error=str(exc))
+
+    @app.post('/admin/sources/{sid}/import')
+    async def import_step(request: Request, sid: str):
+        with dbs() as (dconn, aconn):
+            actor = admin_of(request, aconn)
+            form = await read_form(request, actor)
+            src = editable(aconn, sid)
+            step = int(one(form, 'step', '3')) if one(form, 'step', '3').isdigit() else 3
+            try:
+                if one(form, 'action') == 'monitored':
+                    return after_upload(request, aconn, src, connect.read_monitored(cfg.root, src))
+                return import_advance(request, dconn, aconn, actor, src, step, form)
+            except FileNotFoundError:
+                return wizard(request, aconn, src, 3, {}, error='Plik monitorowany jest niedostępny.')
+            except (connect.ConnectError, control.ControlError) as exc:
+                return wizard(request, aconn, src, 3, {}, error=str(exc))
+            except (TypeError, AttributeError, KeyError, ValueError):  # tampered wizard state: fail closed
+                return wizard(request, aconn, src, 3, {}, error='Uszkodzony stan kreatora — zacznij od nowa.')
+
+    def import_advance(request, dconn, aconn, actor, src, step, form):
+        try:
+            config = json.loads(one(form, 'config', '{}'))
+            if not isinstance(config, dict):
+                raise ValueError
+        except ValueError as exc:
+            raise connect.ConnectError('Uszkodzony stan kreatora — zacznij od nowa.') from exc
+        sha = one(form, 'sha')
+        raw = connect.read_upload(cfg.root, src['project_id'], sha)
+        state = {'sha': sha, 'config': config}
+        back = one(form, 'action') == 'back'
+        if step == 4:  # sheet chosen -> header row
+            if back:
+                return wizard(request, aconn, src, 3, {})
+            names = connect.sheets(raw)
+            if one(form, 'sheet') not in names:
+                raise connect.ConnectError('Wybierz arkusz z listy.')
+            config['sheet'] = one(form, 'sheet')
+            return header_step(request, aconn, src, raw, state, config.get('header_row', 1))
+        if step == 5:  # header row chosen -> columns
+            try:
+                header_row = int(one(form, 'header_row', '1'))
+            except ValueError as exc:
+                raise connect.ConnectError('Wiersz nagłówków musi być liczbą.') from exc
+            if back:
+                return wizard(request, aconn, src, 4, {**state, 'sheets': connect.sheets(raw)})
+            if one(form, 'action') == 'refresh':
+                return header_step(request, aconn, src, raw, state, header_row)
+            headers, _, _ = connect.preview_table(raw, config['sheet'], header_row)
+            config['header_row'] = header_row
+            return columns_step(request, aconn, src, headers, state)
+        headers, rows, total = connect.preview_table(raw, config.get('sheet', ''), int(config.get('header_row', 1)))
+        if step == 6:  # field names + business key -> types
+            if back:
+                return header_step(request, aconn, src, raw, state, config['header_row'])
+            if one(form, 'action') == 'template':
+                tpl = next((t for t in connect.templates(aconn, src['type']) if str(t['id']) == one(form, 'template_id')), None)
+                if tpl is None:
+                    return columns_step(request, aconn, src, headers, state, error='Wybierz szablon.')
+                return columns_step(request, aconn, src, headers, state, template=tpl['config'],
+                                    message=f'Zastosowano szablon {tpl["name"]} v{tpl["version"]} — sprawdź propozycję.')
+            old = config.get('columns') or {}
+            columns = {}
+            for i, h in enumerate(headers):
+                field = one(form, f'field__{i}').strip()
+                if h and field:
+                    columns[h] = {'field': field, 'type': old.get(h, {}).get('type', 'text'), 'required': old.get(h, {}).get('required', False)}
+            config.update(columns=columns, key=one(form, 'key').strip())
+            try:
+                connect.validate_config(config, src['type'])
+            except connect.ConnectError as exc:
+                return columns_step(request, aconn, src, headers, state, error=str(exc))
+            return wizard(request, aconn, src, 7, state, headers=headers)
+        if step == 7:  # types + required -> status normalisation
+            if back:
+                return columns_step(request, aconn, src, headers, state)
+            for i, h in enumerate(headers):
+                if h in config.get('columns', {}):
+                    config['columns'][h].update(type=one(form, f'type__{i}', 'text'), required=one(form, f'required__{i}') == '1')
+            try:
+                connect.validate_config(config, src['type'])
+            except connect.ConnectError as exc:
+                return wizard(request, aconn, src, 7, state, headers=headers, error=str(exc))
+            return status_step(request, aconn, src, raw, state)
+        if step == 8:  # status map -> preview
+            if back:
+                return wizard(request, aconn, src, 7, state, headers=headers)
+            status_map = {one(form, f'status_from__{i}'): one(form, f'status_to__{i}').strip() for i in range(200)
+                          if one(form, f'status_from__{i}') and one(form, f'status_to__{i}').strip()}
+            config['status_map'] = status_map
+            return preview_step(request, dconn, aconn, src, raw, state)
+        if step == 9:  # optional template save -> confirmation
+            if back:
+                return status_step(request, aconn, src, raw, state)
+            if one(form, 'action') == 'save_template':
+                try:
+                    version = connect.save_template(aconn, actor, one(form, 'template_name'), src['type'], config)
+                except connect.ConnectError as exc:
+                    return preview_step(request, dconn, aconn, src, raw, state, error=str(exc))
+                return preview_step(request, dconn, aconn, src, raw, state, message=f'Zapisano szablon w wersji v{version}.')
+            summary = connect.preview(dconn, aconn, src, raw, config, cfg.clock())
+            return wizard(request, aconn, src, 10, state, summary=summary)
+        if step == 10:  # approve -> import
+            if back:
+                return preview_step(request, dconn, aconn, src, raw, state)
+            now, today = now_and_day()
+            try:
+                result = connect.commit(dconn, aconn, cfg.root, src, one(form, 'token'), raw, actor, today, now,
+                                        workflow_of(src['project_id']), entry_of(src['project_id']))
+            except connect.ConnectError as exc:
+                return preview_step(request, dconn, aconn, src, raw, state, error=str(exc))
+            return source_page(request, dconn, aconn, src['source_id'],
+                               message=f'Zaimportowano: {result["outcome"]} (snapshot {result["snapshot_id"]}).')
+        raise connect.ConnectError('Nieznany krok kreatora.')
+
+    def header_step(request, aconn, src, raw, state, header_row):
+        config = state['config']
+        try:
+            headers, rows, total = connect.preview_table(raw, config['sheet'], int(header_row))
+            error = ''
+        except connect.ConnectError as exc:
+            headers, rows, total, error = [], [], 0, str(exc)
+        config['header_row'] = int(header_row)
+        return wizard(request, aconn, src, 5, state, headers=headers, rows=rows, total=total, error=error)
+
+    def columns_step(request, aconn, src, headers, state, template=None, message='', error=''):
+        base = template or (state['config'] if state['config'].get('columns') else src['config'])
+        suggestions = connect.suggest(headers, base)
+        key = (template or {}).get('key') or state['config'].get('key') or src['config'].get('key', '')
+        if template:
+            state['config'].update(columns={h: spec for h, spec in template.get('columns', {}).items() if h in headers},
+                                   status_map=template.get('status_map', {}))
+        return wizard(request, aconn, src, 6, state, headers=headers, suggestions=suggestions, key=key,
+                      required=connect.REQUIRED_FIELDS.get(connect.KIND_BY_TYPE[src['type']], ()), message=message, error=error)
+
+    def status_step(request, aconn, src, raw, state):
+        config = state['config']
+        column = next((h for h, spec in config['columns'].items() if spec['field'] == 'status'), None)
+        values = []
+        if column:
+            headers, rows = connect.table(raw, config['sheet'], int(config['header_row']))
+            index = [h.casefold() for h in headers].index(column.casefold())
+            values = sorted({connect._text(r[index]) for _, r in rows if index < len(r) and connect._text(r[index])})[:200]
+        allowed = connect.ENUMS.get((connect.KIND_BY_TYPE[src['type']], 'status'), ())
+        return wizard(request, aconn, src, 8, state, status_values=values, allowed=allowed, column=column)
+
+    def preview_step(request, dconn, aconn, src, raw, state, message='', error=''):
+        cfg_ok = connect.validate_config(state['config'], src['type'])
+        entities, errors = connect.parse(raw, cfg_ok, src.get('owner') or '')
+        return wizard(request, aconn, src, 9, state, checked={'valid': len(entities), 'errors': errors[:50], 'invalid': len(errors),
+                                                               'sample': [{'key': k, **f} for _, k, _, f in entities[:10]]},
+                      message=message, error=error)
+
+    # --- mapping templates (C4) ---
+
+    @app.get('/admin/templates')
+    def admin_templates(request: Request):
+        with dbs() as (_, aconn):
+            admin_of(request, aconn)
+            return render(request, 'mapping_templates.html', {'active': 'admin-templates', 'templates': connect.templates(aconn)})
+
+    # --- device cards: project view under the backend ACL ---
+
+    @app.get('/p/{pid}/cards')
+    def cards(request: Request, pid: str):
+        with dbs() as (dconn, aconn):
+            user = user_of(request, aconn)
+            access = data.access_for(user, pid, cfg.root)
+            src = data.snapshot(dconn, access, cfg.clock())[0]
+            view = connect.device_cards(dconn, aconn, access.entry, reports.utc_text(cfg.clock()))
+            if not access.is_pm:  # department users see only cards that contain their department's records
+                def mine(card):
+                    records = list(card['records'].values()) + [m for link in card['links'].values() for m in link['matches']]
+                    return any(r.get('department') in access.departments for r in records)
+                view = {**view, 'cards': [c for c in view['cards'] if mine(c)], 'diagnostics': []}
+        return render(request, 'cards.html', {'access': access, 'active': 'cards', 'source': src, 'view': view})
