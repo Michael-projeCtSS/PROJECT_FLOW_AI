@@ -1,5 +1,29 @@
 # Raport weryfikacyjny
 
+## 2026-11-28 — P01: SQLite, snapshoty, idempotencja
+
+Środowisko: Python 3.12.10, SQLite 3.49.1 (lokalnie); CI: ubuntu-latest, Python 3.12 (setup-python).
+
+| Wymaganie | Test(y) |
+|---|---|
+| migracje: świeża baza, ponowne uruchomienie, baza nowsza niż kod, atomowość nieudanej migracji | `test_migrate_fresh_and_idempotent`, `test_schema_newer_than_code_rejected`, `test_failed_migration_is_atomic` |
+| identyczny hash: brak duplikatu, ale ponowna walidacja aktualności | `test_identical_hash_creates_no_duplicate`, `test_identical_hash_is_revalidated_for_freshness` |
+| A → B → A: 2 snapshoty, 3 aktywacje, pełna historia | `test_a_b_a_keeps_two_snapshots_and_full_history` |
+| błąd źródła: brak fallbacku, historia zachowana; nieznany projekt nic nie zapisuje | `test_source_failure_keeps_history_without_fallback`, `test_unknown_project_ingest_writes_nothing` |
+| transakcje: błąd w trakcie zapisu → pełny rollback; zajęta baza → `DB_BUSY` | `test_write_failure_rolls_back_everything`, `test_busy_database_fails_closed` |
+| historia append-only (UPDATE/DELETE zablokowane) | `test_append_only_tables` |
+| izolacja projektów w SQL (6 prób naruszenia → IntegrityError) | `test_sql_enforces_project_isolation` |
+| szkic zewnętrzny wyłącznie z interfejsu danych publicznych | `test_public_interface_returns_only_approved_public_data`, `test_external_draft_uses_public_interface`, `test_persistent_result_matches_p00` |
+| wiadomości: jednokrotne przetworzenie, osobne skrzynki, MANUAL_REVIEW = przetworzona, FAILED → bezpieczne ponowienie, błąd zapisu → FAILED i ponowienie, brak zapisu wiadomości bez ID, zegar musi mieć strefę | `test_message_processed_once`, `test_same_provider_id_in_other_mailbox_is_separate`, `test_business_manual_review_is_processed_not_failed`, `test_failed_processing_is_retryable_without_duplicates`, `test_store_failure_marks_message_failed_and_allows_retry`, `test_invalid_mail_is_not_persisted`, `test_naive_clock_rejected` |
+| brak treści, tematu i nadawcy wiadomości w bazie | `test_no_message_content_or_sender_stored` |
+| CLI: bez `--db` bajtowo jak P00; `--db` domyślnie `runtime/project_flow.sqlite`; `--ingest` | `test_cli_without_db_is_byte_compatible`, `test_cli_db_default_location_and_idempotency`, `test_cli_ingest` |
+
+**Wyniki:** `python -X warn_default_encoding -m pytest -q` → **76 passed** (50 P00/P00.1 + 26 P01). Demo bez `--db` identyczne z `fixtures/demo_output_{en,pl,blocked}.json`. Demo `--db` uruchomione 2× → `PROCESSED`, potem `already_processed: true`, `attempts: 1`. `--ingest DEMO-B --db` → `NEW`, aktywowany.
+
+**CI (P00.1, run 46142240425):** instalacja z `requirements.lock.txt --require-hashes` na Linuksie: 7 pakietów (colorama pominięta znacznikiem `sys_platform == "win32"`), `pip check` OK, 50 passed, demo OK — lock zgodny ze środowiskiem CI.
+
+**Ograniczenia:** jeden lokalny zapisujący (brak leasingu); powtórka przetworzonej wiadomości nie zwraca treści szkicu; retencja i backup/restore niezaimplementowane (zaprojektowane: P10/migracja); interfejs publiczny zwraca też metadane pochodzenia (task_id, komórka, hash, data biznesowa) — wymagane do provenance, nie trafiają do treści szkicu.
+
 ## 2026-11-28 — P00.1: poprawki audytu P00
 
 Środowisko jak w ETAP 0 (Python 3.12.10, zależności z `requirements.lock.txt`).

@@ -2,7 +2,8 @@
 
 - P00: lokalny demonstrator zweryfikowany ponownie 2026-11-28 (ETAP 0).
 - P00.1: poprawki F1–F4 i D1–D3, `.gitignore`, `.gitattributes`, `.claude/settings.json` — 50 passed (także z wymuszonym EncodingWarning); gałąź `fix/p00.1-hardening`, PR do audytu (nie scalać bez akceptacji).
-- Następne: P01 — SQLite, snapshoty, idempotencja (plan zatwierdzony z wymaganiami 1–10) na gałęzi `feature/p01-storage`.
+- P01: SQLite, migracje, snapshoty z historią aktywacji, idempotencja wiadomości, izolacja w SQL — 76 passed; gałąź `feature/p01-storage`, PR z bazą `fix/p00.1-hardening` (audyt osobno; nie scalać bez akceptacji).
+- Następne: po audycie i scaleniu PR P00.1 i P01 — P02 (diff i routing). Nie rozpoczęte.
 - Repozytorium: prywatne GitHub `PROJECT_FLOW_AI`; `main` = stabilna wersja; etapy przez gałęzie `feature/*` / `fix/*` i PR; bez force push.
 - Decyzje: Excel read-only; lokalny dry-run; brak modelu/realnej poczty w P00; Microsoft 365 tylko hipoteza do potwierdzenia; brak autonomicznych odpowiedzi klientom; **Python 3.12 oficjalną wersją projektu (kod zgodny z 3.11+)**; zależności instalowane z `requirements.lock.txt` (`--require-hashes`).
 - Otwarte: rzeczywiste formaty plików, dostawca poczty, licencje, role i odpowiedzialność, polityka AI/RODO, sposób hostowania.
@@ -11,6 +12,13 @@
 Po każdym etapie dopisz: datę, ID, zmienione pliki, decyzje, komendy i rzeczywiste wyniki testów, ograniczenia, kolejny krok. Nie wpisuj niezweryfikowanych sukcesów.
 
 ## Dziennik
+
+### 2026-11-28 — P01 (SQLite: snapshoty i idempotencja)
+- Zmienione pliki: `project_flow/store.py` (nowy), `project_flow/core.py` (wydzielone `resolve`/`compose`/`registered`, typy `Snapshot` i `PublicFact`, bez zmiany zachowania), `project_flow/__main__.py` (`--db [PATH]`, `--ingest`, `--mailbox`, `--now`), `tests/test_store.py` (26 testów), `docs/ARCHITECTURE.md`, `README.md`, `.github/workflows/tests.yml`, `STATUS.md`, `VERIFY.md`.
+- Decyzje: migracje przez `PRAGMA user_version`; tożsamość snapshotu (`snapshots`) oddzielona od aktywacji (`snapshot_activations`); każdy odczyt w `source_checks` z ponowną walidacją aktualności; wiadomości PROCESSED (także decyzja MANUAL_REVIEW) vs FAILED (błąd źródła/zapisu, ponawialne); zdarzenia z `dedup_key`; izolacja projektów przez złożone FK; widok `public_facts` jako jedyne wejście szkiców; historia append-only, retencja jako przyszła migracja; brak treści/tematu/nadawcy wiadomości w bazie; SQLite ≥ 3.38 wymagany (`SQLITE_TOO_OLD`).
+- Komendy i wyniki: `python -X warn_default_encoding -m pytest -q` → 76 passed; demo bez `--db` identyczne z P00 (en/pl/unknown); `--db` 2× → drugi wynik `already_processed: true`, `attempts: 1`; `--ingest DEMO-B --db` → `NEW`.
+- Ograniczenia: jeden lokalny zapisujący (współbieżność/leasing — P04+); powtórka PROCESSED nie odtwarza treści szkicu (cykl szkiców — P05); MANUAL_REVIEW z powodu danych (np. nieaktualne) jest ostateczny dla danej wiadomości; brak backupu/restore (P10).
+- Następny krok: audyt PR P00.1 i P01; P02 dopiero po akceptacji.
 
 ### 2026-11-28 — P00.1 (poprawki audytu)
 - Zmienione pliki: `project_flow/core.py` (odrzucanie aktywnej zawartości i danych zewnętrznych bez rozróżniania wielkości liter, dokładny kod projektu), `tests/test_core.py` (UTF-8, +29 testów), `pytest.ini` (nowy), `docs/EXCEL.md` (D1–D3), `.claude/settings.json`, `.github/workflows/tests.yml` (tryb EncodingWarning), `STATUS.md`, `VERIFY.md`.

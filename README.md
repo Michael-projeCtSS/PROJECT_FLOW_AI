@@ -18,6 +18,14 @@ py -3.12 -m venv .venv
 
 Linux/macOS: `python3 -m venv .venv`, następnie `.venv/bin/python` zamiast ścieżki Windows. Jeśli używasz aktywnego venv, `python -m pytest -q` oraz `python -m project_flow ...`.
 
+Trwały zapis (P01, lokalny SQLite, domyślnie `runtime/project_flow.sqlite`, ignorowany przez git):
+
+```powershell
+.\.venv\Scripts\python.exe -m project_flow --root fixtures --mail fixtures/mail/status_en.json --as-of 2026-11-28 --db
+.\.venv\Scripts\python.exe -m project_flow --root fixtures --ingest DEMO-A --as-of 2026-11-28 --db
+```
+Ponowne przetworzenie tego samego `message_id` zwraca `already_processed: true` bez nowych zdarzeń. `--now 2026-11-28T12:00:00Z` ustala zegar UTC (testy/demo). Bez `--db` wynik jest identyczny jak w P00.
+
 Wynik: JSON z decyzją `DRAFT_REVIEW` albo `MANUAL_REVIEW`, tekstem szkicu, odwołaniami do źródeł i problemami do koordynatora. Nic nie jest wysyłane. W demonstracji nie używa się modelu AI ani sieci. Data --as-of jest jawnie zamrożona dla fixture.
 
 ## Uruchom Claude Code
@@ -38,7 +46,7 @@ Jedna sesja = jeden etap, nie wczytuj wszystkich dokumentów naraz. Po zaakcepto
 - Testy regresji, specyfikacje, zadania, instrukcje i źródła techniczne.
 
 ## Czego jeszcze nie ma
-Baza historii, detekcja zmian między snapshotami, panel, harmonogram, rzeczywista AI, poczta/SharePoint, akceptacje użytkowników i wysyłka. Wszystkie są osobnymi zadaniami. Nie ma dostępu do firmowych danych, ani potwierdzenia, że firma używa Microsoft 365. Nie instaluj n8n/React/Docker/PostgreSQL dopóki nie wynika to z potrzeb. Integracje można wymienić bez zmiany logiki domenowej.
+Detekcja zmian między snapshotami (P02), panel, harmonogram, rzeczywista AI, poczta/SharePoint, akceptacje użytkowników i wysyłka. Wszystkie są osobnymi zadaniami. Nie ma dostępu do firmowych danych, ani potwierdzenia, że firma używa Microsoft 365. Nie instaluj n8n/React/Docker/PostgreSQL dopóki nie wynika to z potrzeb. Integracje można wymienić bez zmiany logiki domenowej.
 
 ## Dokumentacja
 - `docs/PRODUCT.md` — cel, role, wymagania i KPI.

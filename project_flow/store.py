@@ -1,0 +1,378 @@
+"""P01 SQLite store: immutable snapshots, activation history, idempotent message processing.
+
+Single local writer (CLI). Every unit of work is one explicit transaction; reads and validation of
+source files happen outside it. Message bodies, subjects, senders and secrets are never stored.
+"""
+from __future__ import annotations
+
+import json
+import sqlite3
+from contextlib import contextmanager
+from datetime import date, datetime, timezone
+from pathlib import Path
+from typing import Any, Iterator
+
+from openpyxl.utils import get_column_letter
+
+from .core import HEADERS, InputError, PublicFact, Snapshot, compose, manual, read_snapshot, registered, resolve
+
+DEFAULT_DB = Path('runtime/project_flow.sqlite')
+DEFAULT_MAILBOX = 'fixture'
+SNAPSHOT_SCHEMA = 1  # version of the validated Tasks contract stored in snapshots.schema_version
+PUBLIC_FIELDS = ('public_summary', 'public_status', 'public_due_date')
+RETRYABLE = frozenset({'SOURCE_UNAVAILABLE', 'INPUT_OR_SOURCE_ERROR', 'STORE_WRITE_FAILED', 'DB_BUSY'})
+APPEND_ONLY = ('snapshots', 'facts', 'source_checks', 'snapshot_activations', 'events')
+
+SCHEMA_V1 = """
+CREATE TABLE projects (
+  project_id TEXT PRIMARY KEY CHECK (length(project_id) BETWEEN 1 AND 64),
+  active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1))
+) STRICT;
+CREATE TABLE snapshots (
+  id INTEGER PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(project_id),
+  source_id TEXT NOT NULL,
+  sha256 TEXT NOT NULL CHECK (length(sha256) = 64),
+  schema_version INTEGER NOT NULL,
+  business_updated_at TEXT NOT NULL,
+  fetched_at TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'VALID' CHECK (status = 'VALID'),
+  UNIQUE (project_id, source_id, sha256),
+  UNIQUE (id, project_id),
+  UNIQUE (id, project_id, source_id)
+) STRICT;
+CREATE INDEX snapshots_fetched ON snapshots(project_id, fetched_at);
+CREATE TABLE facts (
+  snapshot_id INTEGER NOT NULL,
+  project_id TEXT NOT NULL,
+  row_key TEXT NOT NULL,
+  row_index INTEGER NOT NULL CHECK (row_index >= 2),
+  field TEXT NOT NULL,
+  value TEXT NOT NULL,
+  visibility TEXT NOT NULL CHECK (visibility IN ('public', 'internal')),
+  locator TEXT NOT NULL,
+  PRIMARY KEY (snapshot_id, row_key, field),
+  FOREIGN KEY (snapshot_id, project_id) REFERENCES snapshots(id, project_id) ON DELETE CASCADE,
+  CHECK (visibility = 'internal' OR field IN ('public_summary', 'public_status', 'public_due_date'))
+) STRICT;
+CREATE TABLE source_checks (
+  id INTEGER PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(project_id),
+  source_id TEXT NOT NULL,
+  checked_at TEXT NOT NULL,
+  as_of TEXT NOT NULL,
+  outcome TEXT NOT NULL CHECK (outcome IN ('NEW', 'UNCHANGED', 'REACTIVATED', 'FAILED')),
+  error_code TEXT,
+  snapshot_id INTEGER,
+  UNIQUE (id, project_id),
+  FOREIGN KEY (snapshot_id, project_id, source_id) REFERENCES snapshots(id, project_id, source_id),
+  CHECK ((outcome = 'FAILED') = (snapshot_id IS NULL)),
+  CHECK ((outcome = 'FAILED') = (error_code IS NOT NULL))
+) STRICT;
+CREATE INDEX source_checks_latest ON source_checks(project_id, source_id, id);
+CREATE TABLE snapshot_activations (
+  id INTEGER PRIMARY KEY,
+  project_id TEXT NOT NULL,
+  source_id TEXT NOT NULL,
+  snapshot_id INTEGER NOT NULL,
+  check_id INTEGER NOT NULL UNIQUE,
+  activated_at TEXT NOT NULL,
+  FOREIGN KEY (snapshot_id, project_id, source_id) REFERENCES snapshots(id, project_id, source_id),
+  FOREIGN KEY (check_id, project_id) REFERENCES source_checks(id, project_id)
+) STRICT;
+CREATE INDEX activations_latest ON snapshot_activations(project_id, source_id, id);
+CREATE TABLE messages (
+  mailbox_id TEXT NOT NULL,
+  provider_id TEXT NOT NULL,
+  project_id TEXT REFERENCES projects(project_id),
+  snapshot_id INTEGER,
+  status TEXT NOT NULL CHECK (status IN ('PROCESSED', 'FAILED')),
+  decision TEXT NOT NULL CHECK (decision IN ('DRAFT_REVIEW', 'MANUAL_REVIEW')),
+  reason TEXT,
+  attempts INTEGER NOT NULL CHECK (attempts >= 1),
+  first_seen_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (mailbox_id, provider_id),
+  FOREIGN KEY (snapshot_id, project_id) REFERENCES snapshots(id, project_id),
+  CHECK (snapshot_id IS NULL OR project_id IS NOT NULL)
+) STRICT;
+CREATE TABLE events (
+  id INTEGER PRIMARY KEY,
+  project_id TEXT REFERENCES projects(project_id),
+  kind TEXT NOT NULL CHECK (kind IN ('SNAPSHOT_ACTIVATED', 'MESSAGE_PROCESSED')),
+  dedup_key TEXT NOT NULL UNIQUE,
+  created_at TEXT NOT NULL,
+  payload_json TEXT NOT NULL CHECK (json_valid(payload_json))
+) STRICT;
+CREATE VIEW public_facts AS
+SELECT f.project_id, f.snapshot_id, s.source_id, s.sha256, f.row_key AS task_id, f.row_index,
+       f.field, f.value, f.locator,
+       (SELECT u.value FROM facts u WHERE u.snapshot_id = f.snapshot_id AND u.row_key = f.row_key
+          AND u.field = 'updated_at') AS business_updated_at
+FROM facts f JOIN snapshots s ON s.id = f.snapshot_id AND s.project_id = f.project_id
+WHERE f.visibility = 'public'
+  AND EXISTS (SELECT 1 FROM facts a WHERE a.snapshot_id = f.snapshot_id AND a.row_key = f.row_key
+                AND a.field = 'public_approved' AND a.value = 'YES');
+""" + ''.join(  # history is append-only in P01; a future retention migration replaces the DELETE guards
+    f"CREATE TRIGGER {t}_no_{op.lower()} BEFORE {op} ON {t} BEGIN SELECT RAISE(ABORT, 'APPEND_ONLY'); END;\n"
+    for t in APPEND_ONLY for op in ('UPDATE', 'DELETE'))
+
+MIGRATIONS: tuple[str, ...] = (SCHEMA_V1,)
+
+
+class StoreError(RuntimeError):
+    """Structured, non-sensitive store failure code."""
+
+    def __init__(self, code: str):
+        super().__init__(code)
+        self.code = code
+
+
+def utc_stamp(now: datetime) -> str:
+    if now.tzinfo is None or now.utcoffset() is None:
+        raise ValueError('now must be timezone-aware')
+    return now.astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
+def connect(path: Path = DEFAULT_DB, timeout: float = 5.0) -> sqlite3.Connection:
+    if sqlite3.sqlite_version_info < (3, 38):  # STRICT tables + built-in JSON
+        raise StoreError('SQLITE_TOO_OLD')
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(path, isolation_level=None, timeout=timeout)
+        conn.execute('PRAGMA foreign_keys = ON')
+        if conn.execute('PRAGMA foreign_keys').fetchone()[0] != 1:
+            raise StoreError('STORE_UNAVAILABLE')
+    except (OSError, sqlite3.Error) as exc:
+        raise StoreError('STORE_UNAVAILABLE') from exc
+    try:
+        migrate(conn)
+    except BaseException:
+        conn.close()
+        raise
+    return conn
+
+
+def migrate(conn: sqlite3.Connection) -> None:
+    version = conn.execute('PRAGMA user_version').fetchone()[0]
+    if version > len(MIGRATIONS):
+        raise StoreError('DB_SCHEMA_TOO_NEW')
+    for number, script in enumerate(MIGRATIONS[version:], version + 1):
+        try:
+            conn.executescript(f'BEGIN IMMEDIATE;\n{script}\nPRAGMA user_version = {number};\nCOMMIT;')
+        except sqlite3.Error as exc:
+            if conn.in_transaction:
+                conn.execute('ROLLBACK')
+            raise StoreError('MIGRATION_FAILED') from exc
+
+
+@contextmanager
+def transaction(conn: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
+    try:
+        conn.execute('BEGIN IMMEDIATE')
+    except sqlite3.OperationalError as exc:
+        raise StoreError('DB_BUSY') from exc
+    try:
+        yield conn
+    except BaseException:
+        conn.execute('ROLLBACK')
+        raise
+    conn.execute('COMMIT')
+
+
+def current_snapshot(conn: sqlite3.Connection, project_id: str, source_id: str) -> int | None:
+    """Snapshot of the latest successful check; None when the latest check failed (no fallback)."""
+    row = conn.execute('SELECT outcome, snapshot_id FROM source_checks WHERE project_id = ? AND source_id = ? '
+                       'ORDER BY id DESC LIMIT 1', (project_id, source_id)).fetchone()
+    return None if row is None or row[0] == 'FAILED' else row[1]
+
+
+def public_facts(conn: sqlite3.Connection, project_id: str, snapshot_id: int) -> list[PublicFact]:
+    """The only read path for external drafts: approved public fields plus provenance."""
+    grouped: dict[tuple[int, str], dict[str, Any]] = {}
+    for task_id, row_index, field, value, updated_at in conn.execute(
+            'SELECT task_id, row_index, field, value, business_updated_at FROM public_facts '
+            'WHERE project_id = ? AND snapshot_id = ? ORDER BY row_index', (project_id, snapshot_id)):
+        grouped.setdefault((row_index, task_id), {'updated_at': updated_at})[field] = value
+    return [PublicFact(task_id, row, f['public_summary'], f['public_status'], f.get('public_due_date'), f['updated_at'])
+            for (row, task_id), f in sorted(grouped.items())]
+
+
+def ingest_project(conn: sqlite3.Connection, root: Path, project_id: str, as_of: date, now: datetime) -> dict:
+    """Read, validate and record one registered project's workbook (scheduled/explicit ingestion)."""
+    stamp = utc_stamp(now)
+    try:
+        matches = registered(root, project_id)
+    except Exception:
+        return _ingest_result(project_id, None, 'FAILED', None, False, 'INPUT_OR_SOURCE_ERROR')
+    if len(matches) != 1:
+        return _ingest_result(project_id, None, 'FAILED', None, False, 'UNKNOWN_PROJECT')
+    project = matches[0]
+    snapshot, error = _read(root, project, as_of)
+    try:
+        with transaction(conn):
+            _ensure_project(conn, project_id)
+            if snapshot:
+                info = _record_snapshot(conn, snapshot, as_of, stamp)
+            else:
+                _record_failure(conn, project, error, as_of, stamp)
+                info = {'outcome': 'FAILED', 'snapshot_id': None, 'activated': False}
+    except StoreError:
+        raise
+    except Exception as exc:
+        raise StoreError('STORE_WRITE_FAILED') from exc
+    return _ingest_result(project_id, project['workbook'], info['outcome'], info['snapshot_id'], info['activated'], error)
+
+
+def handle_message(conn: sqlite3.Connection, root: Path, mail: Any, as_of: date, now: datetime,
+                   mailbox_id: str = DEFAULT_MAILBOX) -> dict:
+    """P00 decision + persistence. A processed message is never re-evaluated; a failed one may be retried."""
+    stamp = utc_stamp(now)
+    provider_id = mail.get('message_id') if isinstance(mail, dict) else None
+    if not isinstance(provider_id, str) or not provider_id.strip():
+        return {**manual('INVALID_MAIL'), 'store': {'persisted': False}}
+    stored = _message(conn, mailbox_id, provider_id)
+    if stored and stored['status'] == 'PROCESSED':
+        return _replay(stored)
+    project = snapshot = None
+    try:
+        project = resolve(root, mail)
+        snapshot, error = _read(root, project, as_of)
+    except InputError as exc:
+        error = str(exc)
+    except Exception:
+        error = 'INPUT_OR_SOURCE_ERROR'
+    try:
+        with transaction(conn):
+            stored = _message(conn, mailbox_id, provider_id)
+            if stored and stored['status'] == 'PROCESSED':
+                return _replay(stored)
+            project_id = project['project_id'] if project else None
+            snapshot_id = None
+            if project:
+                _ensure_project(conn, project_id)
+                if snapshot:
+                    snapshot_id = _record_snapshot(conn, snapshot, as_of, stamp)['snapshot_id']
+                else:
+                    _record_failure(conn, project, error, as_of, stamp)
+            result = (compose(project, snapshot.sha256, public_facts(conn, project_id, snapshot_id), mail, as_of)
+                      if snapshot_id else manual(error))
+            status = 'FAILED' if result.get('reason') in RETRYABLE else 'PROCESSED'
+            attempts = _save_message(conn, mailbox_id, provider_id, project_id, snapshot_id, status, result, stamp)
+            if status == 'PROCESSED':
+                _event(conn, project_id, 'MESSAGE_PROCESSED', f'message:{mailbox_id}:{provider_id}', stamp,
+                       {'mailbox_id': mailbox_id, 'provider_id': provider_id, 'decision': result['decision'],
+                        'reason': result.get('reason'), 'snapshot_id': snapshot_id})
+    except Exception as exc:
+        code = exc.code if isinstance(exc, StoreError) else 'STORE_WRITE_FAILED'
+        recorded = _mark_failed(conn, mailbox_id, provider_id, code, stamp)
+        return {**manual(code), 'store': {'persisted': recorded, 'status': 'FAILED' if recorded else 'NOT_RECORDED',
+                                          'already_processed': False}}
+    return {**result, 'store': {'persisted': True, 'status': status, 'already_processed': False,
+                                'attempts': attempts, 'snapshot_id': snapshot_id}}
+
+
+# --- internal helpers ---
+
+def _read(root: Path, project: dict, as_of: date) -> tuple[Snapshot | None, str | None]:
+    try:
+        return read_snapshot(root, project, as_of), None
+    except InputError as exc:
+        return None, str(exc)
+    except Exception:
+        return None, 'INPUT_OR_SOURCE_ERROR'
+
+
+def _ingest_result(project_id, source_id, outcome, snapshot_id, activated, error) -> dict:
+    return {'project_id': project_id, 'source_id': source_id, 'outcome': outcome,
+            'snapshot_id': snapshot_id, 'activated': activated, 'error_code': error}
+
+
+def _ensure_project(conn: sqlite3.Connection, project_id: str) -> None:
+    conn.execute('INSERT INTO projects (project_id) VALUES (?) ON CONFLICT (project_id) DO NOTHING', (project_id,))
+
+
+def _record_snapshot(conn: sqlite3.Connection, snapshot: Snapshot, as_of: date, stamp: str) -> dict:
+    key = (snapshot.project_id, snapshot.source_id)
+    last = conn.execute('SELECT snapshot_id FROM snapshot_activations WHERE project_id = ? AND source_id = ? '
+                        'ORDER BY id DESC LIMIT 1', key).fetchone()
+    cur = conn.execute(
+        'INSERT INTO snapshots (project_id, source_id, sha256, schema_version, business_updated_at, fetched_at) '
+        'VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (project_id, source_id, sha256) DO NOTHING',
+        (*key, snapshot.sha256, SNAPSHOT_SCHEMA, snapshot.business_updated_at, stamp))
+    if cur.rowcount == 1:
+        snapshot_id, outcome = cur.lastrowid, 'NEW'
+        _insert_facts(conn, snapshot_id, snapshot)
+    else:
+        snapshot_id = conn.execute('SELECT id FROM snapshots WHERE project_id = ? AND source_id = ? AND sha256 = ?',
+                                   (*key, snapshot.sha256)).fetchone()[0]
+        outcome = 'UNCHANGED' if last and last[0] == snapshot_id else 'REACTIVATED'
+    check_id = conn.execute('INSERT INTO source_checks (project_id, source_id, checked_at, as_of, outcome, snapshot_id) '
+                            'VALUES (?, ?, ?, ?, ?, ?)', (*key, stamp, as_of.isoformat(), outcome, snapshot_id)).lastrowid
+    activated = last is None or last[0] != snapshot_id
+    if activated:
+        activation_id = conn.execute('INSERT INTO snapshot_activations (project_id, source_id, snapshot_id, check_id, '
+                                     'activated_at) VALUES (?, ?, ?, ?, ?)', (*key, snapshot_id, check_id, stamp)).lastrowid
+        _event(conn, snapshot.project_id, 'SNAPSHOT_ACTIVATED', f'activation:{activation_id}', stamp,
+               {'source_id': snapshot.source_id, 'snapshot_id': snapshot_id, 'check_id': check_id})
+    return {'outcome': outcome, 'snapshot_id': snapshot_id, 'activated': activated}
+
+
+def _insert_facts(conn: sqlite3.Connection, snapshot_id: int, snapshot: Snapshot) -> None:
+    rows = []
+    for r in snapshot.rows:
+        public = r['public_approved'] == 'YES'
+        for column, field in enumerate(HEADERS, 1):
+            value = r[field]
+            if field == 'project_id' or value is None or value == '':
+                continue
+            rows.append((snapshot_id, snapshot.project_id, r['task_id'], r['row'], field, str(value),
+                         'public' if public and field in PUBLIC_FIELDS else 'internal',
+                         f"Tasks!{get_column_letter(column)}{r['row']}"))
+    conn.executemany('INSERT INTO facts VALUES (?, ?, ?, ?, ?, ?, ?, ?)', rows)
+
+
+def _record_failure(conn: sqlite3.Connection, project: dict, error: str | None, as_of: date, stamp: str) -> None:
+    conn.execute('INSERT INTO source_checks (project_id, source_id, checked_at, as_of, outcome, error_code) '
+                 "VALUES (?, ?, ?, ?, 'FAILED', ?)",
+                 (project['project_id'], project['workbook'], stamp, as_of.isoformat(), error or 'INPUT_OR_SOURCE_ERROR'))
+
+
+def _event(conn: sqlite3.Connection, project_id: str | None, kind: str, dedup_key: str, stamp: str, payload: dict) -> None:
+    conn.execute('INSERT INTO events (project_id, kind, dedup_key, created_at, payload_json) VALUES (?, ?, ?, ?, ?) '
+                 'ON CONFLICT (dedup_key) DO NOTHING', (project_id, kind, dedup_key, stamp, json.dumps(payload, sort_keys=True)))
+
+
+def _message(conn: sqlite3.Connection, mailbox_id: str, provider_id: str) -> dict | None:
+    row = conn.execute('SELECT status, decision, reason, project_id, snapshot_id, attempts FROM messages '
+                       'WHERE mailbox_id = ? AND provider_id = ?', (mailbox_id, provider_id)).fetchone()
+    keys = ('status', 'decision', 'reason', 'project_id', 'snapshot_id', 'attempts')
+    return dict(zip(keys, row)) if row else None
+
+
+def _save_message(conn, mailbox_id, provider_id, project_id, snapshot_id, status, result, stamp) -> int:
+    conn.execute(
+        'INSERT INTO messages (mailbox_id, provider_id, project_id, snapshot_id, status, decision, reason, attempts, '
+        'first_seen_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?) '
+        'ON CONFLICT (mailbox_id, provider_id) DO UPDATE SET project_id = excluded.project_id, '
+        'snapshot_id = excluded.snapshot_id, status = excluded.status, decision = excluded.decision, '
+        'reason = excluded.reason, attempts = messages.attempts + 1, updated_at = excluded.updated_at',
+        (mailbox_id, provider_id, project_id, snapshot_id, status, result['decision'], result.get('reason'), stamp, stamp))
+    return _message(conn, mailbox_id, provider_id)['attempts']
+
+
+def _mark_failed(conn: sqlite3.Connection, mailbox_id: str, provider_id: str, code: str, stamp: str) -> bool:
+    try:
+        with transaction(conn):
+            _save_message(conn, mailbox_id, provider_id, None, None, 'FAILED', manual(code), stamp)
+        return True
+    except Exception:
+        return False
+
+
+def _replay(stored: dict) -> dict:
+    """Already processed: report the recorded decision; no re-evaluation, no new draft, no new event."""
+    return {'decision': stored['decision'], 'reason': stored['reason'], 'draft': None, 'evidence': [],
+            'coordinator_issue': 'ALREADY_PROCESSED', 'send_enabled': False,
+            'store': {'persisted': True, 'status': stored['status'], 'already_processed': True,
+                      'attempts': stored['attempts'], 'snapshot_id': stored['snapshot_id']}}

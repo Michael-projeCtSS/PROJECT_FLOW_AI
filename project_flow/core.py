@@ -6,6 +6,7 @@ import io
 import json
 import re
 import zipfile
+from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any
@@ -26,6 +27,35 @@ SUBJECT = re.compile(r'\[([A-Z0-9-]+)\] (?i:status|status projektu)')
 
 class InputError(ValueError):
     """Safe, non-sensitive reason code."""
+
+
+@dataclass(frozen=True)
+class PublicFact:
+    """Approved external fact plus provenance; the only input of the external draft composer."""
+    task_id: str
+    row: int
+    summary: str
+    status: str
+    due: str | None
+    updated_at: str
+
+
+@dataclass(frozen=True)
+class Snapshot:
+    """Validated workbook content: all rows (internal + public) and the hash of the exact bytes."""
+    project_id: str
+    source_id: str
+    sha256: str
+    rows: tuple[dict, ...]
+
+    @property
+    def business_updated_at(self) -> str:
+        return max(r['updated_at'] for r in self.rows)
+
+    def public_facts(self) -> list[PublicFact]:
+        return [PublicFact(r['task_id'], r['row'], r['public_summary'], r['public_status'],
+                           r['public_due_date'], r['updated_at'])
+                for r in self.rows if r['public_approved'] == 'YES']
 
 
 def day(value: Any, optional: bool = False) -> date | None:
@@ -62,7 +92,7 @@ def reject_active_or_external(archive: zipfile.ZipFile) -> None:
             raise InputError('EXTERNAL_DATA')
 
 
-def read_snapshot(root: Path, project: dict, as_of: date) -> tuple[list[dict], str]:
+def read_snapshot(root: Path, project: dict, as_of: date) -> Snapshot:
     path = confined(root, project['workbook'])
     try:
         with path.open('rb') as stream:
@@ -88,7 +118,7 @@ def read_snapshot(root: Path, project: dict, as_of: date) -> tuple[list[dict], s
         header = next(rows, ())
         if tuple(c.value for c in header) != HEADERS:
             raise InputError('SCHEMA_MISMATCH')
-        facts, seen = [], set()
+        validated, seen = [], set()
         for index, cells in enumerate(rows, 2):
             if index > 10001:
                 raise InputError('SOURCE_TOO_LARGE')
@@ -124,57 +154,74 @@ def read_snapshot(root: Path, project: dict, as_of: date) -> tuple[list[dict], s
                     raise InputError('INVALID_PUBLIC_SUMMARY')
                 if row['public_status'] not in STATUSES:
                     raise InputError('MISSING_PUBLIC_STATUS')
-                facts.append({'task_id': row['task_id'], 'row': index, 'summary': summary,
-                              'status': row['public_status'], 'due': public_due.isoformat() if public_due else None,
-                              'updated_at': updated.isoformat()})
+            validated.append({**row, 'row': index, 'updated_at': updated.isoformat(),
+                              'due_date': due.isoformat() if due else None,
+                              'public_due_date': public_due.isoformat() if public_due else None})
         if not seen:
             raise InputError('EMPTY_SNAPSHOT')
-        return facts, hashlib.sha256(raw).hexdigest()
+        return Snapshot(project['project_id'], project['workbook'], hashlib.sha256(raw).hexdigest(), tuple(validated))
     finally:
         wb.close()
 
 
-def process(root: Path, mail: dict, as_of: date) -> dict:
+def manual(reason: str) -> dict:
+    return {'decision': 'MANUAL_REVIEW', 'reason': reason, 'draft': None,
+            'evidence': [], 'coordinator_issue': reason, 'send_enabled': False}
+
+
+def registered(root: Path, project_id: str) -> list[dict]:
+    """Registry entries with exactly this project_id (callers require exactly one)."""
+    registry = json.loads((root / 'registry.json').read_text(encoding='utf-8'))
+    return [p for p in registry['projects'] if p['project_id'] == project_id]
+
+
+def resolve(root: Path, mail: Any) -> dict:
+    """Deterministic project + sender authorization; raises InputError with a reason code."""
+    if not isinstance(mail, dict) or any(not isinstance(mail.get(k), str) or not mail[k].strip()
+            for k in ('message_id', 'sender', 'subject', 'body', 'language')):
+        raise InputError('INVALID_MAIL')
+    if mail['language'] not in ('pl', 'en'):
+        raise InputError('UNSUPPORTED_LANGUAGE')
+    match = SUBJECT.fullmatch(mail['subject'].strip())
+    if not match:
+        raise InputError('UNSUPPORTED_OR_AMBIGUOUS_SUBJECT')
+    matches = registered(root, match[1])
+    if len(matches) != 1 or mail['sender'].casefold() not in {s.casefold() for s in matches[0]['authorized_senders']}:
+        raise InputError('UNAUTHORIZED_OR_UNKNOWN_PROJECT')
+    return matches[0]
+
+
+def compose(project: dict, sha: str, facts: list[PublicFact], mail: dict, as_of: date) -> dict:
+    """External draft from approved public facts only (never internal rows)."""
+    if not facts:
+        return manual('NO_APPROVED_PUBLIC_FACTS')
+    en = mail['language'] == 'en'
+    lines = ['Hello,' if en else 'Dzień dobry,', '',
+             'Current approved project status:' if en else 'Aktualny zatwierdzony status projektu:']
+    evidence = []
+    for f in facts:
+        lines.append(f"- {f.summary}: {STATUSES[f.status][int(en)]}." +
+                     (f" {'Approved deadline' if en else 'Zatwierdzony termin'}: {f.due}." if f.due else ''))
+        fields = {'I': f.summary, 'J': f.status}
+        if f.due:
+            fields['K'] = f.due
+        for col, value in fields.items():
+            evidence.append({'project_id': project['project_id'], 'source': project['workbook'],
+                             'sheet': 'Tasks', 'cell': f"{col}{f.row}", 'task_id': f.task_id,
+                             'value': value, 'sha256': sha, 'business_updated_at': f.updated_at,
+                             'as_of': as_of.isoformat()})
+    lines += ['', 'Best regards' if en else 'Pozdrawiam']
+    return {'decision': 'DRAFT_REVIEW', 'project_id': project['project_id'],
+            'message_id': mail['message_id'], 'draft': '\n'.join(lines), 'evidence': evidence,
+            'coordinator_issue': 'VERIFY_REPLY_AGAINST_ORIGINAL_MAIL', 'send_enabled': False}
+
+
+def process(root: Path, mail: Any, as_of: date) -> dict:
     """Always return draft or review; never sends. Fixture sender is simulated."""
-    def manual(reason: str) -> dict:
-        return {'decision': 'MANUAL_REVIEW', 'reason': reason, 'draft': None,
-                'evidence': [], 'coordinator_issue': reason, 'send_enabled': False}
     try:
-        if not isinstance(mail, dict) or any(not isinstance(mail.get(k), str) or not mail[k].strip()
-                for k in ('message_id', 'sender', 'subject', 'body', 'language')):
-            return manual('INVALID_MAIL')
-        if mail['language'] not in ('pl', 'en'):
-            return manual('UNSUPPORTED_LANGUAGE')
-        match = SUBJECT.fullmatch(mail['subject'].strip())
-        if not match:
-            return manual('UNSUPPORTED_OR_AMBIGUOUS_SUBJECT')
-        registry = json.loads((root / 'registry.json').read_text(encoding='utf-8'))
-        matches = [p for p in registry['projects'] if p['project_id'] == match[1]]
-        if len(matches) != 1 or mail['sender'].casefold() not in {s.casefold() for s in matches[0]['authorized_senders']}:
-            return manual('UNAUTHORIZED_OR_UNKNOWN_PROJECT')
-        project = matches[0]
-        facts, sha = read_snapshot(root, project, as_of)
-        if not facts:
-            return manual('NO_APPROVED_PUBLIC_FACTS')
-        en = mail['language'] == 'en'
-        lines = ['Hello,' if en else 'Dzień dobry,', '',
-                 'Current approved project status:' if en else 'Aktualny zatwierdzony status projektu:']
-        evidence = []
-        for f in facts:
-            lines.append(f"- {f['summary']}: {STATUSES[f['status']][int(en)]}." +
-                         (f" {'Approved deadline' if en else 'Zatwierdzony termin'}: {f['due']}." if f['due'] else ''))
-            fields = {'I': f['summary'], 'J': f['status']}
-            if f['due']:
-                fields['K'] = f['due']
-            for col, value in fields.items():
-                evidence.append({'project_id': project['project_id'], 'source': project['workbook'],
-                                 'sheet': 'Tasks', 'cell': f"{col}{f['row']}", 'task_id': f['task_id'],
-                                 'value': value, 'sha256': sha, 'business_updated_at': f['updated_at'],
-                                 'as_of': as_of.isoformat()})
-        lines += ['', 'Best regards' if en else 'Pozdrawiam']
-        return {'decision': 'DRAFT_REVIEW', 'project_id': project['project_id'],
-                'message_id': mail['message_id'], 'draft': '\n'.join(lines), 'evidence': evidence,
-                'coordinator_issue': 'VERIFY_REPLY_AGAINST_ORIGINAL_MAIL', 'send_enabled': False}
+        project = resolve(root, mail)
+        snapshot = read_snapshot(root, project, as_of)
+        return compose(project, snapshot.sha256, snapshot.public_facts(), mail, as_of)
     except InputError as exc:
         return manual(str(exc))
     except Exception:
