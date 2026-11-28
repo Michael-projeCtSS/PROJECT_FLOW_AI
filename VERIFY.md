@@ -1,5 +1,9 @@
 # Raport weryfikacyjny
 
+## 2026-11-28 — Sprint 05 / ETAP 0: zabezpieczenie Workspace 03
+
+Stan zastany: gałąź lokalna `feature/ui-redesign-chatgpt` (= `7934256`), 11 zmodyfikowanych i 7 nowych plików w `project_flow/web` (niezacommitowane). Bez reset/checkout/stash na tych plikach. Audyt przed commitem: brak sekretów, adresów e-mail i zewnętrznych URL; SVG bez skryptów, zdarzeń i zewnętrznych odwołań; szablony bez `style=`/skryptów inline (CSP); JS bez `innerHTML`/`eval`; brak kopii zapasowych i danych rzeczywistych. Kompletność: wszystkie nowe zasoby podpięte w szablonach; obecne: Kanban, oś terminów, wykresy, zoom diagramu, filtr dokumentów, podpis autora. Regresja: `python -X warn_default_encoding -m pytest -q` → **197 passed**, 1 ostrzeżenie (Starlette/httpx). Commit `93acac7`.
+
 ## 2026-11-28 — Sprint 04 / P04: aplikacja WWW (PR #5)
 
 **Testy (`tests/test_web.py`, 24):** logowanie wymagane (303 → /login; API 401), CSRF logowania i wylogowania (403), błędne hasło (401, komunikat po polsku), ciasteczko HttpOnly + SameSite=Strict, hasła wyłącznie jako `scrypt$…` (brak hasła w pliku bazy), podmieniona sesja odrzucona, wszystkie 8 widoków projektu + projekty/ustawienia/Mail Center/Approvals/wyszukiwanie dla 4 ról, pulpity zależne od roli (kierownik/automatyk/zakupy/montaż), dział widzi tylko swoje i powiązane zadania, cudzy i nieistniejący projekt = 403 (bez enumeracji), rola nie do zmiany przez URL (`role`, `user_id`, raporty kierownika = 403), administrator: konfiguracja bez danych projektu, wyszukiwanie z ACL, API diagramu z backendu, niedostępne źródło bez starych danych, XSS z Excela escapowany, brak tras wysyłki/akceptacji (404/405), nagłówki (CSP bez `unsafe-inline`, X-Frame-Options, nosniff, no-store), brak dostępu do bazy/runtime/private/fixtures/docs/openapi przez HTTP, zły nagłówek Host = 400, domyślny bind 127.0.0.1, eksport MD/JSON, brak atrybutów `style`, skryptów inline i `innerHTML`.

@@ -9,8 +9,11 @@
 {% elif not docs %}
 <div class="card">{{ empty('Arkusz projektu nie zawiera dokumentów', 'Arkusz Documents jest opcjonalny w kontrakcie v2.', 'file') }}</div>
 {% else %}
+<div data-pf-docs>
+<div class="card toolbar pf-doc-filter"><input class="input grow" type="search" data-pf-doc-text placeholder="Szukaj dokumentu, rewizji lub działu…" aria-label="Szukaj dokumentów"><select class="input" data-pf-doc-status aria-label="Status dokumentu"><option value="">Wszystkie statusy</option>{% for status in docs|map(attribute='status')|unique|sort %}<option value="{{ status }}">{{ status|label }}</option>{% endfor %}</select><span class="faint pf-doc-count" aria-live="polite"><span data-pf-doc-count>{{ docs|length }}</span> dokumentów</span></div>
+<div class="card" data-pf-doc-empty hidden>{{ empty('Brak dokumentów dla wybranych filtrów','Zmień wyszukiwanie lub status.','search') }}</div>
 <div class="grid">{% for d in docs %}
-  <section class="card" id="doc-{{ d.doc_id }}">
+  <section class="card" id="doc-{{ d.doc_id }}" data-pf-doc="{{ d.status }}">
     <div class="card-head">
       <h2>{{ icon('file') }}{{ d.title }} <span class="faint">{{ d.doc_id }}</span></h2>
       <div class="actions">{{ badge(d.status) }}<span class="badge info plain">rev. {{ d.revision }}</span></div>
@@ -25,7 +28,7 @@
       <tbody>{% for h in d.handoffs %}<tr><td>{{ h.handoff_id }}</td><td>{{ dept(h.to_department, True) }}</td><td>{{ h.revision or '—' }}</td><td>{{ badge(h.status, 'handoff') }}</td><td>{{ h.due_date or '—' }}</td><td class="faint">{{ h.decided_at or '—' }}{% if h.reject_reason %} · {{ h.reject_reason }}{% endif %}</td></tr>{% endfor %}</tbody></table></div>
     {% else %}<div class="card-foot faint">Brak zdefiniowanych przekazań tego dokumentu.</div>{% endif %}
   </section>{% endfor %}
-</div>
+</div></div>
 <p class="u-mt12 faint">Aktualność: dane ze źródła zwalidowanego {{ source.last_valid_as_of }}. Nowa rewizja wymaga ponownego potwierdzenia odbioru.</p>
 {% endif %}
 {% endblock %}

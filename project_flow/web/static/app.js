@@ -158,29 +158,23 @@
     var TASK = { TODO: 'do zrobienia', IN_PROGRESS: 'w realizacji', DONE: 'zakończone', BLOCKED: 'zablokowane',
                  READY: 'gotowe do startu', WAITING: 'oczekuje', AT_RISK: 'zagrożone' };
     var state = { status: 'all', kind: 'all', selected: null };
-    // layered layout: rank = longest path from sources over the department graph (cycles tolerated)
-    var rank = {}, ids = graph.nodes.map(function (n) { return n.id; });
-    ids.forEach(function (id) { rank[id] = 0; });
-    for (var pass = 0; pass < ids.length; pass++) {
-      graph.edges.forEach(function (e) {
-        if (rank[e.target] !== undefined && rank[e.source] !== undefined && rank[e.target] < rank[e.source] + 1 && rank[e.source] + 1 < ids.length) {
-          rank[e.target] = rank[e.source] + 1;
-        }
-      });
-    }
-    var layers = {};
-    ids.forEach(function (id) { (layers[rank[id]] = layers[rank[id]] || []).push(id); });
-    var cols = Object.keys(layers).map(Number).sort(function (a, b) { return a - b; });
-    // top-to-bottom layers: upstream departments above, downstream below (fits narrow screens at ~1:1)
-    var W = 196, H = 64, GX = 36, GY = 58, PAD = 24, SIDE = 70;
-    var maxCols = Math.max.apply(null, cols.map(function (c) { return layers[c].length; }));
-    var width = PAD * 2 + maxCols * W + (maxCols - 1) * GX + SIDE;
-    var height = PAD * 2 + cols.length * H + (cols.length - 1) * GY;
-    var pos = {};
-    cols.forEach(function (c, ri) {
-      var row = layers[c], offset = (width - SIDE - (row.length * W + (row.length - 1) * GX)) / 2;
-      row.forEach(function (id, ci) { pos[id] = { x: offset + ci * (W + GX), y: PAD + ri * (H + GY) }; });
-    });
+    // Horizontal ranks from a topological traversal. Cycles are placed in a final layer.
+    var ids = graph.nodes.map(function(n) {return n.id;}), rank = Object.create(null), incoming = Object.create(null), outgoing = Object.create(null);
+    ids.forEach(function(id){rank[id]=0;incoming[id]=0;outgoing[id]=[];});
+    graph.edges.forEach(function(e){if (Object.hasOwn(incoming,e.target) && Object.hasOwn(outgoing,e.source)){incoming[e.target]++;outgoing[e.source].push(e.target);}});
+    var queue = ids.filter(function(id){return incoming[id]===0;}), visited = new Set();
+    while(queue.length){var id=queue.shift();visited.add(id);outgoing[id].forEach(function(next){rank[next]=Math.max(rank[next],rank[id]+1);if(--incoming[next]===0)queue.push(next);});}
+    var finalRank = Math.max(0,...ids.filter(function(id){return visited.has(id);}).map(function(id){return rank[id];}))+1;
+    ids.forEach(function(id){if(!visited.has(id))rank[id]=finalRank;});
+    var layers=Object.create(null);ids.forEach(function(id){(layers[rank[id]]=layers[rank[id]]||[]).push(id);});
+    var cols=Object.keys(layers).map(Number).sort(function(a,b){return a-b;});
+    var W=224,H=70,GX=64,GY=34,PAD=24,SIDE=32,RAIL=45;
+    var maxRows=Math.max(1,...cols.map(function(c){return layers[c].length;}));
+    var width=Math.max(280,PAD*2+cols.length*W+Math.max(0,cols.length-1)*GX+SIDE);
+    var height=PAD*2+maxRows*H+(maxRows-1)*GY+RAIL*2;
+    var pos=Object.create(null);
+    cols.forEach(function(c,ci){var col=layers[c],offset=(height-(col.length*H+(col.length-1)*GY))/2;
+      col.forEach(function(id,ri){pos[id]={x:PAD+ci*(W+GX),y:offset+ri*(H+GY)};});});
     var svg = document.createElementNS(NS, 'svg');
     svg.setAttribute('viewBox', '0 0 ' + width + ' ' + height);
     svg.setAttribute('role', 'img');
@@ -201,13 +195,21 @@
       var a = pos[e.source], b = pos[e.target];
       if (!a || !b) return;
       var tone = TONE[e.status] || 'info';
-      var spread = (idx % 5 - 2) * 14, d;
-      if (b.y > a.y) {
-        var x1 = a.x + W / 2 + spread, y1 = a.y + H, x2 = b.x + W / 2 + spread, y2 = b.y - 2;
-        d = 'M' + x1 + ' ' + y1 + ' C' + x1 + ' ' + (y1 + GY * .55) + ' ' + x2 + ' ' + (y2 - GY * .55) + ' ' + x2 + ' ' + y2;
-      } else {  // same layer or upstream (cycle): route around the right side
-        var rx = Math.max(a.x, b.x) + W + SIDE - 12 - (idx % 3) * 10;
-        d = 'M' + (a.x + W) + ' ' + (a.y + H / 2) + ' C' + rx + ' ' + (a.y + H / 2) + ' ' + rx + ' ' + (b.y + H / 2) + ' ' + (b.x + W + 2) + ' ' + (b.y + H / 2);
+      var spread=(idx%5-2)*6,d;
+      var y1=a.y+H/2+spread,y2=b.y+H/2+spread;
+      if (b.x>a.x && b.x-a.x < W+GX+1) {
+        var x1=a.x+W,x2=b.x-3,m=(x1+x2)/2;
+        d='M'+x1+' '+y1+' C'+m+' '+y1+' '+m+' '+y2+' '+x2+' '+y2;
+      } else if(b.x>a.x){
+        var sx=a.x+W,tx=b.x-3,rail=14+(idx%5)*6,exit=sx+14+(idx%4)*7,entry=tx-14-(idx%4)*7;
+        d='M'+sx+' '+y1+' H'+exit+' V'+rail+' H'+entry+' V'+y2+' H'+tx;
+      } else if(a.x===b.x){
+        var lane=a.x+W+16+(idx%4)*5;
+        if(a===b){d='M'+(a.x+W)+' '+(a.y+18)+' H'+lane+' V'+(a.y+H-18)+' H'+(a.x+W+3);}
+        else {d='M'+(a.x+W)+' '+y1+' H'+lane+' V'+y2+' H'+(b.x+W+3);}
+      } else {
+        var rail=height-14-(idx%5)*6,exit=a.x+W+12+(idx%4)*5,entry=b.x-12-(idx%4)*5;
+        d='M'+(a.x+W)+' '+y1+' H'+exit+' V'+rail+' H'+entry+' V'+y2+' H'+(b.x-3);
       }
       var g = document.createElementNS(NS, 'g');
       var hit = document.createElementNS(NS, 'path'); hit.setAttribute('d', d); hit.setAttribute('class', 'flow-edge-hit');
@@ -231,12 +233,16 @@
       var rect = document.createElementNS(NS, 'rect'); rect.setAttribute('width', W); rect.setAttribute('height', H); rect.setAttribute('rx', 12);
       var badge = document.createElementNS(NS, 'rect'); badge.setAttribute('x', 12); badge.setAttribute('y', 16); badge.setAttribute('width', 32); badge.setAttribute('height', 32); badge.setAttribute('rx', 8);
       badge.setAttribute('class', 'tone-' + (n.label.split('').reduce(function (s, c) { return s + c.charCodeAt(0); }, 0) % 8));
-      badge.style.fill = PALETTE[n.label.split('').reduce(function (s, c) { return s + c.charCodeAt(0); }, 0) % 8];
+      badge.setAttribute('fill', PALETTE[n.label.split('').reduce(function (s, c) { return s + c.charCodeAt(0); }, 0) % 8]);
       var initials = document.createElementNS(NS, 'text'); initials.setAttribute('x', 28); initials.setAttribute('y', 37); initials.setAttribute('text-anchor', 'middle');
       initials.setAttribute('class', 'initials');
       initials.textContent = n.label.split(/\s+/).slice(0, 2).map(function (w) { return w.charAt(0); }).join('').toUpperCase();
-      var name = document.createElementNS(NS, 'text'); name.setAttribute('x', 56); name.setAttribute('y', 29); name.textContent = n.label;
-      var meta = document.createElementNS(NS, 'text'); meta.setAttribute('x', 56); meta.setAttribute('y', 46); meta.setAttribute('class', 'meta');
+      var name = document.createElementNS(NS, 'text'); name.setAttribute('x', 56); name.setAttribute('y', 27); name.setAttribute('class','pf-node-name');
+      var words=n.label.split(/\s+/),lines=[''];
+      words.forEach(function(word){var last=lines.length-1;if(lines[last] && (lines[last]+' '+word).length>19 && lines.length<2)lines.push(word);else lines[last]+=(lines[last]?' ':'')+word;});
+      lines.forEach(function(line,i){var t=document.createElementNS(NS,'tspan');t.setAttribute('x',56);t.setAttribute('y',lines.length===1?27:19+i*16);t.textContent=line.length>21?line.slice(0,20)+'…':line;name.appendChild(t);});
+      var nodeTitle=document.createElementNS(NS,'title'); nodeTitle.textContent=n.label;g.appendChild(nodeTitle);
+      var meta = document.createElementNS(NS, 'text'); meta.setAttribute('x', 56); meta.setAttribute('y', lines.length > 1 ? 54 : 46); meta.setAttribute('class', 'meta');
       meta.textContent = n.open + ' otwarte' + (n.blocked ? ' · ' + n.blocked + ' zablok.' : '');
       g.appendChild(rect); g.appendChild(badge); g.appendChild(initials); g.appendChild(name); g.appendChild(meta);
       g.addEventListener('click', function () { select({ node: n }); });
@@ -246,6 +252,20 @@
     });
     while (canvas.firstChild) canvas.removeChild(canvas.firstChild);
     canvas.appendChild(svg);
+    var zoom = null;
+    function setZoom(value){
+      zoom=value; svg.classList.toggle('pf-fit',value===null);
+      svg.setAttribute('width',value===null?'100%':String(Math.round(width*value)));
+      var label=document.querySelector('[data-pf-zoom-label]');if(label)label.textContent=value===null?'Dopasowanie':Math.round(value*100)+'%';
+      if(value===null){canvas.scrollLeft=0;canvas.scrollTop=0;}
+    }
+    setZoom(null);
+    document.querySelectorAll('[data-pf-zoom]').forEach(function(b){b.addEventListener('click',function(){
+      var current=zoom===null?canvas.clientWidth/width:zoom;
+      if(b.dataset.pfZoom==='fit')setZoom(null);else if(b.dataset.pfZoom==='reset')setZoom(1);
+      else setZoom(Math.max(.3,Math.min(2,current*(b.dataset.pfZoom==='in'?1.25:.8))));
+    });});
+
 
     function visible(e) {
       var okStatus = state.status === 'all' || (state.status === 'open' ? ['ACCEPTED', 'DONE'].indexOf(e.status) < 0 : e.status === state.status);
@@ -255,7 +275,7 @@
       var sel = state.selected;
       edgeEls.forEach(function (x) {
         var related = !sel || (sel.node ? (x.data.source === sel.node.id || x.data.target === sel.node.id) : x.data === sel.edge);
-        x.el.style.display = visible(x.data) ? '' : 'none';
+        x.el.classList.toggle('pf-flow-hidden', !visible(x.data));
         x.el.classList.toggle('dim', !related);
       });
       nodeEls.forEach(function (x) {

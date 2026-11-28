@@ -11,16 +11,17 @@
 <span class="dept"><span class="avatar {{ 'sm' if small }} tone-{{ dept_tone(name) }}" aria-hidden="true">{{ initials(name) }}</span>{{ name }}</span>
 {%- endmacro %}
 
-{% macro kpi(label, value, tone_name, href='', note='') -%}
+{% macro kpi(label, value, tone_name, href='', note='', icon_name='info') -%}
 {% if href %}<a class="card kpi" href="{{ href }}">{% else %}<div class="card kpi">{% endif %}
-  <span class="kpi-label"><span class="tone-dot {{ tone_name }}"></span>{{ label }}</span>
+  <span class="refresh-kpi-top"><span class="refresh-kpi-icon {{ tone_name }}">{{ icon(icon_name) }}</span><span class="tone-dot {{ tone_name }}"></span></span>
+  <span class="kpi-label">{{ label }}</span>
   <span class="kpi-value">{{ value }}</span>
-  {% if note %}<span class="kpi-note">{{ note }}</span>{% endif %}
+  {% if note %}<span class="kpi-note">{{ note }} {{ icon('arrow', 'i-sm') }}</span>{% endif %}
 {% if href %}</a>{% else %}</div>{% endif %}
 {%- endmacro %}
 
 {% macro empty(title, text='', icon_name='check') -%}
-<div class="empty">{{ icon(icon_name) }}<strong>{{ title }}</strong>{% if text %}<span>{{ text }}</span>{% endif %}</div>
+<div class="empty">{% if icon_name == 'check' %}<img class="pf-empty-brand" src="/static/quiet-state.svg" alt="" width="76" height="58">{% else %}{{ icon(icon_name) }}{% endif %}<strong>{{ title }}</strong>{% if text %}<span>{{ text }}</span>{% endif %}</div>
 {%- endmacro %}
 
 {% macro source_banner(source) -%}
