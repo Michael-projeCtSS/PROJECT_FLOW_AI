@@ -333,3 +333,8 @@ dialog .actions { justify-content: flex-end; }
 .pf-steps li[aria-current="step"] { color: var(--accent-text); background: var(--accent-soft); border-color: transparent; }
 .pf-card-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); }
 .span-3 { grid-column: 1 / -1; }
+/* Sprint 06 / C10: long option texts must not widen forms on narrow screens */
+.grid > *, .field { min-width: 0; }
+.input, select.input, textarea.input { max-width: 100%; box-sizing: border-box; }
+.field > .input, .grid > .input, .field > select.input { width: 100%; }
+textarea.input { height: auto; padding: 8px 10px; }

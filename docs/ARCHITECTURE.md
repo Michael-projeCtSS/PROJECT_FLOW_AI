@@ -68,3 +68,7 @@ Use parameterized SQL, migrations and explicit transaction. Store checks even if
 - Źródła dodatkowe projektu (migracja kontrolna v3: priorytet, `mapping_templates`, `source_relations`, `import_previews`) są zwykłymi źródłami silnika: zmapowane wiersze → encje (`Document`, `Material`, `Equipment`, `IOPoint`, `Commissioning`…, magazyn danych v5) w snapshocie źródła; zdarzenia `RECORD_ADDED/REMOVED/CHANGED` dla typów bez reguł dziedzinowych.
 - Widoki projektu czytają stan skonsolidowany (`connect.consolidated_state`): źródło główne + dostępne i aktualne źródła dodatkowe według priorytetu; routing powiadomień korzysta z kontekstu innych źródeł (`store.record_source(..., context)`), wykrywanie zmian — tylko ze źródła importowanego. Szczegóły i kryteria: `docs/CONNECT.md`.
 
+## Jeden model projektu (Sprint 06) — `project_flow/model.py`
+- `model.project_state()` jest jedynym źródłem stanu projektu dla GUI, raportów, eksportów, API, kart urządzeń, routingu, symulatora i przyszłego asystenta (kompletność, pochodzenie, konflikty, użyte snapshoty). `model.source_status()` jest jedyną definicją aktualności źródła (`reports.source_status` to alias).
+- Administracja (`control._tx(conn, actor)`): uprawnienie administratora i reguła ostatniego aktywnego administratora sprawdzane wewnątrz transakcji zapisu (`BEGIN IMMEDIATE`); zmiana roli systemowej kończy sesje użytkownika.
+- Symulator reguł: edycja reguł — ADMIN; symulacja na danych projektu — rola kierownika w tym projekcie; zdarzenie syntetyczne — bez odczytu danych projektu.

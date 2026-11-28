@@ -153,6 +153,7 @@ def build(root: Path, ctl: sqlite3.Connection, data: sqlite3.Connection, people:
         now, out = tick(), {}
         out['Harmonogram'] = ingest_project(data, root, PROJECT, AS_OF, now)['outcome']
         e = entry()
+        connect.detect_consolidated(data, e, now)
         for key in ('io', 'docs', 'bom', 'devices'):
             r = connect.ingest(data, root, connect.source(ctl, ids[key]), AS_OF, now, e['workflow'], e)
             out[specs[key]['name']] = r['outcome'] + (f" ({r['error_code']})" if r.get('error_code') else '')
@@ -192,7 +193,7 @@ def build(root: Path, ctl: sqlite3.Connection, data: sqlite3.Connection, people:
         src = connect.source(ctl, ids[key])
         raw = connect.read_monitored(root, src)
         now = tick()
-        preview = connect.preview(data, ctl, src, raw, spec['config'], now)
+        preview = connect.preview(data, ctl, src, raw, spec['config'], now, actor=ADMIN)
         if preview['invalid']:
             raise RuntimeError(f'DEMO-D: {key} has invalid rows: {preview["errors"]}')
         e = entry()
@@ -208,7 +209,7 @@ def build(root: Path, ctl: sqlite3.Connection, data: sqlite3.Connection, people:
     for rel in RELATIONS:
         connect.add_relation(ctl, ADMIN, PROJECT, {'name': rel['name'], 'cardinality': rel['cardinality'], 'from_source': ids[rel['from']],
                                                    'from_field': rel['from_field'], 'to_source': ids[rel['to']], 'to_field': rel['to_field']})
-    cards = connect.device_cards(data, ctl, {'project_id': PROJECT}, connect.utc_stamp(clock[0]))
+    cards = connect.device_cards(data, ctl, entry(), connect.utc_stamp(clock[0]))
     m101 = next(c for c in cards['cards'] if c['key'] == 'M-101')
     step('Łączenie źródeł po identyfikatorach (lista urządzeń + jawne relacje 1:N)', devices=devices['records'],
          relations=[r['name'] for r in RELATIONS], cards=len(cards['cards']), diagnostics=len(cards['diagnostics']),
@@ -247,7 +248,7 @@ def build(root: Path, ctl: sqlite3.Connection, data: sqlite3.Connection, people:
     (root / specs['io']['path']).unlink()
     outcomes = ingest_all()
     state, statuses, _ = view()
-    cards = connect.device_cards(data, ctl, {'project_id': PROJECT}, connect.utc_stamp(clock[0]))
+    cards = connect.device_cards(data, ctl, entry(), connect.utc_stamp(clock[0]))
     step('Lista I/O niedostępna — pozostałe źródła działają', outcomes=outcomes,
          sources_available=sum(s['available'] for s in statuses), io_points=sum(1 for k, _ in state if k == 'IOPoint'),
          documents=sum(1 for k, _ in state if k == 'Document'),

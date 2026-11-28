@@ -57,6 +57,11 @@ class Snapshot:
     sha256: str
     rows: tuple[dict, ...]
     entities: tuple = ()  # contract v2 optional sheets: (kind, key, row, fields)
+    # Sprint 06 / C01: `sha256` is the snapshot identity. For the primary workbook it equals the file hash; for a
+    # mapped source it covers the file, the mapping and every parameter that changes the interpretation.
+    file_sha256: str = ''
+    mapping_version: int | None = None
+    mapping_hash: str = ''
 
     @property
     def business_updated_at(self) -> str:

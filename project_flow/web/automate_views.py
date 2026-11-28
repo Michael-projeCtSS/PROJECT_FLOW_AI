@@ -68,36 +68,63 @@ def install(app, cfg, dbs, user_of, render, read_form, one, admin_of) -> None:
                 return editor(request, aconn, values, error=str(exc))
         return RedirectResponse(f'/admin/automation/{quote(key)}', status_code=303)
 
+    def sim_user(request, aconn) -> dict:
+        """C08: rule editing is administrative; simulating on real project data needs the project manager role in that
+        project; synthetic events (no project data) are open to administrators and project managers."""
+        user = user_of(request, aconn)
+        if user['system_role'] != 'ADMIN' and 'PROJECT_MANAGER' not in user['projects'].values():
+            raise data.Forbidden('simulator')
+        return user
+
     @app.get('/admin/automation/simulate')
     def simulate_form(request: Request):
         with dbs() as (_, aconn):
-            admin_of(request, aconn)
-            return simulator(request, aconn, {'source': 'history', 'limit': '50'})
+            user = sim_user(request, aconn)
+            return simulator(request, aconn, user, {'source': 'test' if user['system_role'] == 'ADMIN' else 'history', 'limit': '50'})
 
-    def simulator(request, aconn, values: dict, results=None, error: str = '', status: int = 200):
+    def simulator(request, aconn, user, values: dict, results=None, error: str = '', status: int = 200):
+        managed = {pid for pid, role in user['projects'].items() if role == 'PROJECT_MANAGER'}
         return render(request, 'automation_simulate.html', {
-            'active': 'admin-automation', 'values': values, 'results': results, 'error': error,
-            'projects': [p for p in control.projects(aconn) if p['status'] != 'ARCHIVED'],
+            'active': 'admin-automation' if user['system_role'] == 'ADMIN' else 'simulator', 'values': values, 'results': results,
+            'error': error, 'managed': managed,
+            'projects': [p for p in control.projects(aconn) if p['status'] != 'ARCHIVED'
+                         and (user['system_role'] == 'ADMIN' or p['project_id'] in managed)],
             'rules': [r for r in automate.rules(aconn) if r['status'] != 'RETIRED'], 'event_types': sorted(EVENT_TYPES)},
             400 if error else status)
 
     @app.post('/admin/automation/simulate')
     async def simulate_run(request: Request):
         with dbs() as (dconn, aconn):
-            actor = admin_of(request, aconn)
-            form = await read_form(request, actor)
+            user = sim_user(request, aconn)
+            form = await read_form(request, user)
             values = {k: one(form, k) for k in ('project_id', 'rule', 'source', 'limit', 'event_type', 'entity_kind',
-                                                'entity_key', 'field', 'old', 'new')}
+                                                'entity_key', 'field', 'old', 'new', 'entity_fields')}
+            if values['source'] != 'test' and user['projects'].get(values['project_id']) != 'PROJECT_MANAGER':
+                control.audit(aconn, user, 'SIMULATION_DENIED', project_id=values['project_id'][:32] or None, result='DENIED')
+                raise data.Forbidden('simulation')
             try:
-                return simulator(request, aconn, values, run_simulation(dconn, aconn, values))
+                return simulator(request, aconn, user, values, run_simulation(dconn, aconn, values))
             except automate.AutomateError as exc:
-                return simulator(request, aconn, values, error=str(exc))
+                return simulator(request, aconn, user, values, error=str(exc))
+
+    def synthetic_fields(text: str) -> dict[str, str]:
+        fields = {}
+        for line in text.splitlines()[:20]:
+            name, sep, value = line.partition('=')
+            name = name.strip()
+            if not sep or not name:
+                continue
+            if not re.fullmatch(r'[a-z][a-z0-9_]{0,39}', name):
+                raise automate.AutomateError(f'Pole syntetyczne „{name[:40]}”: małe litery, cyfry i podkreślenia.')
+            fields[name] = value.strip()[:120]
+        return fields
 
     def run_simulation(dconn, aconn, values: dict) -> dict:
         pid = values['project_id']
         entry = next((e for e in data.registry_projects(cfg.root) if e['project_id'] == pid), None)
         if entry is None:
             raise automate.AutomateError('Wybierz aktywny projekt.')
+        synthetic = values['source'] == 'test'
         if values['rule']:
             key, _, version = values['rule'].partition(':')
             candidates = [automate.rule_version(aconn, key, int(version) if version.isdigit() else -1)]
@@ -109,18 +136,19 @@ def install(app, cfg, dbs, user_of, render, read_form, one, admin_of) -> None:
                 candidates.append(automate.rule_version(aconn, r['rule_key'], r['approved'] or r['version']))
         now = cfg.clock()
         moment = reports.utc_text(now)
-        look = connect.consolidated_state(dconn, entry, moment)[0] or {}
-        if values['source'] == 'test':
+        if synthetic:  # C08: no project data at all — only what the user typed
             if values['event_type'] not in EVENT_TYPES:
                 raise automate.AutomateError('Zdarzenie testowe: wybierz typ zdarzenia.')
             fields = {k: values[k].strip()[:120] for k in ('entity_kind', 'entity_key', 'field', 'old', 'new')}
             events = [Event(values['event_type'], fields['entity_kind'] or 'Task', fields['entity_key'], fields['field'],
                             fields['old'], fields['new'])]
+            look = {(events[0].entity_kind, events[0].entity_key): synthetic_fields(values['entity_fields'])}
         else:
+            look = connect.project_state(dconn, entry, moment)['state'] or {}
             limit = int(values['limit']) if values['limit'].isdigit() else 50
             events = automate.history_events(dconn, pid, moment, limit)
         results = automate.simulate(candidates, events, look, entry.get('workflow') or {}, pid)
-        return {'items': results, 'events': len(events), 'matched': sum(1 for r in results if r['rules']),
+        return {'items': results, 'events': len(events), 'matched': sum(1 for r in results if r['rules']), 'synthetic': synthetic,
                 'rules': [f"{c['rule_key']} v{c['version']}" for c in candidates], 'state_available': bool(look)}
 
     @app.get('/admin/automation/{rule_key}')

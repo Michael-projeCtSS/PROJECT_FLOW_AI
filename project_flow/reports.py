@@ -17,8 +17,9 @@ from pathlib import Path
 from typing import Any, Iterator
 from zoneinfo import ZoneInfo
 
+from . import model
 from .core import registered
-from .store import StoreError, connect, current_public_facts, state_at, state_of_activation
+from .store import StoreError, connect, current_public_facts, state_of_activation
 from .workflow import ROLES
 
 UNKNOWN = 'UNKNOWN'
@@ -340,19 +341,7 @@ def _thresholds(cfg: dict, override: dict | None) -> dict:
     return t
 
 
-def _source(conn: sqlite3.Connection, project_id: str, source_id: str, today: date, max_age: int, moment: str) -> dict:
-    rows = conn.execute('SELECT outcome, as_of, checked_at, error_code FROM source_checks WHERE project_id = ? '
-                        'AND source_id = ? AND checked_at <= ? ORDER BY id DESC', (project_id, source_id, moment)).fetchall()
-    last_ok = next((r for r in rows if r[0] != 'FAILED'), None)
-    out = {'source_id': source_id, 'status': 'AVAILABLE', 'error_code': None,
-           'last_checked_utc': rows[0][2] if rows else None, 'last_valid_as_of': last_ok[1] if last_ok else None}
-    if not rows:
-        out['status'] = 'NOT_INGESTED'
-    elif rows[0][0] == 'FAILED':
-        out.update(status='UNAVAILABLE', error_code=rows[0][3])
-    elif not 0 <= (today - date.fromisoformat(rows[0][1])).days <= max_age:
-        out['status'] = 'STALE'
-    return out
+_source = model.source_status  # one definition of source freshness (project_flow/model.py)
 
 
 REASONS = {'UNAVAILABLE': 'SOURCE_UNAVAILABLE', 'STALE': 'SOURCE_STALE', 'NOT_INGESTED': 'SOURCE_NOT_INGESTED'}
@@ -381,14 +370,17 @@ def build(conn: sqlite3.Connection, root: Path, project_id: str, report_type: st
         return {'report_type': report_type, 'title': TITLES[report_type], 'project_id': project_id, 'audience': 'external',
                 'generated_at_local': local.strftime('%Y-%m-%d %H:%M'), 'report_date_local': today.isoformat(),
                 'timezone': TIMEZONE, **_external(conn, project, today)}
-    src = _source(conn, project_id, project['workbook'], today, t['source_max_age_days'], _utc(now))
+    ps = model.project_state(conn, project, _utc(now), today, t['source_max_age_days'])
+    src = ps['primary']
     report: dict[str, Any] = {
         'report_type': report_type, 'title': TITLES[report_type], 'project_id': project_id,
         'audience': 'external' if report_type == 'external' else 'internal',
         'generated_at_utc': _utc(now), 'generated_at_local': local.strftime('%Y-%m-%d %H:%M'),
-        'report_date_local': today.isoformat(), 'timezone': TIMEZONE, 'sources': [src]}
+        'report_date_local': today.isoformat(), 'timezone': TIMEZONE,
+        'sources': [src, *[{k: s[k] for k in ('source_id', 'status', 'error_code', 'last_checked_utc', 'last_valid_as_of', 'usable')}
+                           for s in ps['sources']]], 'completeness': ps['status']}
     if not allowed:
-        return {**report, 'sources': [], 'data_status': UNKNOWN, 'unknown_reason': 'FORBIDDEN', 'sections': {},
+        return {**report, 'sources': [], 'completeness': UNKNOWN, 'data_status': UNKNOWN, 'unknown_reason': 'FORBIDDEN', 'sections': {},
                 'section_status': {}}
     departments = None
     if report_type == 'department':
@@ -396,7 +388,7 @@ def build(conn: sqlite3.Connection, root: Path, project_id: str, report_type: st
             raise ValueError('UNKNOWN_ROLE')
         departments = sorted(d for d, r in cfg.get('departments', {}).items() if r == role)
         report.update(title=f"{TITLES['department']} — {role}", role=role, departments=departments)
-    state = state_at(conn, project_id, project['workbook'], _utc(now)) if src['status'] == 'AVAILABLE' else None
+    state = ps['state']  # consolidated model: primary + usable additional sources (C04)
     report['thresholds'] = t
     if state is None:
         reason = REASONS.get(src['status'], 'SOURCE_UNAVAILABLE')

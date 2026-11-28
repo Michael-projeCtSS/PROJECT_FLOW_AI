@@ -28,6 +28,7 @@
     <nav class="nav" aria-label="Organizacja">
       <div class="nav-label">Organizacja</div>
       {% if user and 'PROJECT_MANAGER' in user.projects.values() %}<a href="/organization" {% if active == 'organization' %}aria-current="page"{% endif %} title="Pulpit organizacji">{{ icon('home') }}<span class="label">Pulpit organizacji</span></a>{% endif %}
+      {% if user and user.system_role != 'ADMIN' and 'PROJECT_MANAGER' in user.projects.values() %}<a href="/admin/automation/simulate" {% if active == 'simulator' %}aria-current="page"{% endif %} title="Symulator reguł automatyzacji">{{ icon('chart') }}<span class="label">Symulator reguł</span></a>{% endif %}
       <a href="/projects" {% if active == 'projects' %}aria-current="page"{% endif %} title="Projekty">{{ icon('grid') }}<span class="label">Projekty</span></a>
       {% if user and user.system_role == 'ADMIN' %}
       <div class="nav-label">Administracja</div>

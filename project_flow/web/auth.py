@@ -115,7 +115,20 @@ CREATE TRIGGER automation_rules_immutable BEFORE UPDATE OF rule_key, version, na
   created_at, created_by ON automation_rules BEGIN SELECT RAISE(ABORT, 'IMMUTABLE_VERSION'); END;
 CREATE TRIGGER automation_rules_no_delete BEFORE DELETE ON automation_rules BEGIN SELECT RAISE(ABORT, 'APPEND_ONLY'); END;
 """
-MIGRATIONS = (SCHEMA_V2, SCHEMA_V3, SCHEMA_V4)  # v1 = SCHEMA (created with IF NOT EXISTS, also covers pre-versioned P04 databases)
+# v5 (Sprint 06 / C02, C03): source settings version; previews bound to user, settings, mapping, state and TTL;
+# import state machine PENDING -> COMMITTING -> USED (recoverable between the control and data databases).
+SCHEMA_V5 = """
+ALTER TABLE data_sources ADD COLUMN config_version INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE import_previews ADD COLUMN state TEXT NOT NULL DEFAULT 'PENDING' CHECK (state IN ('PENDING', 'COMMITTING', 'USED'));
+ALTER TABLE import_previews ADD COLUMN actor TEXT NOT NULL DEFAULT '';
+ALTER TABLE import_previews ADD COLUMN source_version INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE import_previews ADD COLUMN mapping_version INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE import_previews ADD COLUMN state_ref INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE import_previews ADD COLUMN identity TEXT NOT NULL DEFAULT '';
+ALTER TABLE import_previews ADD COLUMN expires_at TEXT NOT NULL DEFAULT '';
+UPDATE import_previews SET state = 'USED' WHERE used = 1;
+"""
+MIGRATIONS = (SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5)  # v1 = SCHEMA (created with IF NOT EXISTS, also covers pre-versioned P04 databases)
 
 
 def connect(path: Path) -> sqlite3.Connection:

@@ -108,7 +108,7 @@ def save(conn: sqlite3.Connection, actor: dict, form: dict, rule_key: str | None
     """Create a rule or a new version of an existing one (versions are immutable, new version = DRAFT)."""
     control.require_admin(actor)
     rule = validate(form, *_known(conn))
-    with control._tx(conn):
+    with control._tx(conn, actor):
         if rule_key is None:
             last = conn.execute("SELECT max(CAST(substr(rule_key, 3) AS INTEGER)) FROM automation_rules").fetchone()[0] or 0
             rule_key, version = f'R-{last + 1:04d}', 1
@@ -134,7 +134,7 @@ def set_status(conn: sqlite3.Connection, actor: dict, rule_key: str, version: in
     row = conn.execute('SELECT status, project_id FROM automation_rules WHERE rule_key = ? AND version = ?', (rule_key, version)).fetchone()
     if row is None:
         raise AutomateError('Nie znaleziono wersji reguły.')
-    with control._tx(conn):
+    with control._tx(conn, actor):
         if status == 'APPROVED':
             conn.execute("UPDATE automation_rules SET status = 'DRAFT' WHERE rule_key = ? AND status = 'APPROVED'", (rule_key,))
         conn.execute('UPDATE automation_rules SET status = ? WHERE rule_key = ? AND version = ?', (status, rule_key, version))
