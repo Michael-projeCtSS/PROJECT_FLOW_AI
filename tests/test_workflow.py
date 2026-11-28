@@ -373,3 +373,14 @@ def test_old_unchanged_history_needs_no_artificial_update_and_early_decision_doe
     from project_flow.store import current_state
     s = current_state(conn, demo.PROJECT, demo.SOURCE)
     assert s[('HandoffState', 'H-01')]['status'] == 'ACCEPTED' and s[('HandoffState', 'H-02')]['status'] == 'READY'
+
+
+def test_demo_workbook_bytes_are_deterministic(tmp_path):  # flake: openpyxl stamps the current time
+    import zipfile
+    first, second = tmp_path / 'a.xlsx', tmp_path / 'b.xlsx'
+    demo.write_workbook(first, demo.base_data())
+    demo.write_workbook(second, demo.base_data())
+    with zipfile.ZipFile(first) as archive:
+        assert {i.date_time for i in archive.infolist()} == {demo.FIXED_ZIP_TIME}
+        assert b'2026-01-01T00:00:00Z' in archive.read('docProps/core.xml')
+    assert first.read_bytes() == second.read_bytes()
