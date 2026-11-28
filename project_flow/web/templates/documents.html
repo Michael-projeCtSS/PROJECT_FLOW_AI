@@ -1,0 +1,31 @@
+{% extends 'base.html' %}{% from '_ui.html' import icon, empty, source_banner, page_head, badge, dept %}
+{% block title %}Dokumentacja{% endblock %}
+{% block content %}
+{{ page_head('Dokumentacja', ((access.project_id, '/p/' ~ access.project_id ~ '/dashboard'), ('Dokumentacja', '')),
+             'Rewizje, lokalizatory i status potwierdzenia odbioru przez działy. Lokalizatory są tekstem — aplikacja niczego nie otwiera automatycznie.') }}
+{{ source_banner(source) }}
+{% if docs is none %}
+<div class="card">{{ empty('Brak aktualnych danych', 'Lista dokumentów pojawi się po wczytaniu arkusza.', 'database') }}</div>
+{% elif not docs %}
+<div class="card">{{ empty('Arkusz projektu nie zawiera dokumentów', 'Arkusz Documents jest opcjonalny w kontrakcie v2.', 'file') }}</div>
+{% else %}
+<div class="grid">{% for d in docs %}
+  <section class="card" id="doc-{{ d.doc_id }}">
+    <div class="card-head">
+      <h2>{{ icon('file') }}{{ d.title }} <span class="faint">{{ d.doc_id }}</span></h2>
+      <div class="actions">{{ badge(d.status) }}<span class="badge info plain">rev. {{ d.revision }}</span></div>
+    </div>
+    <div class="card-body grid grid-3">
+      <div><div class="faint">Dział odpowiedzialny</div>{{ dept(d.department, True) }}</div>
+      <div><div class="faint">Zatwierdzono</div>{{ d.approved_at or 'nie zatwierdzono' }}</div>
+      <div><div class="faint">Lokalizator</div>{% if d.locator %}<code>{{ d.locator }}</code> <button class="icon-btn" type="button" data-copy="{{ d.locator }}" data-tip="Kopiuj lokalizator" aria-label="Kopiuj lokalizator">{{ icon('copy', 'i-sm') }}</button>{% else %}<span class="faint">brak</span>{% endif %}</div>
+    </div>
+    {% if d.handoffs %}
+    <div class="table-wrap"><table class="table"><thead><tr><th>Przekazanie</th><th>Do działu</th><th>Wymagana rewizja</th><th>Status odbioru</th><th>Termin</th><th>Decyzja</th></tr></thead>
+      <tbody>{% for h in d.handoffs %}<tr><td>{{ h.handoff_id }}</td><td>{{ dept(h.to_department, True) }}</td><td>{{ h.revision or '—' }}</td><td>{{ badge(h.status, 'handoff') }}</td><td>{{ h.due_date or '—' }}</td><td class="faint">{{ h.decided_at or '—' }}{% if h.reject_reason %} · {{ h.reject_reason }}{% endif %}</td></tr>{% endfor %}</tbody></table></div>
+    {% else %}<div class="card-foot faint">Brak zdefiniowanych przekazań tego dokumentu.</div>{% endif %}
+  </section>{% endfor %}
+</div>
+<p class="u-mt12 faint">Aktualność: dane ze źródła zwalidowanego {{ source.last_valid_as_of }}. Nowa rewizja wymaga ponownego potwierdzenia odbioru.</p>
+{% endif %}
+{% endblock %}

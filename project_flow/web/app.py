@@ -1,0 +1,359 @@
+"""P04 local web application (FastAPI + Jinja2): read-only views over the existing backend.
+
+Security: 127.0.0.1 by default (see __main__), trusted Host header, server-side sessions (HttpOnly, SameSite=Strict),
+CSRF token on every POST, backend ACL per project and view (role never taken from the request), strict CSP without
+inline scripts, autoescaped templates, parameterised SQL, no endpoints that send messages or modify sources.
+"""
+from __future__ import annotations
+
+import json
+import platform
+import secrets
+import sqlite3
+import time
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Callable, Iterator
+from urllib.parse import parse_qs, quote
+
+from fastapi import FastAPI, Request
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+
+from .. import reports
+from ..store import connect as connect_data
+from . import auth, data
+from .i18n import column, dept_tone, initials, t, tone
+
+HERE = Path(__file__).parent
+SESSION_COOKIE, LOGIN_COOKIE = 'pf_session', 'pf_login_csrf'
+CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; "
+       "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'")
+NAV = (('dashboard', 'Pulpit', 'home'), ('project', 'Projekt', 'folder'), ('my-tasks', 'Moje zadania', 'check'),
+       ('flow', 'Information Flow', 'flow'), ('documents', 'Dokumentacja', 'file'),
+       ('notifications', 'Powiadomienia', 'bell'), ('reports', 'Raporty', 'chart'), ('history', 'Historia', 'clock'))
+WEEKDAYS = ('poniedziałek', 'wtorek', 'środa', 'czwartek', 'piątek', 'sobota', 'niedziela')
+MONTHS = ('stycznia', 'lutego', 'marca', 'kwietnia', 'maja', 'czerwca', 'lipca', 'sierpnia', 'września',
+          'października', 'listopada', 'grudnia')
+
+
+@dataclass
+class WebConfig:
+    data_db: Path
+    auth_db: Path
+    root: Path
+    clock: Callable[[], datetime] = field(default=lambda: datetime.now(timezone.utc))
+    secure_cookies: bool = False   # set True behind TLS
+    allowed_hosts: tuple[str, ...] = ('127.0.0.1', 'localhost')
+    session_hours: int = 8
+    demo: bool = False
+    bind_host: str = '127.0.0.1'
+
+
+class LoginRequired(Exception):
+    pass
+
+
+def polish_date(moment: datetime) -> str:
+    local = reports.warsaw(moment)
+    return f'{WEEKDAYS[local.weekday()]}, {local.day} {MONTHS[local.month - 1]} {local.year}'
+
+
+def create_app(cfg: WebConfig) -> FastAPI:
+    app = FastAPI(title='ProjectFlow AI', docs_url=None, redoc_url=None, openapi_url=None)
+    templates = Jinja2Templates(directory=str(HERE / 'templates'))
+    templates.env.globals.update(t=t, nav=NAV, tone=tone, dept_tone=dept_tone, initials=initials, column=column)
+    templates.env.filters['label'] = t
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=list(cfg.allowed_hosts))
+    app.mount('/static', StaticFiles(directory=str(HERE / 'static')), name='static')
+    failures: dict[str, list[float]] = {}
+
+    @app.middleware('http')
+    async def security_headers(request: Request, call_next):
+        response = await call_next(request)
+        response.headers.update({'Content-Security-Policy': CSP, 'X-Content-Type-Options': 'nosniff',
+                                 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer',
+                                 'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+                                 'Cross-Origin-Opener-Policy': 'same-origin'})
+        if not request.url.path.startswith('/static/'):
+            response.headers['Cache-Control'] = 'no-store'
+        return response
+
+    @contextmanager
+    def dbs() -> Iterator[tuple[sqlite3.Connection, sqlite3.Connection]]:
+        d, a = connect_data(cfg.data_db), auth.connect(cfg.auth_db)
+        try:
+            yield d, a
+        finally:
+            d.close()
+            a.close()
+
+    def user_of(request: Request, aconn: sqlite3.Connection, required: bool = True) -> dict | None:
+        user = auth.session_user(aconn, request.cookies.get(SESSION_COOKIE), cfg.clock())
+        request.state.user = user
+        if user is None and required:
+            raise LoginRequired()
+        return user
+
+    def render(request: Request, name: str, ctx: dict, status: int = 200) -> HTMLResponse:
+        user = getattr(request.state, 'user', None)
+        base = {'user': user, 'demo': cfg.demo, 'today_text': polish_date(cfg.clock()),
+                'now_local': reports.warsaw(cfg.clock()).strftime('%d.%m.%Y %H:%M'), 'csrf': user['csrf'] if user else '',
+                'path': request.url.path, 'access': None, 'source': None, 'active': ''}
+        return templates.TemplateResponse(request, name, {**base, **ctx}, status_code=status)
+
+    def project_page(request: Request, pid: str, active: str, builder: Callable[..., dict]) -> HTMLResponse:
+        with dbs() as (dconn, aconn):
+            user = user_of(request, aconn)
+            access = data.access_for(user, pid, cfg.root)
+            ctx = builder(dconn, access)
+            ctx.setdefault('source', data.snapshot(dconn, access, cfg.clock())[0])
+        return render(request, f'{active}.html', {'access': access, 'active': active, **ctx})
+
+    # --- errors ---
+
+    @app.exception_handler(LoginRequired)
+    async def login_required(request: Request, exc: LoginRequired):
+        if request.url.path.startswith('/api/'):
+            return JSONResponse({'error': 'authentication required'}, status_code=401)
+        return RedirectResponse('/login', status_code=303)
+
+    @app.exception_handler(data.Forbidden)
+    async def forbidden(request: Request, exc: data.Forbidden):
+        if request.url.path.startswith('/api/'):
+            return JSONResponse({'error': 'forbidden'}, status_code=403)
+        return render(request, 'error.html', {'title': 'Brak dostępu',
+                                              'message': 'Nie masz uprawnień do tego projektu lub widoku. '
+                                                         'Jeśli to pomyłka, skontaktuj się z kierownikiem projektu.'}, 403)
+
+    @app.exception_handler(StarletteHTTPException)
+    async def http_error(request: Request, exc: StarletteHTTPException):
+        if request.url.path.startswith(('/api/', '/static/')) or exc.status_code not in (404, 405):
+            return JSONResponse({'error': exc.detail}, status_code=exc.status_code)
+        return render(request, 'error.html', {'title': 'Nie znaleziono strony',
+                                              'message': 'Ten adres nie istnieje w aplikacji ProjectFlow AI.'}, exc.status_code)
+
+    # --- authentication ---
+
+    def login_form(request: Request, error: str = '', status: int = 200) -> HTMLResponse:
+        token = secrets.token_urlsafe(32)
+        response = render(request, 'login.html', {'login_csrf': token, 'error': error}, status)
+        response.set_cookie(LOGIN_COOKIE, token, httponly=True, samesite='strict', secure=cfg.secure_cookies, path='/login')
+        return response
+
+    @app.get('/login')
+    def login_page(request: Request):
+        with dbs() as (_, aconn):
+            if user_of(request, aconn, required=False):
+                return RedirectResponse('/', status_code=303)
+        request.state.user = None
+        return login_form(request)
+
+    @app.post('/login')
+    async def login_submit(request: Request):
+        form = {k: v[0] for k, v in parse_qs((await request.body()).decode('utf-8', 'replace')).items()}
+        if not auth.same(form.get('csrf'), request.cookies.get(LOGIN_COOKIE)):
+            return render(request, 'error.html', {'title': 'Sesja formularza wygasła',
+                                                  'message': 'Odśwież stronę logowania i spróbuj ponownie.'}, 403)
+        username = form.get('username', '')[:40]
+        recent = [x for x in failures.get(username, []) if time.monotonic() - x < 300]
+        if len(recent) >= 5:
+            return login_form(request, 'Zbyt wiele nieudanych prób. Spróbuj ponownie za kilka minut.', 429)
+        with dbs() as (_, aconn):
+            user_id = auth.authenticate(aconn, username, form.get('password', ''))
+            if user_id is None:
+                failures[username] = recent + [time.monotonic()]
+                return login_form(request, 'Nieprawidłowy login lub hasło.', 401)
+            failures.pop(username, None)
+            token = auth.new_session(aconn, user_id, cfg.clock(), cfg.session_hours)
+        response = RedirectResponse('/', status_code=303)
+        response.set_cookie(SESSION_COOKIE, token, httponly=True, samesite='strict', secure=cfg.secure_cookies,
+                            max_age=cfg.session_hours * 3600, path='/')
+        response.delete_cookie(LOGIN_COOKIE, path='/login')
+        return response
+
+    @app.post('/logout')
+    async def logout(request: Request):
+        form = {k: v[0] for k, v in parse_qs((await request.body()).decode('utf-8', 'replace')).items()}
+        with dbs() as (_, aconn):
+            user = user_of(request, aconn)
+            if not auth.same(form.get('csrf'), user['csrf']):
+                return render(request, 'error.html', {'title': 'Nieprawidłowe żądanie',
+                                                      'message': 'Odśwież stronę i spróbuj ponownie.'}, 403)
+            auth.end_session(aconn, request.cookies.get(SESSION_COOKIE))
+        response = RedirectResponse('/login', status_code=303)
+        response.delete_cookie(SESSION_COOKIE, path='/')
+        return response
+
+    # --- navigation ---
+
+    @app.get('/')
+    def home(request: Request):
+        with dbs() as (_, aconn):
+            user = user_of(request, aconn)
+        configured = [p['project_id'] for p in data.registry_projects(cfg.root) if p.get('workflow') and p['project_id'] in user['projects']]
+        first = (configured or list(user['projects']) or [None])[0]
+        target = f'/p/{quote(first)}/dashboard' if first else '/settings'
+        return RedirectResponse(target, status_code=303)
+
+    @app.get('/switch')
+    def switch(request: Request, project: str = ''):
+        with dbs() as (_, aconn):
+            user = user_of(request, aconn)
+        data.access_for(user, project, cfg.root)
+        return RedirectResponse(f'/p/{quote(project)}/dashboard', status_code=303)
+
+    @app.get('/projects')
+    def projects(request: Request):
+        with dbs() as (dconn, aconn):
+            user = user_of(request, aconn)
+            rows = []
+            for entry in data.registry_projects(cfg.root):
+                pid = entry['project_id']
+                if pid in user['projects']:
+                    access = data.access_for(user, pid, cfg.root)
+                    src, state = data.snapshot(dconn, access, cfg.clock())
+                    tasks = data.of(state, 'Task') if state else {}
+                    rows.append({'project_id': pid, 'role': access.role, 'source': src, 'link': True,
+                                 'open': sum(1 for f in tasks.values() if f.get('status') != 'DONE') if state else None,
+                                 'blocked': sum(1 for k, f in (state or {}).items() if k[0] == 'Readiness'
+                                                and f.get('readiness') == 'BLOCKED') if state else None,
+                                 'workflow': bool(entry.get('workflow'))})
+                elif user['system_role'] == 'ADMIN':
+                    fake = data.Access(user, pid, '', entry)
+                    rows.append({'project_id': pid, 'role': '', 'source': data.snapshot(dconn, fake, cfg.clock())[0],
+                                 'link': False, 'open': None, 'blocked': None, 'workflow': bool(entry.get('workflow'))})
+        return render(request, 'projects.html', {'rows': rows, 'active': 'projects'})
+
+    # --- project views ---
+
+    @app.get('/p/{pid}/dashboard')
+    def dashboard(request: Request, pid: str):
+        return project_page(request, pid, 'dashboard', lambda d, a: {'view': data.dashboard(d, cfg.root, a, cfg.clock())})
+
+    def tasks_view(mine: bool):
+        def build(d, a):
+            src, state = data.snapshot(d, a, cfg.clock())
+            if state is None:
+                return {'source': src, 'rows': None}
+            ids = data.visible_tasks(state, a)
+            if mine:
+                own = a.departments if a.departments else set()
+                ids = {i for i in ids if state[('Task', i)].get('department') in own}
+            today = reports.warsaw(cfg.clock()).date()
+            depts = sorted({state[('Task', i)].get('department', '') for i in ids})
+            return {'source': src, 'rows': data.task_rows(state, ids, today, a), 'departments': depts, 'mine': mine}
+        return build
+
+    @app.get('/p/{pid}/project')
+    def project_detail(request: Request, pid: str):
+        def build(d, a):
+            ctx = tasks_view(False)(d, a)
+            ctx['events'] = data.recent_events(d, data.snapshot(d, a, cfg.clock())[1], a, cfg.clock(), 10)
+            return ctx
+        return project_page(request, pid, 'project', build)
+
+    @app.get('/p/{pid}/my-tasks')
+    def my_tasks(request: Request, pid: str):
+        return project_page(request, pid, 'my-tasks', tasks_view(True))
+
+    def flow_data(d, a):
+        src, state = data.snapshot(d, a, cfg.clock())
+        return src, (data.flow(state, a) if state else None)
+
+    @app.get('/p/{pid}/flow')
+    def flow(request: Request, pid: str):
+        def build(d, a):
+            src, graph = flow_data(d, a)
+            return {'source': src, 'graph': graph, 'graph_json': json.dumps(graph, ensure_ascii=False) if graph else ''}
+        return project_page(request, pid, 'flow', build)
+
+    @app.get('/api/p/{pid}/flow')
+    def flow_api(request: Request, pid: str):
+        with dbs() as (dconn, aconn):
+            user = user_of(request, aconn)
+            access = data.access_for(user, pid, cfg.root)
+            src, graph = flow_data(dconn, access)
+        return JSONResponse({'project_id': pid, 'source_status': src['status'], **(graph or {'nodes': [], 'edges': []})})
+
+    @app.get('/p/{pid}/documents')
+    def documents(request: Request, pid: str):
+        def build(d, a):
+            src, state = data.snapshot(d, a, cfg.clock())
+            return {'source': src, 'docs': data.documents(state, a) if state else None}
+        return project_page(request, pid, 'documents', build)
+
+    @app.get('/p/{pid}/notifications')
+    def notifications(request: Request, pid: str):
+        return project_page(request, pid, 'notifications', lambda d, a: {'items': data.notifications(d, a, cfg.clock())})
+
+    @app.get('/p/{pid}/history')
+    def history(request: Request, pid: str):
+        def build(d, a):
+            src, state = data.snapshot(d, a, cfg.clock())
+            return {'source': src, **data.history(d, a, state, cfg.clock())}
+        return project_page(request, pid, 'history', build)
+
+    @app.get('/p/{pid}/reports')
+    def report_view(request: Request, pid: str, type: str = '', role: str | None = None, format: str = 'html'):
+        with dbs() as (dconn, aconn):
+            user = user_of(request, aconn)
+            access = data.access_for(user, pid, cfg.root)
+            rtype = type or ('daily' if access.is_pm else 'department')
+            report = data.report(dconn, cfg.root, access, cfg.clock(), rtype, role)
+            source = data.snapshot(dconn, access, cfg.clock())[0]
+        if format in ('md', 'json'):
+            body = reports.render(report, format)
+            name = f"{pid}-{rtype}-{report['report_date_local']}.{format}"
+            return Response(body, media_type='text/markdown; charset=utf-8' if format == 'md' else 'application/json',
+                            headers={'Content-Disposition': f'attachment; filename="{name}"'})
+        return render(request, 'reports.html', {'access': access, 'active': 'reports', 'report': report, 'rtype': rtype,
+                                                'source': source, 'roles': sorted(set((access.entry.get('workflow') or {})
+                                                                                      .get('departments', {}).values()))})
+
+    # --- global ---
+
+    @app.get('/search')
+    def search(request: Request, q: str = ''):
+        with dbs() as (dconn, aconn):
+            user = user_of(request, aconn)
+            results = data.search(dconn, cfg.root, user, q[:80], cfg.clock())
+        return render(request, 'search.html', {'q': q[:80], 'results': results, 'active': 'search'})
+
+    @app.get('/settings')
+    def settings(request: Request):
+        with dbs() as (dconn, aconn):
+            user = user_of(request, aconn)
+            system = None
+            if user['system_role'] == 'ADMIN':
+                system = {'python': platform.python_version(), 'sqlite': sqlite3.sqlite_version, 'bind': cfg.bind_host,
+                          'secure_cookies': cfg.secure_cookies, 'session_hours': cfg.session_hours, 'demo': cfg.demo,
+                          'allowed_hosts': ', '.join(cfg.allowed_hosts),
+                          'schema': dconn.execute('PRAGMA user_version').fetchone()[0],
+                          'projects': [{'project_id': p['project_id'], 'workflow': bool(p.get('workflow')),
+                                        'thresholds': reports.thresholds_for(p.get('workflow') or {})}
+                                       for p in data.registry_projects(cfg.root)]}
+        return render(request, 'settings.html', {'system': system, 'active': 'settings'})
+
+    @app.get('/mail-center')
+    def mail_center(request: Request):
+        with dbs() as (_, aconn):
+            user_of(request, aconn)
+        return render(request, 'future.html', {'active': 'mail', 'title': 'Mail Center', 'stage': 'P06–P08',
+                                               'text': 'Obsługa skrzynki projektowej, szkice odpowiedzi i triage wiadomości. '
+                                                       'Wymaga akceptacji IT i osobnego etapu wdrożenia.'})
+
+    @app.get('/approvals')
+    def approvals(request: Request):
+        with dbs() as (_, aconn):
+            user_of(request, aconn)
+        return render(request, 'future.html', {'active': 'approvals', 'title': 'Approvals', 'stage': 'P05',
+                                               'text': 'Cykl akceptacji szkiców: przegląd, zatwierdzenie lub odrzucenie, '
+                                                       'blokada po zmianie treści, odbiorcy lub danych źródłowych.'})
+
+    return app

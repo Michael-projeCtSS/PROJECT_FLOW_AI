@@ -1,0 +1,82 @@
+{# Shared UI components (macros). All values are autoescaped. #}
+{% macro icon(name, cls='') -%}
+<svg class="i {{ cls }}" aria-hidden="true"><use href="/static/icons.svg#{{ name }}"></use></svg>
+{%- endmacro %}
+
+{% macro badge(value, context='') -%}
+<span class="badge {{ tone(value, context) }}">{{ 'Do potwierdzenia' if context == 'handoff' and value == 'READY' else value|label }}</span>
+{%- endmacro %}
+
+{% macro dept(name, small=False) -%}
+<span class="dept"><span class="avatar {{ 'sm' if small }} tone-{{ dept_tone(name) }}" aria-hidden="true">{{ initials(name) }}</span>{{ name }}</span>
+{%- endmacro %}
+
+{% macro kpi(label, value, tone_name, href='', note='') -%}
+{% if href %}<a class="card kpi" href="{{ href }}">{% else %}<div class="card kpi">{% endif %}
+  <span class="kpi-label"><span class="tone-dot {{ tone_name }}"></span>{{ label }}</span>
+  <span class="kpi-value">{{ value }}</span>
+  {% if note %}<span class="kpi-note">{{ note }}</span>{% endif %}
+{% if href %}</a>{% else %}</div>{% endif %}
+{%- endmacro %}
+
+{% macro empty(title, text='', icon_name='check') -%}
+<div class="empty">{{ icon(icon_name) }}<strong>{{ title }}</strong>{% if text %}<span>{{ text }}</span>{% endif %}</div>
+{%- endmacro %}
+
+{% macro source_banner(source) -%}
+{% if source and source.status != 'AVAILABLE' %}
+<div class="banner {{ 'warn' if source.status == 'STALE' else 'danger' }}" role="alert">
+  {{ icon('alert') }}
+  <div>
+    {% if source.status == 'UNAVAILABLE' %}<strong>Źródło danych niedostępne</strong>
+    <p>Ostatni odczyt arkusza nie powiódł się{% if source.error_code %} ({{ source.error_code }}){% endif %}. Starsze dane nie są pokazywane jako aktualne. Ostatnia poprawna walidacja: {{ source.last_valid_as_of or 'brak' }}.</p>
+    {% elif source.status == 'STALE' %}<strong>Dane źródłowe nieaktualne</strong>
+    <p>Arkusz nie został zwalidowany na dzisiejszą datę (ostatnio: {{ source.last_valid_as_of }}). Wczytaj go ponownie, aby zobaczyć bieżący stan.</p>
+    {% else %}<strong>Źródło nie zostało jeszcze wczytane</strong><p>Brak danych projektu do wyświetlenia.</p>{% endif %}
+  </div>
+</div>
+{% endif %}
+{%- endmacro %}
+
+{% macro page_head(title, crumbs=(), subtitle='') -%}
+<div class="page-head">
+  <div>
+    {% if crumbs %}<nav class="crumbs" aria-label="Ścieżka">{% for label, href in crumbs %}{% if href %}<a href="{{ href }}">{{ label }}</a>{% else %}<span>{{ label }}</span>{% endif %}{% if not loop.last %}<span aria-hidden="true">/</span>{% endif %}{% endfor %}</nav>{% endif %}
+    <h1>{{ title }}</h1>
+    {% if subtitle %}<p>{{ subtitle }}</p>{% endif %}
+  </div>
+  <div class="actions">{{ caller() if caller }}</div>
+</div>
+{%- endmacro %}
+
+{% macro task_table(rows, departments, show_filters=True) -%}
+<div class="card" data-table>
+  {% if show_filters %}
+  <div class="toolbar">
+    <input class="input grow" type="search" data-filter="text" placeholder="Filtruj po nazwie lub ID…" aria-label="Filtruj zadania">
+    <select class="input" data-filter="department" aria-label="Dział"><option value="">Wszystkie działy</option>{% for d in departments %}<option value="{{ d }}">{{ d }}</option>{% endfor %}</select>
+    <select class="input" data-filter="status" aria-label="Status"><option value="">Każdy status</option>{% for s in ('TODO', 'IN_PROGRESS', 'BLOCKED', 'DONE') %}<option value="{{ s }}">{{ s|label }}</option>{% endfor %}</select>
+    <span class="faint"><span data-count>{{ rows|length }}</span> zadań</span>
+  </div>
+  {% endif %}
+  <div class="table-wrap">
+    <table class="table">
+      <thead><tr><th data-sort>Zadanie</th><th data-sort>Dział</th><th data-sort>Status</th><th data-sort>Gotowość</th><th data-sort>Termin</th><th class="hide-sm">Czeka na</th></tr></thead>
+      <tbody>
+      {% for r in rows %}
+        <tr id="task-{{ r.task_id }}" data-department="{{ r.department }}" data-status="{{ r.status }}" data-detail-title="{{ r.task_id }} · {{ r.title }}"
+            data-detail='{{ {"Zadanie": r.task_id, "Nazwa": r.title, "Dział": r.department, "Odpowiedzialny": r.owner, "Status": t(r.status), "Gotowość": t(r.readiness), "Termin": r.due_date or "brak", "Klasa terminu": t(r.date_class), "Czeka na": r.waiting_on}|tojson }}'>
+          <td><div class="cell-title"><strong>{{ r.title }}</strong><span>{{ r.task_id }}</span></div></td>
+          <td>{{ dept(r.department, True) }}</td>
+          <td data-value="{{ r.status }}">{{ badge(r.status) }}</td>
+          <td data-value="{{ r.readiness }}">{{ badge(r.readiness, 'readiness') }}</td>
+          <td data-value="{{ r.due_date or '9999' }}">{% if r.due_date %}<span class="badge plain {{ tone(r.date_class) if r.status != 'DONE' else 'neutral' }}">{{ r.due_date }}</span>{% else %}<span class="faint">brak terminu</span>{% endif %}</td>
+          <td class="hide-sm faint">{{ r.waiting_on or '—' }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    <div data-empty {% if rows %}hidden{% endif %}>{{ empty('Brak zadań dla wybranych filtrów', 'Zmień filtr albo wyczyść wyszukiwanie.', 'search') }}</div>
+  </div>
+</div>
+{%- endmacro %}

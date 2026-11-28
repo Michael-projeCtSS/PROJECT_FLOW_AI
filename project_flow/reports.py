@@ -505,3 +505,14 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == '__main__':
     raise SystemExit(main())
+
+
+# Public helpers reused by the web UI (no duplicated business logic there).
+source_status = _source
+event_department = _event_department
+utc_text = _utc
+local_text = _local
+
+
+def thresholds_for(cfg: dict) -> dict:
+    return _thresholds(cfg, None)

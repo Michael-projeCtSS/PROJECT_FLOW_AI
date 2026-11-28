@@ -1,0 +1,74 @@
+"""Start the local web application: python -m project_flow.web [--demo]
+
+Listens on 127.0.0.1 only unless --allow-remote is given explicitly. No sending, no source modification.
+"""
+from __future__ import annotations
+
+import argparse
+import getpass
+import os
+import functools
+import sys
+from pathlib import Path
+
+from .. import demo
+from ..store import DEFAULT_DB
+from . import auth
+from .app import WebConfig, create_app
+from .demo_setup import prepare_demo
+
+LOCAL_HOSTS = ('127.0.0.1', 'localhost', '::1')
+print = functools.partial(print, flush=True)  # visible immediately when stdout is a pipe
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(description='ProjectFlow AI — local web application (read-only, no sending)')
+    p.add_argument('--demo', action='store_true', help='fresh synthetic workspace in runtime/demo (DEMO-C, DEMO-A)')
+    p.add_argument('--data-db', type=Path, default=DEFAULT_DB)
+    p.add_argument('--auth-db', type=Path, default=Path('runtime/web_auth.sqlite'))
+    p.add_argument('--root', type=Path, default=Path('fixtures'))
+    p.add_argument('--host', default='127.0.0.1')
+    p.add_argument('--port', type=int, default=8765)
+    p.add_argument('--allow-remote', action='store_true', help='required to listen on a non-loopback address')
+    p.add_argument('--add-user', metavar='USERNAME', help='create a local user (password prompted or PROJECTFLOW_NEW_PASSWORD)')
+    p.add_argument('--display-name', default='')
+    p.add_argument('--project-role', action='append', default=[], metavar='PROJECT:ROLE')
+    p.add_argument('--admin', action='store_true')
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    if args.host not in LOCAL_HOSTS and not args.allow_remote:
+        print('Odmowa: aplikacja nasłuchuje domyślnie tylko na 127.0.0.1 (użyj --allow-remote świadomie).', file=sys.stderr)
+        return 2
+    if args.add_user:
+        password = os.environ.get('PROJECTFLOW_NEW_PASSWORD') or getpass.getpass('Hasło (min. 10 znaków): ')
+        projects = dict(item.split(':', 1) for item in args.project_role)
+        conn = auth.connect(args.auth_db)
+        auth.create_user(conn, args.add_user, args.display_name or args.add_user, password,
+                         'ADMIN' if args.admin else 'USER', projects)
+        conn.close()
+        print(f'Utworzono użytkownika {args.add_user}.')
+        return 0
+    if args.demo:
+        ws = prepare_demo(Path('runtime/demo'), password=os.environ.get('PROJECTFLOW_DEMO_PASSWORD') or None)
+        cfg = WebConfig(data_db=ws['data_db'], auth_db=ws['auth_db'], root=ws['root'], clock=lambda: demo.REPORT_NOW,
+                        demo=True, bind_host=args.host)
+        print(f"Tryb demonstracyjny — dane syntetyczne w {ws['workdir']}")
+        if os.environ.get('PROJECTFLOW_DEMO_PASSWORD'):
+            print('Konta demo: ' + ', '.join(ws['users']) + ' (hasło z PROJECTFLOW_DEMO_PASSWORD)')
+        else:
+            print('Konta demo (hasła jednorazowe dla tej sesji, zapisane też w demo-credentials.txt):')
+            for user, password in ws['users'].items():
+                print(f'  {user:10s} {password}')
+    else:
+        cfg = WebConfig(data_db=args.data_db, auth_db=args.auth_db, root=args.root, bind_host=args.host)
+    print(f'Otwórz w przeglądarce: http://{args.host}:{args.port}/')
+    import uvicorn
+    uvicorn.run(create_app(cfg), host=args.host, port=args.port, log_level='warning')
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
