@@ -324,3 +324,112 @@ def test_cli_ingest(tmp_path, capsys):
     main(['--root', str(ROOT), '--ingest', 'DEMO-A', '--as-of', '2026-11-28',
           '--db', str(tmp_path / 'i.sqlite'), '--now', '2026-11-28T12:00:00Z'])
     assert json.loads(capsys.readouterr().out)['outcome'] == 'NEW'
+
+
+# --- Sprint 02 / audit A1-A4, A6, A7 ---
+
+def test_commit_failure_rolls_back_and_connection_stays_usable(db):  # A1
+    with pytest.raises(StoreError) as exc:
+        with store.transaction(db):
+            db.execute('PRAGMA defer_foreign_keys = ON')
+            db.execute("INSERT INTO facts VALUES (999, 'NOPE', 'X', 2, 'title', 'x', 'internal', 'Tasks!C2')")
+    assert exc.value.code == 'STORE_WRITE_FAILED'
+    assert not db.in_transaction and count(db, 'facts') == 0
+    assert ingest_project(db, ROOT, 'DEMO-A', AS_OF, NOW)['outcome'] == 'NEW'
+
+
+def test_recovery_after_failure_emits_event_without_new_snapshot(db, root):  # A2
+    original = (root / SOURCE).read_bytes()
+    a = ingest_project(db, root, 'DEMO-A', AS_OF, NOW)
+    (root / SOURCE).unlink()
+    ingest_project(db, root, 'DEMO-A', AS_OF, NOW)
+    ingest_project(db, root, 'DEMO-A', AS_OF, NOW)  # still failing: no second unavailability event
+    (root / SOURCE).write_bytes(original)
+    r = ingest_project(db, root, 'DEMO-A', AS_OF, NOW)
+    assert r['outcome'] == 'UNCHANGED' and r['recovered'] is True and r['snapshot_id'] == a['snapshot_id']
+    assert count(db, 'snapshots') == 1 and len(activations(db)) == 1
+    assert count(db, 'events', "kind = 'SOURCE_UNAVAILABLE'") == 1 and count(db, 'events', "kind = 'SOURCE_RECOVERED'") == 1
+    assert db.execute('SELECT recovered FROM source_checks ORDER BY id DESC LIMIT 1').fetchone()[0] == 1
+    assert ingest_project(db, root, 'DEMO-A', AS_OF, NOW)['recovered'] is False
+
+
+def test_dedup_keys_do_not_collide(db):  # A3
+    handle_message(db, ROOT, {**mail(), 'message_id': 'c'}, AS_OF, NOW, mailbox_id='a:b')
+    handle_message(db, ROOT, {**mail(), 'message_id': 'b:c'}, AS_OF, NOW, mailbox_id='a')
+    assert count(db, 'messages') == 2 and count(db, 'events', "kind = 'MESSAGE_PROCESSED'") == 2
+    keys = sorted(json.loads(k) for (k,) in db.execute("SELECT dedup_key FROM events WHERE kind = 'MESSAGE_PROCESSED'"))
+    assert keys == [['message', 'a', 'b:c'], ['message', 'a:b', 'c']]
+
+
+def test_v1_database_migrates_preserving_history(tmp_path, monkeypatch):  # A3/A6 migration
+    path = tmp_path / 'v1.sqlite'
+    monkeypatch.setattr(store, 'MIGRATIONS', store.MIGRATIONS[:1])
+    conn = connect(path)
+    conn.executescript(f"""
+      INSERT INTO projects VALUES ('DEMO-A', 1);
+      INSERT INTO snapshots (id, project_id, source_id, sha256, schema_version, business_updated_at, fetched_at)
+        VALUES (1, 'DEMO-A', '{SOURCE}', '{'0' * 64}', 1, '2026-11-27', 't');
+      INSERT INTO source_checks (id, project_id, source_id, checked_at, as_of, outcome, snapshot_id)
+        VALUES (1, 'DEMO-A', '{SOURCE}', 't', '2026-11-28', 'NEW', 1);
+      INSERT INTO snapshot_activations VALUES (1, 'DEMO-A', '{SOURCE}', 1, 1, 't');
+      INSERT INTO events (project_id, kind, dedup_key, created_at, payload_json)
+        VALUES ('DEMO-A', 'SNAPSHOT_ACTIVATED', 'activation:1', 't', '{{}}');
+      INSERT INTO events (project_id, kind, dedup_key, created_at, payload_json)
+        VALUES (NULL, 'MESSAGE_PROCESSED', 'message:a:b:c', 't', '{{"mailbox_id": "a:b", "provider_id": "c"}}');
+    """)
+    conn.close()
+    monkeypatch.undo()
+    conn = connect(path)
+    assert conn.execute('PRAGMA user_version').fetchone()[0] == len(store.MIGRATIONS)
+    assert sorted(json.loads(k) for (k,) in conn.execute('SELECT dedup_key FROM events')) == [['activation', 1], ['message', 'a:b', 'c']]
+    assert activations(conn) == [1] and outcomes(conn) == ['NEW']
+    assert conn.execute('PRAGMA foreign_key_check').fetchall() == []
+    conn.close()
+
+
+@pytest.mark.parametrize('registry,code', [('{broken', 'CONFIG_UNAVAILABLE'), ('{"projects": []}', 'UNKNOWN_PROJECT')])
+def test_broken_or_changed_configuration_does_not_present_old_data_as_current(db, root, registry, code):  # A4
+    ingest_project(db, root, 'DEMO-A', AS_OF, NOW)
+    (root / 'registry.json').write_text(registry, encoding='utf-8')
+    r = ingest_project(db, root, 'DEMO-A', AS_OF, NOW)
+    assert r['outcome'] == 'FAILED' and r['error_code'] == code
+    assert current_snapshot(db, 'DEMO-A', SOURCE) is None
+    assert count(db, 'snapshots') == 1 and count(db, 'events', "kind = 'SOURCE_UNAVAILABLE'") == 1
+    m = handle_message(db, root, mail(), AS_OF, NOW)
+    assert m['decision'] == 'MANUAL_REVIEW' and m['draft'] is None
+
+
+def test_activation_must_reference_matching_successful_check(db, root):  # A6
+    a = ingest_project(db, root, 'DEMO-A', AS_OF, NOW)['snapshot_id']
+    ingest_project(db, root, 'DEMO-A', AS_OF, NOW)  # UNCHANGED check of snapshot a, not activated
+    unchanged = db.execute("SELECT id FROM source_checks WHERE outcome = 'UNCHANGED'").fetchone()[0]
+    set_cell(root, 'I2', 'Communication configuration v2')
+    b = ingest_project(db, root, 'DEMO-A', AS_OF, NOW)['snapshot_id']
+    (root / SOURCE).unlink()
+    ingest_project(db, root, 'DEMO-A', AS_OF, NOW)
+    failed = db.execute("SELECT id FROM source_checks WHERE outcome = 'FAILED'").fetchone()[0]
+    for snapshot_id, check_id in ((b, unchanged), (a, failed)):
+        with pytest.raises(sqlite3.IntegrityError):
+            db.execute('INSERT INTO snapshot_activations (project_id, source_id, snapshot_id, check_id, activated_at) '
+                       "VALUES ('DEMO-A', ?, ?, ?, 't')", (SOURCE, snapshot_id, check_id))
+
+
+def test_reply_generation_refuses_historical_stale_or_invalidated_snapshot(db, root):  # A7
+    a = ingest_project(db, root, 'DEMO-A', AS_OF, NOW)['snapshot_id']
+    assert store.current_public_facts(db, 'DEMO-A', SOURCE, AS_OF)[0] == a
+    set_cell(root, 'I2', 'Communication configuration v2')
+    b = ingest_project(db, root, 'DEMO-A', AS_OF, NOW)['snapshot_id']
+    sid, sha, facts = store.current_public_facts(db, 'DEMO-A', SOURCE, AS_OF)
+    assert sid == b and facts[0].summary == 'Communication configuration v2'
+
+    def refused(source=SOURCE, as_of=AS_OF):
+        with pytest.raises(StoreError) as exc:
+            store.current_public_facts(db, 'DEMO-A', source, as_of)
+        return exc.value.code
+    assert refused(as_of=date(2026, 11, 29)) == 'SNAPSHOT_NOT_VALIDATED_FOR_AS_OF'
+    assert refused(source='projects/other.xlsx') == 'SOURCE_NOT_INGESTED'
+    (root / SOURCE).unlink()
+    ingest_project(db, root, 'DEMO-A', AS_OF, NOW)
+    assert refused() == 'SOURCE_UNAVAILABLE'
+    db.execute("UPDATE projects SET active = 0 WHERE project_id = 'DEMO-A'")
+    assert refused() == 'PROJECT_INACTIVE'

@@ -113,11 +113,64 @@ FROM facts f JOIN snapshots s ON s.id = f.snapshot_id AND s.project_id = f.proje
 WHERE f.visibility = 'public'
   AND EXISTS (SELECT 1 FROM facts a WHERE a.snapshot_id = f.snapshot_id AND a.row_key = f.row_key
                 AND a.field = 'public_approved' AND a.value = 'YES');
-""" + ''.join(  # history is append-only in P01; a future retention migration replaces the DELETE guards
-    f"CREATE TRIGGER {t}_no_{op.lower()} BEFORE {op} ON {t} BEGIN SELECT RAISE(ABORT, 'APPEND_ONLY'); END;\n"
-    for t in APPEND_ONLY for op in ('UPDATE', 'DELETE'))
+"""
 
-MIGRATIONS: tuple[str, ...] = (SCHEMA_V1,)
+
+def _append_only(*tables: str) -> str:
+    """History is append-only; a future retention migration replaces the DELETE guards."""
+    return ''.join(f"CREATE TRIGGER {t}_no_{op.lower()} BEFORE {op} ON {t} BEGIN SELECT RAISE(ABORT, 'APPEND_ONLY'); END;\n"
+                   for t in tables for op in ('UPDATE', 'DELETE'))
+
+
+SCHEMA_V1 += _append_only(*APPEND_ONLY)
+
+# v2 (audit A2, A3, A6): recovery flag, activation <-> check consistency, structured dedup keys, event kinds.
+SCHEMA_V2 = """
+CREATE UNIQUE INDEX source_checks_identity ON source_checks(id, project_id, source_id, snapshot_id);
+ALTER TABLE source_checks ADD COLUMN recovered INTEGER NOT NULL DEFAULT 0
+  CHECK (recovered IN (0, 1) AND (recovered = 0 OR outcome <> 'FAILED'));
+CREATE TABLE snapshot_activations_v2 (
+  id INTEGER PRIMARY KEY,
+  project_id TEXT NOT NULL,
+  source_id TEXT NOT NULL,
+  snapshot_id INTEGER NOT NULL,
+  check_id INTEGER NOT NULL UNIQUE,
+  activated_at TEXT NOT NULL,
+  UNIQUE (id, project_id),
+  FOREIGN KEY (snapshot_id, project_id, source_id) REFERENCES snapshots(id, project_id, source_id),
+  FOREIGN KEY (check_id, project_id, source_id, snapshot_id)
+    REFERENCES source_checks(id, project_id, source_id, snapshot_id)
+) STRICT;
+INSERT INTO snapshot_activations_v2 SELECT id, project_id, source_id, snapshot_id, check_id, activated_at
+  FROM snapshot_activations;
+DROP TABLE snapshot_activations;
+ALTER TABLE snapshot_activations_v2 RENAME TO snapshot_activations;
+CREATE INDEX activations_latest ON snapshot_activations(project_id, source_id, id);
+CREATE TABLE event_kinds (kind TEXT PRIMARY KEY) STRICT;
+INSERT INTO event_kinds VALUES ('SNAPSHOT_ACTIVATED'), ('MESSAGE_PROCESSED'), ('SOURCE_UNAVAILABLE'), ('SOURCE_RECOVERED');
+CREATE TABLE events_v2 (
+  id INTEGER PRIMARY KEY,
+  project_id TEXT REFERENCES projects(project_id),
+  kind TEXT NOT NULL REFERENCES event_kinds(kind),
+  dedup_key TEXT NOT NULL UNIQUE CHECK (json_valid(dedup_key) AND json_type(dedup_key) = 'array'),
+  created_at TEXT NOT NULL,
+  payload_json TEXT NOT NULL CHECK (json_valid(payload_json))
+) STRICT;
+INSERT INTO events_v2 SELECT id, project_id, kind,
+  CASE kind WHEN 'MESSAGE_PROCESSED' THEN json_array('message', json_extract(payload_json, '$.mailbox_id'),
+                                                     json_extract(payload_json, '$.provider_id'))
+            WHEN 'SNAPSHOT_ACTIVATED' THEN json_array('activation', CAST(substr(dedup_key, 12) AS INTEGER)) END,
+  created_at, payload_json FROM events;
+DROP TABLE events;
+ALTER TABLE events_v2 RENAME TO events;
+""" + _append_only('snapshot_activations', 'events')
+
+MIGRATIONS: tuple[str, ...] = (SCHEMA_V1, SCHEMA_V2)
+
+
+def key(*parts: Any) -> str:
+    """Unambiguous structured dedup key (JSON array); never string concatenation."""
+    return json.dumps(list(parts), separators=(',', ':'), ensure_ascii=False)
 
 
 class StoreError(RuntimeError):
@@ -174,10 +227,37 @@ def transaction(conn: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
         raise StoreError('DB_BUSY') from exc
     try:
         yield conn
-    except BaseException:
-        conn.execute('ROLLBACK')
+        conn.execute('COMMIT')  # may fail (busy, deferred constraint): handled like any other error
+    except BaseException as exc:
+        if conn.in_transaction:
+            try:
+                conn.execute('ROLLBACK')
+            except sqlite3.Error:
+                pass
+        if isinstance(exc, sqlite3.OperationalError) and ('locked' in str(exc) or 'busy' in str(exc)):
+            raise StoreError('DB_BUSY') from exc
+        if isinstance(exc, sqlite3.Error):
+            raise StoreError('STORE_WRITE_FAILED') from exc
         raise
-    conn.execute('COMMIT')
+
+
+def current_public_facts(conn: sqlite3.Connection, project_id: str, source_id: str,
+                         as_of: date) -> tuple[int, str, list[PublicFact]]:
+    """Guarded read for reply generation: only the current, available snapshot of an active project,
+    validated for exactly this business date. Historical, stale or invalidated snapshots are refused."""
+    project = conn.execute('SELECT active FROM projects WHERE project_id = ?', (project_id,)).fetchone()
+    if project is None or project[0] != 1:
+        raise StoreError('PROJECT_INACTIVE')
+    check = conn.execute('SELECT c.outcome, c.snapshot_id, c.as_of, s.sha256 FROM source_checks c '
+                         'LEFT JOIN snapshots s ON s.id = c.snapshot_id WHERE c.project_id = ? AND c.source_id = ? '
+                         'ORDER BY c.id DESC LIMIT 1', (project_id, source_id)).fetchone()
+    if check is None:
+        raise StoreError('SOURCE_NOT_INGESTED')
+    if check[0] == 'FAILED':
+        raise StoreError('SOURCE_UNAVAILABLE')
+    if check[2] != as_of.isoformat():
+        raise StoreError('SNAPSHOT_NOT_VALIDATED_FOR_AS_OF')
+    return check[1], check[3], public_facts(conn, project_id, check[1])
 
 
 def current_snapshot(conn: sqlite3.Connection, project_id: str, source_id: str) -> int | None:
@@ -204,9 +284,9 @@ def ingest_project(conn: sqlite3.Connection, root: Path, project_id: str, as_of:
     try:
         matches = registered(root, project_id)
     except Exception:
-        return _ingest_result(project_id, None, 'FAILED', None, False, 'INPUT_OR_SOURCE_ERROR')
+        return _config_failure(conn, project_id, 'CONFIG_UNAVAILABLE', as_of, stamp, deactivate=False)
     if len(matches) != 1:
-        return _ingest_result(project_id, None, 'FAILED', None, False, 'UNKNOWN_PROJECT')
+        return _config_failure(conn, project_id, 'UNKNOWN_PROJECT', as_of, stamp, deactivate=True)
     project = matches[0]
     snapshot, error = _read(root, project, as_of)
     try:
@@ -215,13 +295,13 @@ def ingest_project(conn: sqlite3.Connection, root: Path, project_id: str, as_of:
             if snapshot:
                 info = _record_snapshot(conn, snapshot, as_of, stamp)
             else:
-                _record_failure(conn, project, error, as_of, stamp)
-                info = {'outcome': 'FAILED', 'snapshot_id': None, 'activated': False}
+                _record_failure(conn, project_id, project['workbook'], error, as_of, stamp)
+                info = {'outcome': 'FAILED', 'snapshot_id': None, 'activated': False, 'recovered': False}
     except StoreError:
         raise
     except Exception as exc:
         raise StoreError('STORE_WRITE_FAILED') from exc
-    return _ingest_result(project_id, project['workbook'], info['outcome'], info['snapshot_id'], info['activated'], error)
+    return _ingest_result(project_id, project['workbook'], info, error)
 
 
 def handle_message(conn: sqlite3.Connection, root: Path, mail: Any, as_of: date, now: datetime,
@@ -252,15 +332,15 @@ def handle_message(conn: sqlite3.Connection, root: Path, mail: Any, as_of: date,
             if project:
                 _ensure_project(conn, project_id)
                 if snapshot:
-                    snapshot_id = _record_snapshot(conn, snapshot, as_of, stamp)['snapshot_id']
+                    _record_snapshot(conn, snapshot, as_of, stamp)
+                    snapshot_id, sha, facts = current_public_facts(conn, project_id, project['workbook'], as_of)
                 else:
-                    _record_failure(conn, project, error, as_of, stamp)
-            result = (compose(project, snapshot.sha256, public_facts(conn, project_id, snapshot_id), mail, as_of)
-                      if snapshot_id else manual(error))
+                    _record_failure(conn, project_id, project['workbook'], error, as_of, stamp)
+            result = compose(project, sha, facts, mail, as_of) if snapshot_id else manual(error)
             status = 'FAILED' if result.get('reason') in RETRYABLE else 'PROCESSED'
             attempts = _save_message(conn, mailbox_id, provider_id, project_id, snapshot_id, status, result, stamp)
             if status == 'PROCESSED':
-                _event(conn, project_id, 'MESSAGE_PROCESSED', f'message:{mailbox_id}:{provider_id}', stamp,
+                _event(conn, project_id, 'MESSAGE_PROCESSED', key('message', mailbox_id, provider_id), stamp,
                        {'mailbox_id': mailbox_id, 'provider_id': provider_id, 'decision': result['decision'],
                         'reason': result.get('reason'), 'snapshot_id': snapshot_id})
     except Exception as exc:
@@ -283,39 +363,71 @@ def _read(root: Path, project: dict, as_of: date) -> tuple[Snapshot | None, str 
         return None, 'INPUT_OR_SOURCE_ERROR'
 
 
-def _ingest_result(project_id, source_id, outcome, snapshot_id, activated, error) -> dict:
-    return {'project_id': project_id, 'source_id': source_id, 'outcome': outcome,
-            'snapshot_id': snapshot_id, 'activated': activated, 'error_code': error}
+def _ingest_result(project_id: str, source_id: str | None, info: dict, error: str | None) -> dict:
+    return {'project_id': project_id, 'source_id': source_id, 'outcome': info['outcome'],
+            'snapshot_id': info['snapshot_id'], 'activated': info['activated'], 'recovered': info['recovered'],
+            'error_code': error}
+
+
+def _config_failure(conn, project_id: str, code: str, as_of: date, stamp: str, deactivate: bool) -> dict:
+    """Broken registry or deregistered project: mark every known source of a known project unavailable
+    so that older data is never presented as current."""
+    if conn.execute('SELECT 1 FROM projects WHERE project_id = ?', (project_id,)).fetchone():
+        try:
+            with transaction(conn):
+                for (source_id,) in conn.execute('SELECT DISTINCT source_id FROM source_checks WHERE project_id = ? '
+                                                 'ORDER BY source_id', (project_id,)).fetchall():
+                    _record_failure(conn, project_id, source_id, code, as_of, stamp)
+                if deactivate:
+                    conn.execute('UPDATE projects SET active = 0 WHERE project_id = ?', (project_id,))
+        except StoreError:
+            raise
+        except Exception as exc:
+            raise StoreError('STORE_WRITE_FAILED') from exc
+    failed = {'outcome': 'FAILED', 'snapshot_id': None, 'activated': False, 'recovered': False}
+    return _ingest_result(project_id, None, failed, code)
 
 
 def _ensure_project(conn: sqlite3.Connection, project_id: str) -> None:
-    conn.execute('INSERT INTO projects (project_id) VALUES (?) ON CONFLICT (project_id) DO NOTHING', (project_id,))
+    conn.execute('INSERT INTO projects (project_id) VALUES (?) ON CONFLICT (project_id) DO UPDATE SET active = 1',
+                 (project_id,))
+
+
+def _latest_outcome(conn: sqlite3.Connection, project_id: str, source_id: str) -> str | None:
+    row = conn.execute('SELECT outcome FROM source_checks WHERE project_id = ? AND source_id = ? ORDER BY id DESC LIMIT 1',
+                       (project_id, source_id)).fetchone()
+    return row[0] if row else None
 
 
 def _record_snapshot(conn: sqlite3.Connection, snapshot: Snapshot, as_of: date, stamp: str) -> dict:
-    key = (snapshot.project_id, snapshot.source_id)
+    ident = (snapshot.project_id, snapshot.source_id)
     last = conn.execute('SELECT snapshot_id FROM snapshot_activations WHERE project_id = ? AND source_id = ? '
-                        'ORDER BY id DESC LIMIT 1', key).fetchone()
+                        'ORDER BY id DESC LIMIT 1', ident).fetchone()
+    recovered = _latest_outcome(conn, *ident) == 'FAILED'
     cur = conn.execute(
         'INSERT INTO snapshots (project_id, source_id, sha256, schema_version, business_updated_at, fetched_at) '
         'VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (project_id, source_id, sha256) DO NOTHING',
-        (*key, snapshot.sha256, SNAPSHOT_SCHEMA, snapshot.business_updated_at, stamp))
+        (*ident, snapshot.sha256, SNAPSHOT_SCHEMA, snapshot.business_updated_at, stamp))
     if cur.rowcount == 1:
         snapshot_id, outcome = cur.lastrowid, 'NEW'
         _insert_facts(conn, snapshot_id, snapshot)
     else:
         snapshot_id = conn.execute('SELECT id FROM snapshots WHERE project_id = ? AND source_id = ? AND sha256 = ?',
-                                   (*key, snapshot.sha256)).fetchone()[0]
+                                   (*ident, snapshot.sha256)).fetchone()[0]
         outcome = 'UNCHANGED' if last and last[0] == snapshot_id else 'REACTIVATED'
-    check_id = conn.execute('INSERT INTO source_checks (project_id, source_id, checked_at, as_of, outcome, snapshot_id) '
-                            'VALUES (?, ?, ?, ?, ?, ?)', (*key, stamp, as_of.isoformat(), outcome, snapshot_id)).lastrowid
+    check_id = conn.execute('INSERT INTO source_checks (project_id, source_id, checked_at, as_of, outcome, snapshot_id, '
+                            'recovered) VALUES (?, ?, ?, ?, ?, ?, ?)',
+                            (*ident, stamp, as_of.isoformat(), outcome, snapshot_id, int(recovered))).lastrowid
+    if recovered:
+        _event(conn, snapshot.project_id, 'SOURCE_RECOVERED', key('source-recovered', check_id), stamp,
+               {'source_id': snapshot.source_id, 'check_id': check_id, 'snapshot_id': snapshot_id})
     activated = last is None or last[0] != snapshot_id
     if activated:
         activation_id = conn.execute('INSERT INTO snapshot_activations (project_id, source_id, snapshot_id, check_id, '
-                                     'activated_at) VALUES (?, ?, ?, ?, ?)', (*key, snapshot_id, check_id, stamp)).lastrowid
-        _event(conn, snapshot.project_id, 'SNAPSHOT_ACTIVATED', f'activation:{activation_id}', stamp,
+                                     'activated_at) VALUES (?, ?, ?, ?, ?)', (*ident, snapshot_id, check_id, stamp)).lastrowid
+        _event(conn, snapshot.project_id, 'SNAPSHOT_ACTIVATED', key('activation', activation_id), stamp,
                {'source_id': snapshot.source_id, 'snapshot_id': snapshot_id, 'check_id': check_id})
-    return {'outcome': outcome, 'snapshot_id': snapshot_id, 'activated': activated}
+    return {'outcome': outcome, 'snapshot_id': snapshot_id, 'activated': activated, 'recovered': recovered}
 
 
 def _insert_facts(conn: sqlite3.Connection, snapshot_id: int, snapshot: Snapshot) -> None:
@@ -332,10 +444,16 @@ def _insert_facts(conn: sqlite3.Connection, snapshot_id: int, snapshot: Snapshot
     conn.executemany('INSERT INTO facts VALUES (?, ?, ?, ?, ?, ?, ?, ?)', rows)
 
 
-def _record_failure(conn: sqlite3.Connection, project: dict, error: str | None, as_of: date, stamp: str) -> None:
-    conn.execute('INSERT INTO source_checks (project_id, source_id, checked_at, as_of, outcome, error_code) '
-                 "VALUES (?, ?, ?, ?, 'FAILED', ?)",
-                 (project['project_id'], project['workbook'], stamp, as_of.isoformat(), error or 'INPUT_OR_SOURCE_ERROR'))
+def _record_failure(conn: sqlite3.Connection, project_id: str, source_id: str, error: str | None,
+                    as_of: date, stamp: str) -> None:
+    """Failed read: never deletes data; one SOURCE_UNAVAILABLE event per availability transition."""
+    code = error or 'INPUT_OR_SOURCE_ERROR'
+    was_failed = _latest_outcome(conn, project_id, source_id) == 'FAILED'
+    check_id = conn.execute('INSERT INTO source_checks (project_id, source_id, checked_at, as_of, outcome, error_code) '
+                            "VALUES (?, ?, ?, ?, 'FAILED', ?)", (project_id, source_id, stamp, as_of.isoformat(), code)).lastrowid
+    if not was_failed:
+        _event(conn, project_id, 'SOURCE_UNAVAILABLE', key('source-unavailable', check_id), stamp,
+               {'source_id': source_id, 'check_id': check_id, 'error_code': code})
 
 
 def _event(conn: sqlite3.Connection, project_id: str | None, kind: str, dedup_key: str, stamp: str, payload: dict) -> None:

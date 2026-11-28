@@ -1,5 +1,19 @@
 # Raport weryfikacyjny
 
+## 2026-11-28 — Sprint 02 / ETAP A: audyt P01 (PR #2)
+
+| ID | Znalezisko | Reprodukcja (przed poprawką) | Poprawka |
+|---|---|---|---|
+| A1 | błąd `COMMIT` zostawiał otwartą transakcję | `test_commit_failure_rolls_back_and_connection_stays_usable` — surowy `IntegrityError`, połączenie w transakcji | COMMIT w bloku try; ROLLBACK; `StoreError` |
+| A2 | A → FAILED → A = zwykłe UNCHANGED | `test_recovery_after_failure_emits_event_without_new_snapshot` | `recovered=1`, zdarzenia `SOURCE_UNAVAILABLE`/`SOURCE_RECOVERED` (po jednym na przejście), bez nowego snapshotu |
+| A3 | kolizja `message:{mailbox}:{id}` (`a:b`+`c` = `a`+`b:c`) — drugie zdarzenie gubione | `test_dedup_keys_do_not_collide` | klucze jako tablica JSON; migracja v2 konwertuje istniejące (`test_v1_database_migrates_preserving_history`) |
+| A4 | uszkodzony rejestr / wyrejestrowany projekt → stary snapshot nadal „bieżący” | `test_broken_or_changed_configuration_does_not_present_old_data_as_current` (×2) | FAILED dla wszystkich znanych źródeł projektu; `active = 0` przy wyrejestrowaniu |
+| A5 | walidacja XLSX tylko po nazwach | PR #1 (13 testów) | metadane pakietu: typy zawartości, relacje, `TargetMode=External`, nazwy |
+| A6 | aktywacja mogła wskazywać odczyt innego snapshotu lub odczyt FAILED | `test_activation_must_reference_matching_successful_check` (DID NOT RAISE) | złożony FK aktywacja → `(check, project, source, snapshot)` |
+| A7 | generator mógł użyć dowolnego `snapshot_id` | `test_reply_generation_refuses_historical_stale_or_invalidated_snapshot` | `current_public_facts()` z kontrolą aktywności, dostępności i daty walidacji; używane przez `handle_message` |
+
+Wynik: 8 testów reprodukujących czerwonych przed poprawką; po poprawce `python -X warn_default_encoding -m pytest -q` → **97 passed**. Istniejące migracje zachowane (v1 bez zmian, v2 dodana); żaden test nie usunięty.
+
 ## 2026-11-28 — Sprint 02 / A5: granice walidacji pakietu XLSX (PR #1)
 
 Audyt: walidacja oparta wyłącznie na nazwach części była niewystarczająca. Testy reprodukujące (przed poprawką 12 failed): zawartość aktywna zadeklarowana tylko typem zawartości pod niewinną nazwą (`xl/custom.bin` + `application/vnd.ms-office.vbaProject`), główny skoroszyt `macroEnabled`/`template`, typ `connections+xml` pod inną nazwą, relacja `TargetMode="External"` dowolnego typu oraz `oleObject`, DOCTYPE i niepoprawny XML w `.rels`, nazwy `../`, `//`, `:` oraz duplikaty różniące się wielkością liter.
