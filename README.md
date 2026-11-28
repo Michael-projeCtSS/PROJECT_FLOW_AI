@@ -32,6 +32,14 @@ Demonstracja P02 (syntetyczny projekt DEMO-C, 8 działów, 10 kroków, bez wysy�
 .\.venv\Scripts\python.exe -m project_flow.demo
 ```
 
+Raporty P03 (deterministyczne, bez LLM i poczty; JSON / Markdown / HTML; czas Europe/Warsaw):
+
+```powershell
+.\.venv\Scripts\python.exe -m project_flow.demo --reports-dir docs/examples
+.\.venv\Scripts\python.exe -m project_flow.reports --root fixtures --db runtime/project_flow.sqlite --project DEMO-A --type external --format md
+```
+Typy: `daily` (kierownik), `department --role <ROLA>`, `weekly`, `analytics`, `external` (tylko zatwierdzone i aktualne dane publiczne). Przykłady: `docs/examples/`.
+
 Wynik: JSON z decyzją `DRAFT_REVIEW` albo `MANUAL_REVIEW`, tekstem szkicu, odwołaniami do źródeł i problemami do koordynatora. Nic nie jest wysyłane. W demonstracji nie używa się modelu AI ani sieci. Data --as-of jest jawnie zamrożona dla fixture.
 
 ## Uruchom Claude Code
