@@ -50,6 +50,8 @@ Skrypt wypisuje adres `http://127.0.0.1:8765/` oraz konta demo (`kierownik`, `el
 
 Praca na własnych danych: `python -m project_flow.web --root <katalog z registry.json> --data-db runtime/project_flow.sqlite --auth-db runtime/web_auth.sqlite`; użytkownika tworzy `python -m project_flow.web --add-user LOGIN --display-name "Nazwa" --project-role PROJEKT:ROLA` (hasło pobierane bez echa, min. 10 znaków). Brak domyślnych haseł.
 
+Administracja (konto z rolą Administrator): Diagnostyka (`/admin`), Zarządzanie projektami (kreator, cykl życia, archiwizacja), Użytkownicy (hasła tymczasowe, dostęp do projektów, reset, sesje), Działy, Historia operacji. Kierownicy mają Pulpit organizacji (`/organization`). Konfiguracja projektów jest przechowywana w bazie kontrolnej; `registry.json` służy tylko do jednorazowej migracji.
+
 Wynik: JSON z decyzją `DRAFT_REVIEW` albo `MANUAL_REVIEW`, tekstem szkicu, odwołaniami do źródeł i problemami do koordynatora. Nic nie jest wysyłane. W demonstracji nie używa się modelu AI ani sieci. Data --as-of jest jawnie zamrożona dla fixture.
 
 ## Uruchom Claude Code

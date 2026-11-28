@@ -1,0 +1,466 @@
+"""ProjectFlow Control: organisation, departments, users, operational project registry and audit.
+
+The control database (the web identity database, schema v2) is the single source of truth for project
+configuration. registry.json is migrated once and afterwards only informational; the engine (core, store,
+reports) reads projects through `core.register_registry_provider`. Every administrative change is audited
+(append-only); passwords, hashes, tokens and secrets are never written to the audit log.
+"""
+from __future__ import annotations
+
+import json
+import re
+import secrets
+import sqlite3
+from datetime import date, datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from . import core
+from .workflow import ROLES
+from .web import auth
+
+STATUSES = ('PLANNED', 'ACTIVE', 'ON_HOLD', 'COMPLETED', 'ARCHIVED')
+SOURCE_TYPES = ('Tasks', 'Documents', 'Materials', 'Dependencies', 'Handoffs', 'Changes', 'Equipment', 'IO List',
+                'Commissioning')
+DEFAULT_DEPARTMENTS = (('Kierownictwo projektu', 'PROJECT_MANAGER'), ('Elektryka', 'ELECTRICAL_ENGINEERING'),
+                       ('Automatyka', 'AUTOMATION_ENGINEERING'), ('AKPiA', 'INSTRUMENTATION_ENGINEERING'),
+                       ('Zaopatrzenie', 'PURCHASING'), ('Magazyn', 'WAREHOUSE'), ('Montaż', 'ASSEMBLY'),
+                       ('Rozruch', 'COMMISSIONING'))
+PROJECT_CODE = re.compile(r'[A-Z0-9][A-Z0-9-]{1,31}')
+USERNAME = re.compile(r'[a-z0-9][a-z0-9._-]{1,39}')
+
+
+class ControlError(ValueError):
+    """Validation or authorisation failure with a user-facing Polish message."""
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
+def require_admin(actor: dict) -> None:
+    if not actor or actor.get('system_role') != 'ADMIN':
+        raise ControlError('Ta operacja wymaga uprawnień administratora.')
+
+
+def audit(conn: sqlite3.Connection, actor: dict | None, action: str, *, project_id: str | None = None,
+          target: str | None = None, old: Any = None, new: Any = None, result: str = 'OK') -> None:
+    conn.execute('INSERT INTO audit_log (at, actor_user_id, actor, action, project_id, target, old_json, new_json, result) '
+                 'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                 (_now(), (actor or {}).get('id'), (actor or {}).get('username', 'system'), action, project_id, target,
+                  None if old is None else json.dumps(old, ensure_ascii=False, sort_keys=True),
+                  None if new is None else json.dumps(new, ensure_ascii=False, sort_keys=True), result))
+
+
+def _tx(conn: sqlite3.Connection):
+    class Tx:
+        def __enter__(self):
+            conn.execute('BEGIN IMMEDIATE')
+
+        def __exit__(self, exc_type, exc, tb):
+            conn.execute('ROLLBACK' if exc_type else 'COMMIT')
+            return False
+    return Tx()
+
+
+# --- organisation & departments -------------------------------------------------------------------------
+
+def ensure_defaults(conn: sqlite3.Connection, org_name: str = 'Organizacja') -> None:
+    with _tx(conn):
+        conn.execute('INSERT INTO organization (id, name) VALUES (1, ?) ON CONFLICT (id) DO NOTHING', (org_name,))
+        if not conn.execute('SELECT 1 FROM departments LIMIT 1').fetchone():
+            conn.executemany('INSERT INTO departments (name, role) VALUES (?, ?)', DEFAULT_DEPARTMENTS)
+
+
+def organization(conn: sqlite3.Connection) -> dict:
+    row = conn.execute('SELECT name FROM organization WHERE id = 1').fetchone()
+    return {'name': row[0] if row else 'Organizacja'}
+
+
+def rename_organization(conn: sqlite3.Connection, actor: dict, name: str) -> None:
+    require_admin(actor)
+    name = name.strip()
+    if not 2 <= len(name) <= 120:
+        raise ControlError('Nazwa organizacji musi mieć od 2 do 120 znaków.')
+    with _tx(conn):
+        old = organization(conn)['name']
+        conn.execute('INSERT INTO organization (id, name) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET name = excluded.name', (name,))
+        audit(conn, actor, 'ORGANIZATION_RENAMED', old={'name': old}, new={'name': name})
+
+
+def departments(conn: sqlite3.Connection, active_only: bool = False) -> list[dict]:
+    rows = conn.execute('SELECT id, name, role, active FROM departments' + (' WHERE active = 1' if active_only else '') + ' ORDER BY id')
+    return [{'id': r[0], 'name': r[1], 'role': r[2], 'active': bool(r[3])} for r in rows]
+
+
+def save_department(conn: sqlite3.Connection, actor: dict, name: str, role: str, active: bool = True,
+                    department_id: int | None = None) -> int:
+    require_admin(actor)
+    name = name.strip()
+    if not 1 <= len(name) <= 80:
+        raise ControlError('Nazwa działu musi mieć od 1 do 80 znaków.')
+    if role not in ROLES:
+        raise ControlError('Wybierz rolę workflow z listy.')
+    with _tx(conn):
+        if department_id is None:
+            if conn.execute('SELECT 1 FROM departments WHERE name = ?', (name,)).fetchone():
+                raise ControlError('Dział o tej nazwie już istnieje.')
+            department_id = conn.execute('INSERT INTO departments (name, role, active) VALUES (?, ?, ?)',
+                                         (name, role, int(active))).lastrowid
+            audit(conn, actor, 'DEPARTMENT_CREATED', target=name, new={'name': name, 'role': role, 'active': active})
+        else:
+            old = conn.execute('SELECT name, role, active FROM departments WHERE id = ?', (department_id,)).fetchone()
+            if old is None:
+                raise ControlError('Nie znaleziono działu.')
+            conn.execute('UPDATE departments SET name = ?, role = ?, active = ? WHERE id = ?', (name, role, int(active), department_id))
+            audit(conn, actor, 'DEPARTMENT_UPDATED', target=name, old={'name': old[0], 'role': old[1], 'active': bool(old[2])},
+                  new={'name': name, 'role': role, 'active': active})
+            _refresh_workflows(conn)
+    return department_id
+
+
+# --- users ------------------------------------------------------------------------------------------------
+
+def users(conn: sqlite3.Connection) -> list[dict]:
+    """Account list for administrators. Never returns password hashes or session tokens."""
+    rows = conn.execute('SELECT u.id, u.username, u.display_name, u.system_role, u.active, u.must_change_password, '
+                        'd.name, (SELECT count(*) FROM sessions s WHERE s.user_id = u.id) FROM users u '
+                        'LEFT JOIN departments d ON d.id = u.department_id ORDER BY u.username').fetchall()
+    out = []
+    for r in rows:
+        projects = dict(conn.execute('SELECT project_id, role FROM user_projects WHERE user_id = ? ORDER BY project_id', (r[0],)))
+        out.append({'id': r[0], 'username': r[1], 'display_name': r[2], 'system_role': r[3], 'active': bool(r[4]),
+                    'must_change_password': bool(r[5]), 'department': r[6] or '', 'sessions': r[7], 'projects': projects})
+    return out
+
+
+def user(conn: sqlite3.Connection, user_id: int) -> dict:
+    found = next((u for u in users(conn) if u['id'] == user_id), None)
+    if found is None:
+        raise ControlError('Nie znaleziono użytkownika.')
+    row = conn.execute('SELECT department_id FROM users WHERE id = ?', (user_id,)).fetchone()
+    return {**found, 'department_id': row[0]}
+
+
+def temporary_password() -> str:
+    return secrets.token_urlsafe(12)
+
+
+def create_user(conn: sqlite3.Connection, actor: dict, username: str, display_name: str, system_role: str = 'USER',
+                department_id: int | None = None) -> tuple[int, str]:
+    """Returns (user id, one-time temporary password). The user must change it at first login."""
+    require_admin(actor)
+    username, display_name = username.strip().lower(), display_name.strip()
+    if not USERNAME.fullmatch(username):
+        raise ControlError('Login: 2–40 znaków, małe litery, cyfry, kropka, myślnik lub podkreślenie.')
+    if not 2 <= len(display_name) <= 80:
+        raise ControlError('Nazwa wyświetlana musi mieć od 2 do 80 znaków.')
+    if system_role not in ('USER', 'ADMIN'):
+        raise ControlError('Nieprawidłowa rola systemowa.')
+    if conn.execute('SELECT 1 FROM users WHERE username = ?', (username,)).fetchone():
+        raise ControlError('Login jest już zajęty.')
+    password = temporary_password()
+    with _tx(conn):
+        user_id = conn.execute('INSERT INTO users (username, display_name, password_hash, system_role, must_change_password, '
+                               'department_id) VALUES (?, ?, ?, ?, 1, ?)',
+                               (username, display_name, auth.hash_password(password), system_role, department_id)).lastrowid
+        audit(conn, actor, 'USER_CREATED', target=username,
+              new={'display_name': display_name, 'system_role': system_role, 'department_id': department_id})
+    return user_id, password
+
+
+def _active_admins(conn: sqlite3.Connection) -> int:
+    return conn.execute("SELECT count(*) FROM users WHERE system_role = 'ADMIN' AND active = 1").fetchone()[0]
+
+
+def update_user(conn: sqlite3.Connection, actor: dict, user_id: int, display_name: str, system_role: str,
+                department_id: int | None) -> None:
+    require_admin(actor)
+    old = user(conn, user_id)
+    if system_role not in ('USER', 'ADMIN') or not 2 <= len(display_name.strip()) <= 80:
+        raise ControlError('Sprawdź nazwę wyświetlaną i rolę systemową.')
+    if old['system_role'] == 'ADMIN' and system_role != 'ADMIN' and old['active'] and _active_admins(conn) <= 1:
+        raise ControlError('Nie można odebrać uprawnień ostatniemu aktywnemu administratorowi.')
+    with _tx(conn):
+        conn.execute('UPDATE users SET display_name = ?, system_role = ?, department_id = ? WHERE id = ?',
+                     (display_name.strip(), system_role, department_id, user_id))
+        audit(conn, actor, 'USER_UPDATED', target=old['username'],
+              old={'display_name': old['display_name'], 'system_role': old['system_role'], 'department_id': old['department_id']},
+              new={'display_name': display_name.strip(), 'system_role': system_role, 'department_id': department_id})
+
+
+def set_active(conn: sqlite3.Connection, actor: dict, user_id: int, active: bool) -> None:
+    require_admin(actor)
+    old = user(conn, user_id)
+    if not active and old['system_role'] == 'ADMIN' and old['active'] and _active_admins(conn) <= 1:
+        raise ControlError('Nie można dezaktywować ostatniego aktywnego administratora.')
+    with _tx(conn):
+        conn.execute('UPDATE users SET active = ? WHERE id = ?', (int(active), user_id))
+        if not active:
+            conn.execute('DELETE FROM sessions WHERE user_id = ?', (user_id,))
+        audit(conn, actor, 'USER_ACTIVATED' if active else 'USER_DEACTIVATED', target=old['username'],
+              old={'active': old['active']}, new={'active': active})
+
+
+def set_project_role(conn: sqlite3.Connection, actor: dict, user_id: int, project_id: str, role: str | None) -> None:
+    """Grant (role) or revoke (None) project access. Applies to existing sessions immediately."""
+    require_admin(actor)
+    old = user(conn, user_id)
+    if role is not None and role not in ROLES:
+        raise ControlError('Wybierz rolę projektową z listy.')
+    if not conn.execute('SELECT 1 FROM projects WHERE project_id = ?', (project_id,)).fetchone():
+        raise ControlError('Nie znaleziono projektu.')
+    with _tx(conn):
+        if role is None:
+            conn.execute('DELETE FROM user_projects WHERE user_id = ? AND project_id = ?', (user_id, project_id))
+        else:
+            conn.execute('INSERT INTO user_projects VALUES (?, ?, ?) ON CONFLICT (user_id, project_id) DO UPDATE SET role = excluded.role',
+                         (user_id, project_id, role))
+        audit(conn, actor, 'PROJECT_ACCESS_REVOKED' if role is None else 'PROJECT_ACCESS_GRANTED', project_id=project_id,
+              target=old['username'], old={'role': old['projects'].get(project_id)}, new={'role': role})
+
+
+def reset_password(conn: sqlite3.Connection, actor: dict, user_id: int) -> str:
+    require_admin(actor)
+    old = user(conn, user_id)
+    password = temporary_password()
+    with _tx(conn):
+        conn.execute('UPDATE users SET password_hash = ?, must_change_password = 1 WHERE id = ?', (auth.hash_password(password), user_id))
+        conn.execute('DELETE FROM sessions WHERE user_id = ?', (user_id,))
+        audit(conn, actor, 'PASSWORD_RESET', target=old['username'])
+    return password
+
+
+def invalidate_sessions(conn: sqlite3.Connection, actor: dict, user_id: int) -> int:
+    require_admin(actor)
+    old = user(conn, user_id)
+    with _tx(conn):
+        count = conn.execute('DELETE FROM sessions WHERE user_id = ?', (user_id,)).rowcount
+        audit(conn, actor, 'SESSIONS_INVALIDATED', target=old['username'], new={'sessions': count})
+    return count
+
+
+def change_own_password(conn: sqlite3.Connection, actor: dict, current: str, new: str, keep_token: str | None) -> None:
+    row = conn.execute('SELECT password_hash FROM users WHERE id = ?', (actor['id'],)).fetchone()
+    if row is None or not auth.verify_password(current, row[0]):
+        raise ControlError('Obecne hasło jest nieprawidłowe.')
+    if new == current:
+        raise ControlError('Nowe hasło musi różnić się od obecnego.')
+    try:
+        hashed = auth.hash_password(new)
+    except ValueError as exc:
+        raise ControlError(f'Hasło musi mieć co najmniej {auth.MIN_PASSWORD} znaków.') from exc
+    with _tx(conn):
+        conn.execute('UPDATE users SET password_hash = ?, must_change_password = 0 WHERE id = ?', (hashed, actor['id']))
+        # other sessions of this account end; the current one stays
+        conn.execute('DELETE FROM sessions WHERE user_id = ? AND token_hash <> ?',
+                     (actor['id'], auth._token_hash(keep_token or '')))
+        audit(conn, actor, 'PASSWORD_CHANGED', target=actor['username'])
+
+
+# --- projects & sources -------------------------------------------------------------------------------------
+
+def _default_workflow(department_rows: list[dict]) -> dict:
+    from . import demo  # organisation defaults for routing rules (same validated set as the demo project)
+    return {'coordinator': 'PROJECT_MANAGER', 'departments': {d['name']: d['role'] for d in department_rows},
+            'rules': demo.WORKFLOW['rules'], 'priorities': demo.WORKFLOW['priorities']}
+
+
+def _refresh_workflows(conn: sqlite3.Connection) -> None:
+    """Keep each project's department -> role mapping in line with the organisation's departments."""
+    for (pid, wf_json) in conn.execute('SELECT project_id, workflow_json FROM projects').fetchall():
+        rows = conn.execute('SELECT d.name, d.role FROM project_departments pd JOIN departments d ON d.id = pd.department_id '
+                            'WHERE pd.project_id = ? AND d.active = 1 ORDER BY d.id', (pid,)).fetchall()
+        if rows:
+            wf = json.loads(wf_json)
+            wf['departments'] = {name: role for name, role in rows}
+            conn.execute('UPDATE projects SET workflow_json = ? WHERE project_id = ?', (json.dumps(wf, ensure_ascii=False), pid))
+
+
+def validate_source_path(root: Path, relative: str) -> str:
+    rel = relative.strip().replace('\\', '/')
+    parts = rel.split('/')
+    if (not rel or rel.startswith('/') or ':' in rel or any(p in ('', '.', '..') for p in parts)
+            or not rel.lower().endswith('.xlsx') or parts[0] != 'projects'):
+        raise ControlError('Ścieżka źródła musi być względna, w katalogu projects/ i wskazywać plik .xlsx.')
+    target = (root / rel)
+    resolved = target.resolve()
+    if not resolved.is_relative_to((root / 'projects').resolve()) or (target.exists() and target.is_symlink()):
+        raise ControlError('Ścieżka źródła wychodzi poza katalog projektu lub jest dowiązaniem.')
+    return rel
+
+
+def projects(conn: sqlite3.Connection, include_archived: bool = True) -> list[dict]:
+    rows = conn.execute('SELECT p.project_id, p.name, p.description, p.customer, p.manager_user_id, u.display_name, '
+                        'p.planned_start, p.planned_end, p.status, p.version, p.updated_at FROM projects p '
+                        'LEFT JOIN users u ON u.id = p.manager_user_id'
+                        + ('' if include_archived else " WHERE p.status <> 'ARCHIVED'") + ' ORDER BY p.project_id').fetchall()
+    keys = ('project_id', 'name', 'description', 'customer', 'manager_user_id', 'manager', 'planned_start', 'planned_end',
+            'status', 'version', 'updated_at')
+    out = []
+    for r in rows:
+        p = dict(zip(keys, r))
+        p['departments'] = [n for (n,) in conn.execute('SELECT d.name FROM project_departments pd JOIN departments d ON '
+                                                       'd.id = pd.department_id WHERE pd.project_id = ? ORDER BY d.id', (p['project_id'],))]
+        p['sources'] = sources(conn, p['project_id'])
+        out.append(p)
+    return out
+
+
+def sources(conn: sqlite3.Connection, project_id: str | None = None) -> list[dict]:
+    rows = conn.execute('SELECT s.source_id, s.project_id, s.name, s.type, d.name, s.path, s.mapping_version, s.is_primary, '
+                        's.active, s.config_json FROM data_sources s LEFT JOIN departments d ON d.id = s.owner_department_id'
+                        + (' WHERE s.project_id = ?' if project_id else '') + ' ORDER BY s.project_id, s.source_id',
+                        (project_id,) if project_id else ()).fetchall()
+    keys = ('source_id', 'project_id', 'name', 'type', 'owner', 'path', 'mapping_version', 'is_primary', 'active', 'config')
+    return [{**dict(zip(keys, r)), 'is_primary': bool(r[7]), 'active': bool(r[8]), 'config': json.loads(r[9])} for r in rows]
+
+
+def create_project(conn: sqlite3.Connection, actor: dict, root: Path, form: dict) -> str:
+    require_admin(actor)
+    pid = form.get('project_id', '').strip().upper()
+    name = form.get('name', '').strip()
+    errors = []
+    if not PROJECT_CODE.fullmatch(pid):
+        errors.append('Kod projektu: 2–32 znaki, wielkie litery, cyfry i myślniki (np. DEMO-D).')
+    elif conn.execute('SELECT 1 FROM projects WHERE project_id = ?', (pid,)).fetchone():
+        errors.append('Projekt o tym kodzie już istnieje.')
+    if not 2 <= len(name) <= 120:
+        errors.append('Nazwa projektu musi mieć od 2 do 120 znaków.')
+    status = form.get('status', 'PLANNED')
+    if status not in STATUSES or status == 'ARCHIVED':
+        errors.append('Nieprawidłowy status początkowy.')
+    dates = {}
+    for key in ('planned_start', 'planned_end'):
+        value = form.get(key, '').strip()
+        if value:
+            try:
+                dates[key] = date.fromisoformat(value).isoformat()
+            except ValueError:
+                errors.append('Daty muszą mieć format RRRR-MM-DD.')
+    if dates.get('planned_start') and dates.get('planned_end') and dates['planned_end'] < dates['planned_start']:
+        errors.append('Planowany koniec nie może być wcześniejszy niż start.')
+    dept_ids = sorted({int(x) for x in form.get('departments', []) if str(x).isdigit()})
+    known = {d['id']: d for d in departments(conn, active_only=True)}
+    if not dept_ids or any(d not in known for d in dept_ids):
+        errors.append('Wybierz co najmniej jeden aktywny dział.')
+    source_path = form.get('source_path', '').strip()
+    try:
+        source_path = validate_source_path(root, source_path)
+    except ControlError as exc:
+        errors.append(str(exc))
+    manager = form.get('manager_user_id', '')
+    manager_id = int(manager) if str(manager).isdigit() else None
+    if manager_id is not None and not conn.execute('SELECT 1 FROM users WHERE id = ? AND active = 1', (manager_id,)).fetchone():
+        errors.append('Kierownik projektu musi być aktywnym użytkownikiem.')
+    if errors:
+        raise ControlError(' '.join(errors))
+    workflow = _default_workflow([known[d] for d in dept_ids])
+    stamp = _now()
+    with _tx(conn):
+        conn.execute('INSERT INTO projects (project_id, name, description, customer, manager_user_id, planned_start, planned_end, '
+                     'status, workflow_json, senders_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                     (pid, name, form.get('description', '').strip()[:2000], form.get('customer', '').strip()[:120], manager_id,
+                      dates.get('planned_start'), dates.get('planned_end'), status,
+                      json.dumps(workflow, ensure_ascii=False), '[]', stamp, stamp))
+        conn.executemany('INSERT INTO project_departments VALUES (?, ?)', [(pid, d) for d in dept_ids])
+        conn.execute('INSERT INTO data_sources (source_id, project_id, name, type, path, is_primary, created_at) '
+                     "VALUES (?, ?, ?, 'Tasks', ?, 1, ?)", (f'{pid}:tasks', pid, 'Harmonogram (Tasks)', source_path, stamp))
+        if manager_id is not None:
+            conn.execute("INSERT INTO user_projects VALUES (?, ?, 'PROJECT_MANAGER') ON CONFLICT (user_id, project_id) "
+                         "DO UPDATE SET role = 'PROJECT_MANAGER'", (manager_id, pid))
+        audit(conn, actor, 'PROJECT_CREATED', project_id=pid, target=pid,
+              new={'name': name, 'status': status, 'departments': [known[d]['name'] for d in dept_ids],
+                   'source': source_path, 'manager_user_id': manager_id, **dates})
+    return pid
+
+
+TRANSITIONS = {'PLANNED': ('ACTIVE', 'ON_HOLD', 'ARCHIVED'), 'ACTIVE': ('ON_HOLD', 'COMPLETED', 'ARCHIVED'),
+               'ON_HOLD': ('ACTIVE', 'COMPLETED', 'ARCHIVED'), 'COMPLETED': ('ACTIVE', 'ARCHIVED'), 'ARCHIVED': ()}
+
+
+def set_project_status(conn: sqlite3.Connection, actor: dict, project_id: str, status: str) -> None:
+    require_admin(actor)
+    row = conn.execute('SELECT status, version FROM projects WHERE project_id = ?', (project_id,)).fetchone()
+    if row is None:
+        raise ControlError('Nie znaleziono projektu.')
+    if status not in TRANSITIONS.get(row[0], ()):
+        raise ControlError(f'Zmiana statusu z {row[0]} na {status} jest niedozwolona.')
+    with _tx(conn):
+        conn.execute('UPDATE projects SET status = ?, version = version + 1, updated_at = ? WHERE project_id = ?',
+                     (status, _now(), project_id))
+        audit(conn, actor, 'PROJECT_ARCHIVED' if status == 'ARCHIVED' else 'PROJECT_STATUS_CHANGED', project_id=project_id,
+              target=project_id, old={'status': row[0]}, new={'status': status})
+
+
+def registry(conn: sqlite3.Connection) -> list[dict]:
+    """Engine view of the registry (same shape as registry.json entries). Archived projects are excluded."""
+    out = []
+    for pid, wf, senders in conn.execute("SELECT project_id, workflow_json, senders_json FROM projects "
+                                         "WHERE status <> 'ARCHIVED' ORDER BY project_id").fetchall():
+        primary = conn.execute('SELECT path FROM data_sources WHERE project_id = ? AND is_primary = 1 AND active = 1',
+                               (pid,)).fetchone()
+        if primary is None:
+            continue
+        entry = {'project_id': pid, 'workbook': primary[0], 'authorized_senders': json.loads(senders)}
+        workflow = json.loads(wf)
+        if workflow:
+            entry['workflow'] = workflow
+        out.append(entry)
+    return out
+
+
+def install_registry(control_db: Path, root: Path) -> None:
+    def provider() -> list[dict]:
+        conn = auth.connect(control_db)
+        try:
+            return registry(conn)
+        finally:
+            conn.close()
+    core.register_registry_provider(root, provider)
+
+
+def migrate_registry(conn: sqlite3.Connection, root: Path) -> int:
+    """One-time import of registry.json into the control database (only when no project exists yet)."""
+    ensure_defaults(conn)
+    if conn.execute('SELECT 1 FROM projects LIMIT 1').fetchone():
+        return 0
+    path = root / 'registry.json'
+    if not path.exists():
+        return 0
+    entries = json.loads(path.read_text(encoding='utf-8'))['projects']
+    stamp = _now()
+    with _tx(conn):
+        for e in entries:
+            wf = e.get('workflow') or {}
+            conn.execute('INSERT INTO projects (project_id, name, status, workflow_json, senders_json, created_at, updated_at) '
+                         "VALUES (?, ?, 'ACTIVE', ?, ?, ?, ?)",
+                         (e['project_id'], e['project_id'], json.dumps(wf, ensure_ascii=False),
+                          json.dumps(e.get('authorized_senders', []), ensure_ascii=False), stamp, stamp))
+            for name, role in (wf.get('departments') or {}).items():
+                conn.execute('INSERT INTO departments (name, role) VALUES (?, ?) ON CONFLICT (name) DO NOTHING', (name, role))
+                conn.execute('INSERT OR IGNORE INTO project_departments SELECT ?, id FROM departments WHERE name = ?',
+                             (e['project_id'], name))
+            conn.execute('INSERT INTO data_sources (source_id, project_id, name, type, path, is_primary, created_at) '
+                         "VALUES (?, ?, 'Harmonogram (Tasks)', 'Tasks', ?, 1, ?)",
+                         (f"{e['project_id']}:tasks", e['project_id'], e['workbook'], stamp))
+        audit(conn, None, 'REGISTRY_MIGRATED', new={'projects': [e['project_id'] for e in entries]})
+    return len(entries)
+
+
+def audit_entries(conn: sqlite3.Connection, project_id: str = '', actor: str = '', action: str = '',
+                  since: str = '', until: str = '', limit: int = 500) -> list[dict]:
+    sql, args = 'SELECT id, at, actor, action, project_id, target, old_json, new_json, result FROM audit_log WHERE 1 = 1', []
+    for column, value in (('project_id', project_id), ('actor', actor), ('action', action)):
+        if value:
+            sql += f' AND {column} = ?'
+            args.append(value)
+    if since:
+        sql += ' AND at >= ?'
+        args.append(since)
+    if until:
+        sql += ' AND at <= ?'
+        args.append(until + 'T23:59:59Z' if len(until) == 10 else until)
+    rows = conn.execute(sql + ' ORDER BY id DESC LIMIT ?', (*args, limit)).fetchall()
+    keys = ('id', 'at', 'actor', 'action', 'project_id', 'target', 'old', 'new', 'result')
+    return [dict(zip(keys, r)) for r in rows]

@@ -27,6 +27,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .. import reports
 from ..store import connect as connect_data
+from .. import control
 from . import auth, data
 from .i18n import column, dept_tone, initials, t, tone
 
@@ -58,6 +59,10 @@ class WebConfig:
 
 
 class LoginRequired(Exception):
+    pass
+
+
+class PasswordChangeRequired(Exception):
     pass
 
 
@@ -104,6 +109,8 @@ def create_app(cfg: WebConfig) -> FastAPI:
         request.state.user = user
         if user is None and required:
             raise LoginRequired()
+        if user and user.get('must_change_password') and request.url.path not in ('/account/password', '/logout'):
+            raise PasswordChangeRequired()
         return user
 
     def render(request: Request, name: str, ctx: dict, status: int = 200) -> HTMLResponse:
@@ -136,6 +143,16 @@ def create_app(cfg: WebConfig) -> FastAPI:
         return render(request, 'error.html', {'title': 'Brak dostępu',
                                               'message': 'Nie masz uprawnień do tego projektu lub widoku. '
                                                          'Jeśli to pomyłka, skontaktuj się z kierownikiem projektu.'}, 403)
+
+    @app.exception_handler(PasswordChangeRequired)
+    async def password_change_required(request: Request, exc: PasswordChangeRequired):
+        if request.url.path.startswith('/api/'):
+            return JSONResponse({'error': 'password change required'}, status_code=403)
+        return RedirectResponse('/account/password', status_code=303)
+
+    @app.exception_handler(control.ControlError)
+    async def control_error(request: Request, exc: control.ControlError):
+        return render(request, 'error.html', {'title': 'Nie można wykonać operacji', 'message': str(exc)}, 400)
 
     @app.exception_handler(data.RegistryError)
     async def registry_error(request: Request, exc: data.RegistryError):
@@ -369,4 +386,16 @@ def create_app(cfg: WebConfig) -> FastAPI:
                                                'text': 'Cykl akceptacji szkiców: przegląd, zatwierdzenie lub odrzucenie, '
                                                        'blokada po zmianie treści, odbiorcy lub danych źródłowych.'})
 
+    from .admin import install as install_admin
+    install_admin(app, cfg, dbs, user_of, render)
+    # one source of truth: migrate registry.json once into the control database, then serve the engine from it
+    try:
+        conn = auth.connect(cfg.auth_db)
+        try:
+            control.migrate_registry(conn, cfg.root)
+        finally:
+            conn.close()
+        control.install_registry(cfg.auth_db, cfg.root)
+    except Exception:  # broken legacy registry: project pages answer 503 until an administrator fixes it
+        pass
     return app

@@ -1,5 +1,13 @@
 # Raport weryfikacyjny
 
+## 2026-11-28 — Sprint 05 / Control (PR #8)
+
+Testy (`tests/test_control.py`, 11 + dostosowany A04): migracja bazy kont z P04 bez utraty użytkowników (v2); jednorazowa migracja registry.json i obsługa silnika z bazy kontrolnej (plik bez zmian, migracja nie powtarza się); widoki administracyjne tylko dla ADMIN (403, odmowy audytowane, brak `scrypt$` w HTML, brak samodzielnej eskalacji, CSRF); nowe konto z hasłem tymczasowym (pokazanym jednorazowo, nieobecnym w audycie) i wymuszoną zmianą; dezaktywacja kończy sesje, ostatni administrator chroniony (dezaktywacja i odebranie roli); nadanie i odebranie dostępu działa w otwartej sesji; reset hasła unieważnia stare hasło i sesje; kreator projektu (5 przypadków walidacji, w tym ścieżka `../`), przypisanie kierownika, cykl życia (niedozwolone przejście 400), archiwizacja bez usuwania i wyłączenie z silnika; konfigurowalne działy z domyślnymi 8 działami; pulpit organizacji tylko dla kierowników, bez fałszywych zer przy niedostępnym źródle, administrator techniczny bez treści; filtry audytu i niemożność usunięcia wpisów.
+
+A04 po zmianie źródła prawdy: uszkodzony `registry.json` bez bazy kontrolnej → `RegistryError` (5 wariantów); uszkodzony przed migracją → 503; po migracji edycja pliku nie ma wpływu.
+
+Wynik: `python -X warn_default_encoding -m pytest -q` → **225 passed**, 1 ostrzeżenie (Starlette/httpx). Ograniczenia: widoki administracyjne nie przeszły jeszcze kontroli wizualnej w przeglądarce; edycja metadanych projektu po utworzeniu ograniczona do statusu (pozostałe pola — kolejny etap); jedno źródło Tasks na projekt do czasu etapu Connect.
+
 ## 2026-11-28 — Sprint 05 / P04.1: audyt bezpieczeństwa i jakości (PR #7)
 
 | ID | Wynik | Test (przed poprawką) | Poprawka |
