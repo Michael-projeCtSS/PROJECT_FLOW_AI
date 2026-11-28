@@ -6,8 +6,11 @@ from __future__ import annotations
 
 import argparse
 import copy
+import io
 import json
+import re
 import tempfile
+import zipfile
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -18,6 +21,7 @@ from .core import HEADERS
 from .reports import build, render
 from .store import connect, ingest_project
 
+FIXED_ZIP_TIME = (2026, 1, 1, 0, 0, 0)
 PROJECT = 'DEMO-C'
 SOURCE = 'projects/DEMO-C.xlsx'
 AS_OF = date(2026, 11, 28)
@@ -94,8 +98,23 @@ def write_workbook(path: Path, data: dict[str, list[list]]) -> None:
             sheet.append(list(columns[:len(data[name][0])] if data[name] else spec['headers']))
             for row in data[name]:
                 sheet.append(row)
+    buffer = io.BytesIO()
+    wb.save(buffer)
     path.parent.mkdir(parents=True, exist_ok=True)
-    wb.save(path)
+    path.write_bytes(_deterministic(buffer.getvalue()))
+
+
+def _deterministic(raw: bytes) -> bytes:
+    """Same data -> same bytes: openpyxl stamps zip entries and docProps with the current time, which would
+    turn an identical re-import into a NEW snapshot depending on the wall clock."""
+    out = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(raw)) as src, zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as dst:
+        for info in src.infolist():
+            data = src.read(info)
+            if info.filename == 'docProps/core.xml':
+                data = re.sub(rb'(<dcterms:(created|modified)[^>]*>)[^<]*(</dcterms:)', rb'\g<1>2026-01-01T00:00:00Z\g<3>', data)
+            dst.writestr(zipfile.ZipInfo(info.filename, date_time=FIXED_ZIP_TIME), data, compress_type=zipfile.ZIP_DEFLATED)
+    return out.getvalue()
 
 
 def prepare(root: Path, data: dict | None = None) -> None:
