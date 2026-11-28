@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import re
+import xml.etree.ElementTree as ET
 import zipfile
 from datetime import date, datetime
 from pathlib import Path
@@ -21,6 +22,14 @@ MAX_UNPACKED = 30 * 1024 * 1024
 # OPC part names are case-insensitive: compare lower-cased names only.
 ACTIVE_PARTS = ('xl/macrosheets/', 'xl/activex/', 'xl/embeddings/')
 EXTERNAL_PARTS = ('xl/externallinks/', 'xl/connections.xml', 'xl/querytables/', 'xl/model/')
+CT_NS = '{http://schemas.openxmlformats.org/package/2006/content-types}'
+MAIN_WORKBOOK_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml'
+ACTIVE_TYPES = ('macroenabled', 'vbaproject', 'activex', 'oleobject', 'macrosheet', 'sheet.binary')
+EXTERNAL_TYPES = ('externallink', 'connections+xml', 'querytable')
+ACTIVE_RELS = {'vbaproject', 'activexcontrol', 'activexcontrolbinary', 'oleobject', 'package', 'xlmacrosheet',
+               'xlintlmacrosheet'}  # last segment of the relationship type URI
+EXTERNAL_RELS = {'externallink', 'externallinkpath', 'connections', 'querytable', 'attachedtemplate'}
+HYPERLINK_REL = 'http://schemas.openxmlformats.org/officedocument/2006/relationships/hyperlink'
 SUBJECT = re.compile(r'\[([A-Z0-9-]+)\] (?i:status|status projektu)')
 
 
@@ -52,14 +61,62 @@ def confined(root: Path, relative: str) -> Path:
     return path
 
 
+def _xml(data: bytes) -> ET.Element:
+    """Parse small OPC metadata parts; DTDs/entities are rejected (no entity expansion)."""
+    if b'<!doctype' in data.lower() or b'<!entity' in data.lower():
+        raise InputError('INVALID_PACKAGE')
+    try:
+        return ET.fromstring(data)
+    except ET.ParseError as exc:
+        raise InputError('INVALID_PACKAGE') from exc
+
+
+def _check_names(archive: zipfile.ZipFile) -> None:
+    seen = set()
+    for info in archive.infolist():
+        name = info.filename
+        segments = name.rstrip('/').split('/')
+        if (info.flag_bits & 0x1 or name.startswith('/') or '\\' in name or ':' in name or '\x00' in name
+                or any(s in ('', '.', '..') for s in segments) or name.lower() in seen):
+            raise InputError('INVALID_PACKAGE')
+        seen.add(name.lower())
+
+
 def reject_active_or_external(archive: zipfile.ZipFile) -> None:
-    """Macros/ActiveX/OLE -> ACTIVE_CONTENT; links, connections, Power Query, data model -> EXTERNAL_DATA."""
+    """Fail-closed package inspection: names, part paths, content types and relationships.
+
+    Macros/ActiveX/OLE -> ACTIVE_CONTENT; links, connections, Power Query, data model, any external
+    relationship except hyperlinks -> EXTERNAL_DATA; malformed or ambiguous package -> INVALID_PACKAGE.
+    This is a deny-list over package metadata, not a full OPC/parser security proof.
+    """
+    _check_names(archive)
     for info in archive.infolist():
         name = info.filename.lower()
         if 'vbaproject' in name or name.startswith(ACTIVE_PARTS):
             raise InputError('ACTIVE_CONTENT')
         if name.startswith(EXTERNAL_PARTS) or (name.startswith('customxml/') and b'DataMashup' in archive.read(info)):
             raise InputError('EXTERNAL_DATA')
+    try:
+        types = _xml(archive.read('[Content_Types].xml'))
+    except KeyError as exc:
+        raise InputError('INVALID_PACKAGE') from exc
+    content_types = [e.get('ContentType', '').lower() for e in types if e.tag in (CT_NS + 'Default', CT_NS + 'Override')]
+    if any(t in ct for ct in content_types for t in ACTIVE_TYPES):
+        raise InputError('ACTIVE_CONTENT')
+    if any(t in ct for ct in content_types for t in EXTERNAL_TYPES):
+        raise InputError('EXTERNAL_DATA')
+    if MAIN_WORKBOOK_TYPE not in content_types:
+        raise InputError('INVALID_PACKAGE')
+    for info in archive.infolist():
+        if not info.filename.lower().endswith('.rels'):
+            continue
+        for r in _xml(archive.read(info)):
+            rel_type = r.get('Type', '').lower()
+            kind = rel_type.rsplit('/', 1)[-1]
+            if kind in ACTIVE_RELS:
+                raise InputError('ACTIVE_CONTENT')
+            if kind in EXTERNAL_RELS or (r.get('TargetMode') == 'External' and rel_type != HYPERLINK_REL):
+                raise InputError('EXTERNAL_DATA')
 
 
 def read_snapshot(root: Path, project: dict, as_of: date) -> tuple[list[dict], str]:
