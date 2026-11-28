@@ -1,5 +1,21 @@
 # Raport weryfikacyjny
 
+## 2026-11-28 — Sprint 06 / ETAP A: Sprint 05 Hardening
+
+| ID | Wynik przed poprawką | Test | Poprawka |
+|---|---|---|---|
+| C01 | potwierdzony: ten sam plik z innym mapowaniem → `UNCHANGED` ze starymi encjami | `test_same_file_with_changed_mapping_is_a_new_snapshot`, `test_owner_change_reinterprets_the_same_monitored_file`, `test_data_migration_v6_keeps_history_and_fills_file_hash` | tożsamość snapshotu = plik + mapowanie + właściciel + typ; `file_sha256`, `mapping_version`, `mapping_hash` |
+| C02 | potwierdzony: token i mapowanie zapisywane przed danymi | 5 testów awarii (plik, snapshot, konfiguracja, token, audyt) + zwolnienie przerwanego importu | saga + `recover_imports` |
+| C03 | potwierdzony: brak wiązania z użytkownikiem, ustawieniami, stanem i czasem | `test_preview_is_bound_to_user_source_version_state_and_expiry`, `test_expired_previews_and_orphan_uploads_are_cleaned` | kolumny powiązania (migracja kontrolna v5), TTL 30 min, retencja |
+| C04 | potwierdzony: raporty tylko ze źródła głównego | `test_reports_and_views_use_the_consolidated_model` | `model.project_state` wszędzie, `completeness` |
+| C05/C06 | potwierdzony: źródło nieaktualne/wyłączone w kartach, routingu i konsolidacji bez progu | `test_stale_or_disabled_sources_are_never_used_as_current` | aktualność i aktywność z modelu |
+| C07 | potwierdzony: wyścig → 0 administratorów; nieaktualne uprawnienia działają | `test_concurrent_deactivation_never_removes_the_last_admin`, `test_admin_operation_uses_current_authorisation` | kontrola w `BEGIN IMMEDIATE`, sesje kończone po zmianie roli |
+| C08 | potwierdzony: administrator bez roli projektowej symulował na danych | `test_simulation_on_real_data_requires_project_access` | rozdzielone uprawnienia, tryb syntetyczny bez danych projektu, audyt odmowy |
+| C09 | potwierdzony: brak zdarzenia ryzyka z połączenia źródeł | `test_cross_source_risk_becomes_one_event_with_provenance`, `test_source_failure_and_recovery_create_no_false_readiness_events` | detekcja na pełnym modelu, deduplikacja, pochodzenie |
+| C10 | potwierdzony: przepełnienie formularza symulatora na telefonie | `test_forms_cannot_widen_the_page_on_phones` + kontrola wizualna | `min-width: 0` w siatkach, pola do 100% |
+
+Wynik: 18 testów reprodukujących czerwonych przed poprawkami; po: `python -X warn_default_encoding -m pytest -q` → **308 passed**. Uzasadnione zmiany asercji: wersja schematu kontrolnego 5; symulacja historii przez kierownika (C08); dodatkowe zdarzenie skonsolidowane w DEMO-D krok 12 (C09); `device_cards` i `preview` wymagają pełnego kontekstu (wpis projektu, użytkownik).
+
 ## 2026-11-28 — Sprint 05 / Automate Foundation
 
 Testy (`tests/test_automate.py`, 26): 13 przypadków odrzucenia reguły spoza zamkniętego słownika (zdarzenie, akcje `SMTP_SEND`/`CALL_URL`, adres e-mail jako odbiorca, pole `__import__(...)`, operator `regex`, zbyt długa lub pusta wartość, eskalacja, nieznany dział lub projekt, powiadomienie bez odbiorców); tylko ADMIN, wersje niezmienne (`IMMUTABLE_VERSION`), brak usuwania (`APPEND_ONLY`), jedna wersja zatwierdzona do aktywacji, audyt; 8 przypadków ewaluacji warunków; symulacja: odbiorcy z `workflow.route` (selektor `impacted` → Montaż), porównanie z obecnym routingiem, eskalacja, zakres działów i projektu; test statyczny: brak importów `subprocess/os/smtplib/urllib/http/socket/requests/httpx/importlib` i wywołań `eval/exec/compile/__import__`; web: 403 dla kierownika, CSRF, zapis wersji, błąd walidacji 400, symulacja historii i zdarzenia testowego bez zmiany liczby zdarzeń i powiadomień.

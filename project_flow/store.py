@@ -248,7 +248,25 @@ DROP TABLE entities;
 ALTER TABLE entities_v5 RENAME TO entities;
 """ + _append_only('entities')
 
-MIGRATIONS: tuple[str, ...] = (SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5)
+# v6 (Sprint 06 / C01, C09): snapshot identity separated from the original file hash and the mapping; last
+# consolidated readiness per task (dedup of cross-source readiness/risk events). Existing history is kept.
+SCHEMA_V6 = """
+ALTER TABLE snapshots ADD COLUMN file_sha256 TEXT;
+ALTER TABLE snapshots ADD COLUMN mapping_version INTEGER;
+ALTER TABLE snapshots ADD COLUMN mapping_hash TEXT;
+DROP TRIGGER snapshots_no_update;
+UPDATE snapshots SET file_sha256 = sha256;
+CREATE TRIGGER snapshots_no_update BEFORE UPDATE ON snapshots BEGIN SELECT RAISE(ABORT, 'APPEND_ONLY'); END;
+CREATE TABLE consolidated_marks (
+  project_id TEXT NOT NULL REFERENCES projects(project_id),
+  task_id TEXT NOT NULL,
+  readiness TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (project_id, task_id)
+) STRICT;
+"""
+
+MIGRATIONS: tuple[str, ...] = (SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6)
 
 
 def key(*parts: Any) -> str:
@@ -376,7 +394,8 @@ def ingest_project(conn: sqlite3.Connection, root: Path, project_id: str, as_of:
         with transaction(conn):
             _ensure_project(conn, project_id)
             if snapshot:
-                info = _record_snapshot(conn, snapshot, as_of, stamp, project.get('workflow'))
+                info = _record_snapshot(conn, snapshot, as_of, stamp, project.get('workflow'),
+                                        consolidated=bool(project.get('extra_sources')))
             else:
                 _record_failure(conn, project_id, project['workbook'], error, as_of, stamp, project.get('workflow'))
                 info = {'outcome': 'FAILED', 'snapshot_id': None, 'activated': False, 'recovered': False}
@@ -483,15 +502,16 @@ def _latest_outcome(conn: sqlite3.Connection, project_id: str, source_id: str) -
 
 
 def _record_snapshot(conn: sqlite3.Connection, snapshot: Snapshot, as_of: date, stamp: str,
-                     workflow: dict | None = None, context: State | None = None) -> dict:
+                     workflow: dict | None = None, context: State | None = None, consolidated: bool = False) -> dict:
     ident = (snapshot.project_id, snapshot.source_id)
     last = conn.execute('SELECT snapshot_id FROM snapshot_activations WHERE project_id = ? AND source_id = ? '
                         'ORDER BY id DESC LIMIT 1', ident).fetchone()
     recovered = _latest_outcome(conn, *ident) == 'FAILED'
     cur = conn.execute(
-        'INSERT INTO snapshots (project_id, source_id, sha256, schema_version, business_updated_at, fetched_at) '
-        'VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (project_id, source_id, sha256) DO NOTHING',
-        (*ident, snapshot.sha256, SNAPSHOT_SCHEMA, snapshot.business_updated_at, stamp))
+        'INSERT INTO snapshots (project_id, source_id, sha256, schema_version, business_updated_at, fetched_at, file_sha256, '
+        'mapping_version, mapping_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (project_id, source_id, sha256) DO NOTHING',
+        (*ident, snapshot.sha256, SNAPSHOT_SCHEMA, snapshot.business_updated_at, stamp, snapshot.file_sha256 or snapshot.sha256,
+         snapshot.mapping_version, snapshot.mapping_hash or None))
     if cur.rowcount == 1:
         snapshot_id, outcome = cur.lastrowid, 'NEW'
         _insert_facts(conn, snapshot_id, snapshot)
@@ -515,7 +535,7 @@ def _record_snapshot(conn: sqlite3.Connection, snapshot: Snapshot, as_of: date, 
         _event(conn, snapshot.project_id, 'SNAPSHOT_ACTIVATED', key('activation', activation_id), stamp,
                {'source_id': snapshot.source_id, 'snapshot_id': snapshot_id, 'check_id': check_id})
         _after_activation(conn, snapshot.project_id, last[0] if last else None, snapshot_id, activation_id, workflow, stamp,
-                          context or {})
+                          context or {}, consolidated)
     return {'outcome': outcome, 'snapshot_id': snapshot_id, 'activated': activated, 'recovered': recovered}
 
 
@@ -564,7 +584,7 @@ def _state(conn: sqlite3.Connection, snapshot_id: int) -> State:
 
 
 def _after_activation(conn, project_id: str, prev_id: int | None, snapshot_id: int, activation_id: int,
-                      workflow: dict | None, stamp: str, context: State | None = None) -> None:
+                      workflow: dict | None, stamp: str, context: State | None = None, consolidated: bool = False) -> None:
     """P02 change detection for an activation. First import (or a contract version change) is a baseline:
     one BASELINE_CREATED event instead of a flood of 'added' notifications."""
     schema = dict(conn.execute('SELECT id, schema_version FROM snapshots WHERE id IN (?, ?)', (prev_id or -1, snapshot_id)))
@@ -580,6 +600,8 @@ def _after_activation(conn, project_id: str, prev_id: int | None, snapshot_id: i
                                        (activation_id, project_id, activation_id)).fetchone()[0]
         prev = derive(_state(conn, prev_id), _stale_at(conn, prev_activation))
         events = detect(prev, new)
+        if consolidated:  # readiness of a multi-source project is detected on the consolidated model (record_consolidated)
+            events = [e for e in events if e.event_type != 'TASK_READINESS_CHANGED']
     sha = conn.execute('SELECT sha256 FROM snapshots WHERE id = ?', (snapshot_id,)).fetchone()[0]
     # Routing only: entities of the project's other sources resolve selectors such as 'impacted' or 'receivers'
     # (e.g. a material ETA change reaches the department of the task in the schedule). Detection uses this source only.
@@ -780,3 +802,39 @@ def _replay(stored: dict) -> dict:
             'coordinator_issue': 'ALREADY_PROCESSED', 'send_enabled': False,
             'store': {'persisted': True, 'status': stored['status'], 'already_processed': True,
                       'attempts': stored['attempts'], 'snapshot_id': stored['snapshot_id']}}
+
+
+def current_activations(conn: sqlite3.Connection, project_id: str, moment: str) -> dict[str, tuple[int, int]]:
+    """Latest activation (id, snapshot id) per source as known at `moment` (provenance of a consolidated view)."""
+    return {sid: (aid, snap) for sid, aid, snap in conn.execute(
+        'SELECT source_id, max(id), snapshot_id FROM snapshot_activations WHERE project_id = ? AND activated_at <= ? '
+        'GROUP BY source_id', (project_id, moment))}
+
+
+def record_consolidated(conn: sqlite3.Connection, project_id: str, readiness: dict[str, str], look: State,
+                        provenance: dict, workflow: dict | None, now: datetime) -> list[str]:
+    """Sprint 06 / C09: readiness and risk resulting from several sources together. One TASK_READINESS_CHANGED event
+    per real change of the consolidated value (dedup by the last mark); the first call only stores the baseline.
+    The caller passes a complete model only (never while a source is unavailable or stale)."""
+    stamp = utc_stamp(now)
+    changed: list[str] = []
+    try:
+        with transaction(conn):
+            marks = dict(conn.execute('SELECT task_id, readiness FROM consolidated_marks WHERE project_id = ?', (project_id,)))
+            anchor = conn.execute('SELECT max(id) FROM snapshot_activations WHERE project_id = ?', (project_id,)).fetchone()[0]
+            events = [Event('TASK_READINESS_CHANGED', 'Readiness', task, 'readiness', marks[task], value)
+                      for task, value in sorted(readiness.items()) if marks and task in marks and marks[task] != value]
+            conn.execute('DELETE FROM consolidated_marks WHERE project_id = ?', (project_id,))
+            conn.executemany('INSERT INTO consolidated_marks VALUES (?, ?, ?, ?)',
+                             [(project_id, t, v, stamp) for t, v in sorted(readiness.items())])
+            if events and anchor is not None:
+                prov = {**provenance, 'consolidated': True}
+                for ev in events:
+                    prov_ev = {**prov, 'waiting_on': look.get(('Readiness', ev.entity_key), {}).get('waiting_on', '')}
+                    _emit(conn, project_id, [ev], look, look, workflow, stamp, ('activation', anchor), prov_ev)
+                changed = [ev.entity_key for ev in events]
+    except StoreError:
+        raise
+    except Exception as exc:
+        raise StoreError('STORE_WRITE_FAILED') from exc
+    return changed

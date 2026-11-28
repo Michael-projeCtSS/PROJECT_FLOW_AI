@@ -138,8 +138,9 @@ def rule_form(token, **extra):
 
 def test_automation_views_are_admin_only_and_require_csrf(ws):
     pm = client_for(ws, 'kierownik')
-    for url in ('/admin/automation', '/admin/automation/new', '/admin/automation/simulate'):
+    for url in ('/admin/automation', '/admin/automation/new'):  # editing rules stays administrative
         assert pm.get(url).status_code == 403, url
+    assert pm.get('/admin/automation/simulate').status_code == 200  # Sprint 06 / C08: managers simulate on their projects
     admin = client_for(ws)
     assert admin.post('/admin/automation', data=rule_form('forged')).status_code == 403
     page = admin.get('/admin/automation').text
@@ -159,7 +160,10 @@ def test_rule_editor_creates_versions_and_simulator_runs_on_history(ws):
     bad = admin.post('/admin/automation', data=rule_form(token, action='SMTP_SEND'))
     assert bad.status_code == 400 and 'Popraw regułę' in bad.text
     before = sqlite3.connect(ws['data_db']).execute('SELECT (SELECT count(*) FROM notifications), (SELECT count(*) FROM change_events)').fetchone()
-    sim = admin.post('/admin/automation/simulate', data={'csrf': token, 'project_id': 'DEMO-C', 'rule': '', 'source': 'history', 'limit': '100'})
+    pm = client_for(ws, 'kierownik')  # C08: real project history only with the project manager role in that project
+    assert admin.post('/admin/automation/simulate', data={'csrf': token, 'project_id': 'DEMO-C', 'source': 'history'}).status_code == 403
+    sim = pm.post('/admin/automation/simulate', data={'csrf': csrf(pm, '/admin/automation/simulate'), 'project_id': 'DEMO-C', 'rule': '',
+                                                      'source': 'history', 'limit': '100'})
     assert sim.status_code == 200 and 'DOCUMENT_REVISION_APPROVED' in sim.text and 'R-0001 v1' in sim.text
     assert 'Sprawa do przeglądu (P05)' in sim.text and 'po 8 h' in sim.text
     after = sqlite3.connect(ws['data_db']).execute('SELECT (SELECT count(*) FROM notifications), (SELECT count(*) FROM change_events)').fetchone()
@@ -167,7 +171,9 @@ def test_rule_editor_creates_versions_and_simulator_runs_on_history(ws):
     test = admin.post('/admin/automation/simulate', data={'csrf': token, 'project_id': 'DEMO-C', 'rule': 'R-0001:2', 'source': 'test',
                                                           'event_type': 'DOCUMENT_REVISION_APPROVED', 'entity_kind': 'Document',
                                                           'entity_key': 'D-EL-01', 'field': 'revision', 'old': 'B', 'new': 'C'})
-    assert 'R-0001 v2' in test.text
+    assert 'R-0001 v2' in test.text and 'Wynik na danych syntetycznych' in test.text
     row = re.search(r'<td>R-0001 v2<div.*?</tr>', test.text, re.S).group(0)
-    assert 'Montaż, Automatyka' in row and 'po 8 h' in row and 'nowi względem routingu' not in row  # receivers of D-EL-01 already notified today
-    assert admin.post('/admin/automation/simulate', data={'csrf': token, 'project_id': 'NOPE', 'source': 'history'}).status_code == 400
+    # synthetic event: no project data, so 'receivers' (handoffs of D-EL-01) cannot be resolved — only the explicit role
+    assert 'Montaż' in row and 'Automatyka' not in row and 'po 8 h' in row
+    assert admin.post('/admin/automation/simulate', data={'csrf': token, 'project_id': 'NOPE', 'source': 'test',
+                                                          'event_type': 'TASK_ADDED'}).status_code == 400

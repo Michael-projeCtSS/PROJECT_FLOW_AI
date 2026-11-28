@@ -9,25 +9,27 @@
     <div class="grid grid-3">
       <div class="field"><label for="s-project">Projekt</label><select class="input" id="s-project" name="project_id" required>{% for p in projects %}<option value="{{ p.project_id }}" {% if values.project_id == p.project_id %}selected{% endif %}>{{ p.project_id }} · {{ p.name }}</option>{% endfor %}</select></div>
       <div class="field"><label for="s-rule">Reguły</label><select class="input" id="s-rule" name="rule"><option value="">wszystkie niewycofane (zatwierdzona lub najnowsza wersja)</option>{% for r in rules %}<option value="{{ r.rule_key }}:{{ r.version }}" {% if values.rule == r.rule_key ~ ':' ~ r.version|string %}selected{% endif %}>{{ r.rule_key }} v{{ r.version }} · {{ r.name }}</option>{% endfor %}</select></div>
-      <div class="field"><label for="s-source">Zdarzenia</label><select class="input" id="s-source" name="source"><option value="history" {% if values.source != 'test' %}selected{% endif %}>historia projektu</option><option value="test" {% if values.source == 'test' %}selected{% endif %}>zdarzenie testowe</option></select></div>
+      <div class="field"><label for="s-source">Zdarzenia</label><select class="input" id="s-source" name="source"><option value="history" {% if values.source != 'test' %}selected{% endif %}>historia projektu (kierownik projektu)</option><option value="test" {% if values.source == 'test' %}selected{% endif %}>zdarzenie testowe</option></select></div>
     </div>
     <div class="grid grid-3">
       <div class="field"><label for="s-limit">Liczba ostatnich zdarzeń (historia)</label><input class="input" id="s-limit" name="limit" type="number" min="1" max="500" value="{{ values.limit or 50 }}"></div>
       <div class="field"><label for="s-type">Typ zdarzenia testowego</label><select class="input" id="s-type" name="event_type"><option value="">—</option>{% for e in event_types %}<option value="{{ e }}" {% if values.event_type == e %}selected{% endif %}>{{ e }}</option>{% endfor %}</select></div>
-      <div class="field"><label for="s-kind">Rodzaj i identyfikator rekordu</label><div class="grid grid-2"><input class="input" id="s-kind" name="entity_kind" value="{{ values.entity_kind }}" placeholder="Task, Material…" maxlength="40"><input class="input" name="entity_key" value="{{ values.entity_key }}" placeholder="np. D-AS-01" maxlength="120" aria-label="Identyfikator rekordu"></div></div>
+      <div class="field"><label for="s-kind">Rodzaj i identyfikator rekordu</label><div class="grid grid-2"><input class="input" id="s-kind" name="entity_kind" value="{{ values.entity_kind }}" placeholder="Task, Material…" maxlength="40"><input class="input" name="entity_key" value="{{ values.entity_key }}" placeholder="np. T-01" maxlength="120" aria-label="Identyfikator rekordu"></div></div>
     </div>
     <div class="grid grid-3">
       <div class="field"><label for="s-field">Pole (testowe)</label><input class="input" id="s-field" name="field" value="{{ values.field }}" maxlength="40"></div>
       <div class="field"><label for="s-old">Poprzednia wartość</label><input class="input" id="s-old" name="old" value="{{ values.old }}" maxlength="120"></div>
       <div class="field"><label for="s-new">Nowa wartość</label><input class="input" id="s-new" name="new" value="{{ values.new }}" maxlength="120"></div>
     </div>
+    <div class="field"><label for="s-fields">Pola rekordu testowego (jedno na linię: pole=wartość, np. department=Montaż)</label><textarea class="input" id="s-fields" name="entity_fields" rows="3" maxlength="2000">{{ values.entity_fields }}</textarea>
+      <span class="faint">Zdarzenie testowe korzysta wyłącznie z wpisanych tu danych syntetycznych. Historia projektu wymaga roli kierownika w tym projekcie.</span></div>
     <div class="actions"><button class="btn btn-primary" type="submit">Uruchom symulację</button></div>
   </div>
 </form>
 {% if results %}
 <section class="card">
   <div class="card-head"><h2>{{ icon('chart') }}Wynik</h2><span class="faint">{{ results.events }} zdarzeń · {{ results.matched }} z dopasowaną regułą · reguły: {{ results.rules|join(', ') or 'brak' }}</span></div>
-  {% if not results.state_available %}<p class="card-body faint">Brak aktualnego stanu projektu — selektory zależne od rekordów (owner, impacted…) mogą nie wskazać odbiorców.</p>{% endif %}
+  {% if results.synthetic %}<p class="card-body faint">Wynik na danych syntetycznych — bez odczytu danych projektu.</p>{% elif not results.state_available %}<p class="card-body faint">Brak aktualnego stanu projektu — selektory zależne od rekordów (owner, impacted…) mogą nie wskazać odbiorców.</p>{% endif %}
   {% if results['items'] %}<div class="table-wrap"><table class="table"><thead><tr><th>Zdarzenie</th><th>Obecny routing</th><th>Reguła</th><th>Akcja</th><th>Odbiorcy reguły</th><th>Eskalacja</th></tr></thead>
     <tbody>{% for item in results['items'] %}{% set ev = item.event %}
       {% for m in item.rules or [None] %}<tr>

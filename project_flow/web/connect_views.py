@@ -70,6 +70,8 @@ def install(app, cfg, dbs, user_of, render, read_form, one, admin_of) -> None:
     # --- source manager (C1) ---
 
     def sources_page(request, dconn, aconn, pid: str, status: int = 200, **extra):
+        connect.recover_imports(dconn, aconn)  # C02: finish or release interrupted imports
+        connect.cleanup(aconn, cfg.root, cfg.security_clock())  # C03: expired previews, orphan upload copies
         project = project_of(aconn, pid)
         return render(request, 'sources.html', {
             'active': 'admin-sources', 'project': project, 'rows': source_rows(dconn, project),
@@ -132,6 +134,7 @@ def install(app, cfg, dbs, user_of, render, read_form, one, admin_of) -> None:
         now, today = now_and_day()
         if src['is_primary']:
             result = store.ingest_project(dconn, cfg.root, src['project_id'], today, now)
+            connect.detect_consolidated(dconn, entry_of(src['project_id']), now)  # C09: readiness across sources
             outcome, code = result.get('outcome'), result.get('error_code')
         else:
             if not src['path'] or not src['config']:
@@ -332,7 +335,7 @@ def install(app, cfg, dbs, user_of, render, read_form, one, admin_of) -> None:
                 except connect.ConnectError as exc:
                     return preview_step(request, dconn, aconn, src, raw, state, error=str(exc))
                 return preview_step(request, dconn, aconn, src, raw, state, message=f'Zapisano szablon w wersji v{version}.')
-            summary = connect.preview(dconn, aconn, src, raw, config, cfg.clock())
+            summary = connect.preview(dconn, aconn, src, raw, config, cfg.clock(), actor=actor, security_now=cfg.security_clock())
             return wizard(request, aconn, src, 10, state, summary=summary)
         if step == 10:  # approve -> import
             if back:
@@ -340,7 +343,7 @@ def install(app, cfg, dbs, user_of, render, read_form, one, admin_of) -> None:
             now, today = now_and_day()
             try:
                 result = connect.commit(dconn, aconn, cfg.root, src, one(form, 'token'), raw, actor, today, now,
-                                        workflow_of(src['project_id']), entry_of(src['project_id']))
+                                        workflow_of(src['project_id']), entry_of(src['project_id']), cfg.security_clock())
             except connect.ConnectError as exc:
                 return preview_step(request, dconn, aconn, src, raw, state, error=str(exc))
             return source_page(request, dconn, aconn, src['source_id'],

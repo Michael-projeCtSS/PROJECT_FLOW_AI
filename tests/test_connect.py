@@ -87,7 +87,7 @@ def env(tmp_path):
 
 def do_import(env, stype, raw, cfg, now=NOW):
     src = connect.source(env['ctl'], env['ids'][stype])
-    p = connect.preview(env['data'], env['ctl'], src, raw, cfg, now)
+    p = connect.preview(env['data'], env['ctl'], src, raw, cfg, now, actor=ADMIN)
     assert p['invalid'] == 0, p['errors']
     return connect.commit(env['data'], env['ctl'], env['root'], src, p['token'], raw, ADMIN, AS_OF, now, None)
 
@@ -179,7 +179,7 @@ def test_source_paths_are_confined_and_admin_only(env):
 def test_preview_has_no_side_effects_and_commit_is_bound_to_file_and_mapping(env):
     src = connect.source(env['ctl'], env['ids']['Documents'])
     before = {t: count(env['data'], t) for t in ('source_checks', 'snapshots', 'change_events', 'notifications')}
-    p = connect.preview(env['data'], env['ctl'], src, docs_file(), DOC_CFG, NOW)
+    p = connect.preview(env['data'], env['ctl'], src, docs_file(), DOC_CFG, NOW, actor=ADMIN)
     assert p['added_count'] == 2 and p['modified_count'] == p['removed_count'] == 0
     assert {t: count(env['data'], t) for t in before} == before
     assert not (env['root'] / 'projects' / PID / 'uploads').exists()
@@ -194,7 +194,7 @@ def test_preview_has_no_side_effects_and_commit_is_bound_to_file_and_mapping(env
 
 def test_commit_records_snapshot_once_and_token_is_single_use(env):
     src = connect.source(env['ctl'], env['ids']['Documents'])
-    p = connect.preview(env['data'], env['ctl'], src, docs_file(), DOC_CFG, NOW)
+    p = connect.preview(env['data'], env['ctl'], src, docs_file(), DOC_CFG, NOW, actor=ADMIN)
     result = connect.commit(env['data'], env['ctl'], env['root'], src, p['token'], docs_file(), ADMIN, AS_OF, NOW, None)
     assert result['outcome'] == 'NEW'
     assert (env['root'] / 'projects' / PID / 'uploads' / f"{p['sha256']}.xlsx").read_bytes() == docs_file()
@@ -210,7 +210,7 @@ def test_commit_records_snapshot_once_and_token_is_single_use(env):
 def test_import_with_invalid_rows_is_blocked(env):
     src = connect.source(env['ctl'], env['ids']['Documents'])
     raw = docs_file(extra=[['D-001', 'Duplikat', 'A', 'Roboczy', '']])
-    p = connect.preview(env['data'], env['ctl'], src, raw, DOC_CFG, NOW)
+    p = connect.preview(env['data'], env['ctl'], src, raw, DOC_CFG, NOW, actor=ADMIN)
     assert p['invalid'] == 1 and p['conflicts']
     with pytest.raises(connect.ConnectError, match='błędnych wierszy'):
         connect.commit(env['data'], env['ctl'], env['root'], src, p['token'], raw, ADMIN, AS_OF, NOW, None)
@@ -219,7 +219,7 @@ def test_import_with_invalid_rows_is_blocked(env):
 def test_revision_change_is_detected_and_mapping_change_bumps_version(env):
     do_import(env, 'Documents', docs_file('A'), DOC_CFG)
     src = connect.source(env['ctl'], env['ids']['Documents'])
-    p = connect.preview(env['data'], env['ctl'], src, docs_file('B'), DOC_CFG, NOW + timedelta(hours=1))
+    p = connect.preview(env['data'], env['ctl'], src, docs_file('B'), DOC_CFG, NOW + timedelta(hours=1), actor=ADMIN)
     assert p['modified'] == ['D-001']
     connect.commit(env['data'], env['ctl'], env['root'], src, p['token'], docs_file('B'), ADMIN, AS_OF, NOW + timedelta(hours=1), None)
     assert env['data'].execute("SELECT old_value, new_value FROM change_events WHERE event_type = 'DOCUMENT_REVISION_APPROVED'"
@@ -299,7 +299,7 @@ def test_device_cards_and_diagnostics(env):
     rid = connect.add_relation(env['ctl'], ADMIN, PID, {'name': 'Urządzenie → I/O', 'cardinality': '1:N',
                                                         'from_source': env['ids']['Equipment'], 'from_field': 'tag',
                                                         'to_source': env['ids']['IO List'], 'to_field': 'device'})
-    entry = {'project_id': PID}
+    entry = next(e for e in control.registry(env['ctl']) if e['project_id'] == PID)  # full entry: freshness of sources
     moment = store.utc_stamp(NOW)
     view = connect.device_cards(env['data'], env['ctl'], entry, moment)
     m1 = next(c for c in view['cards'] if c['key'] == 'M-01')
@@ -324,7 +324,7 @@ def test_duplicate_and_missing_anchor_keys_are_diagnosed(env):
     do_import(env, 'IO List', io_file(), IO_CFG)
     connect.add_relation(env['ctl'], ADMIN, PID, {'name': 'Rel', 'cardinality': '1:N', 'from_source': env['ids']['Equipment'],
                                                   'from_field': 'tag', 'to_source': env['ids']['IO List'], 'to_field': 'device'})
-    kinds = [d['kind'] for d in connect.device_cards(env['data'], env['ctl'], {'project_id': PID}, store.utc_stamp(NOW))['diagnostics']]
+    kinds = [d['kind'] for d in connect.device_cards(env['data'], env['ctl'], next(e for e in control.registry(env['ctl']) if e['project_id'] == PID), store.utc_stamp(NOW))['diagnostics']]
     assert 'DUPLICATE' in kinds and 'MISSING_KEY' in kinds
 
 
@@ -334,7 +334,7 @@ def test_preview_reports_relation_impact(env):
     connect.add_relation(env['ctl'], ADMIN, PID, {'name': 'Rel', 'cardinality': '1:N', 'from_source': env['ids']['Equipment'],
                                                   'from_field': 'tag', 'to_source': env['ids']['IO List'], 'to_field': 'device'})
     eq = connect.source(env['ctl'], env['ids']['Equipment'])
-    p = connect.preview(env['data'], env['ctl'], eq, eq_file([['M-01', 'A', '1', 'tak', '']]), EQ_CFG, NOW + timedelta(hours=1))
+    p = connect.preview(env['data'], env['ctl'], eq, eq_file([['M-01', 'A', '1', 'tak', '']]), EQ_CFG, NOW + timedelta(hours=1), actor=ADMIN)
     assert p['removed'] == ['M-02'] and 'straci powiązanie' in str(p['relation_issues'])
 
 

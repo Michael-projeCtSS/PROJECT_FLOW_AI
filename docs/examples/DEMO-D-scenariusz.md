@@ -65,8 +65,8 @@ Projekt syntetyczny, bez danych firmowych i prawdziwych osób. Powiadomienia maj
 - **outcomes**: {"Harmonogram": "UNCHANGED", "Lista I/O": "UNCHANGED", "Rejestr dokumentacji": "NEW", "Lista materiałowa": "UNCHANGED", "Lista urządzeń": "UNCHANGED"}
 
 ## 12. Zmiana terminu dostawy falownika 004712: 05.12 → 11.12 (po terminie montażu)
-- **events**: ["MATERIAL_ETA_CHANGED 004712"]
-- **notifications**: ["ASSEMBLY: MATERIAL_ETA_CHANGED", "PURCHASING: MATERIAL_ETA_CHANGED"]
+- **events**: ["MATERIAL_ETA_CHANGED 004712", "TASK_READINESS_CHANGED D-AS-01"]
+- **notifications**: ["ASSEMBLY: MATERIAL_ETA_CHANGED", "ASSEMBLY: TASK_READINESS_CHANGED", "PURCHASING: MATERIAL_ETA_CHANGED"]
 - **outcomes**: {"Harmonogram": "UNCHANGED", "Lista I/O": "UNCHANGED", "Rejestr dokumentacji": "UNCHANGED", "Lista materiałowa": "NEW", "Lista urządzeń": "UNCHANGED"}
 - **readiness_assembly**: "AT_RISK"
 

@@ -11,7 +11,6 @@ from types import SimpleNamespace
 from typing import Any
 
 from .. import connect, reports
-from ..store import state_at
 
 PM = 'PROJECT_MANAGER'
 OPEN_HANDOFF = ('PENDING', 'READY', 'REJECTED')
@@ -77,20 +76,9 @@ def of(state: dict, kind: str) -> dict[str, dict]:
 
 
 def snapshot(conn: sqlite3.Connection, access: Access, now: datetime) -> tuple[dict, dict | None]:
-    entry = access.entry
-    today = reports.warsaw(now).date()
-    max_age = reports.thresholds_for(entry.get('workflow') or {})['source_max_age_days']
-    moment = reports.utc_text(now)
-    src = reports.source_status(conn, access.project_id, entry['workbook'], today, max_age, moment)
-    if src['status'] != 'AVAILABLE':
-        return src, None
-    extra = entry.get('extra_sources') or []
-    if not extra:
-        return src, state_at(conn, access.project_id, entry['workbook'], moment)
-    # Connect: consolidated project view; every additional source must itself be available and fresh.
-    checks = [{**s, **reports.source_status(conn, access.project_id, s['source_id'], today, max_age, moment)} for s in extra]
-    state, _, conflicts = connect.consolidated_state(conn, entry, moment, {c['source_id'] for c in checks if c['status'] == 'AVAILABLE'})
-    return {**src, 'extra': checks, 'conflicts': conflicts}, state
+    """The authoritative consolidated project model (C04): primary workbook + usable additional sources."""
+    ps = connect.project_state(conn, access.entry, reports.utc_text(now))
+    return {**ps['primary'], 'extra': ps['sources'], 'conflicts': ps['conflicts'], 'completeness': ps['status']}, ps['state']
 
 
 def visible_tasks(state: dict, access: Access) -> set[str]:

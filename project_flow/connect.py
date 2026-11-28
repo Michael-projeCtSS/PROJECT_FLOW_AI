@@ -11,13 +11,14 @@ import json
 import re
 import secrets
 import sqlite3
-from datetime import date, datetime, timezone
+import time
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from . import control
+from . import control, model, reports
 from .core import MAX_FILE, InputError, Snapshot, day, safe_workbook
-from .store import raw_state_at, record_source, record_source_failure, utc_stamp
+from .store import raw_state_at, record_consolidated, record_source, record_source_failure, utc_stamp
 from .workflow import derive
 
 KIND_BY_TYPE = {'Documents': 'Document', 'Materials': 'Material', 'Dependencies': 'Dependency', 'Handoffs': 'Handoff',
@@ -286,8 +287,30 @@ def _relation_issues(conn_ctl, conn_data, source: dict, incoming: dict[str, dict
     return issues
 
 
-def preview(conn_data, conn_ctl, source: dict, raw: bytes, config: dict, now: datetime) -> dict:
-    """Validation and impact without touching the active project state. Returns a one-time approval token."""
+PREVIEW_TTL = timedelta(minutes=30)
+UPLOAD_GRACE_SECONDS = 24 * 3600
+
+
+def snapshot_identity(file_hash: str, cfg_hash: str, owner: str, source_type: str) -> str:
+    """C01: one normalised snapshot per (file, mapping, interpretation parameters such as owner and type)."""
+    return hashlib.sha256(json.dumps(['connect-snapshot-v1', file_hash, cfg_hash, owner or '', source_type],
+                                     ensure_ascii=False).encode()).hexdigest()
+
+
+def _activation(conn_data, project_id: str, source_id: str) -> int:
+    return conn_data.execute('SELECT coalesce(max(id), 0) FROM snapshot_activations WHERE project_id = ? AND source_id = ?',
+                             (project_id, source_id)).fetchone()[0]
+
+
+def _next_mapping_version(source: dict, cfg: dict) -> int:
+    old = source.get('config') or {}
+    return source['mapping_version'] if old == cfg or not old else source['mapping_version'] + 1
+
+
+def preview(conn_data, conn_ctl, source: dict, raw: bytes, config: dict, now: datetime, actor: dict | None = None,
+            security_now: datetime | None = None) -> dict:
+    """Validation and impact without touching the active project state. Returns a one-time approval token bound to
+    the user, the source settings version, the mapping version, the source state used for the impact and a TTL."""
     cfg = validate_config(config, source['type'])
     entities, errors = parse(raw, cfg, source.get('owner') or '')
     moment = utc_stamp(now)
@@ -302,10 +325,16 @@ def preview(conn_data, conn_ctl, source: dict, raw: bytes, config: dict, now: da
                'relation_issues': _relation_issues(conn_ctl, conn_data, source, incoming, moment),
                'sample': [{'key': k, **f} for _, k, _, f in entities[:10]]}
     token, sha, mh = secrets.token_urlsafe(24), file_sha(raw), mapping_hash(cfg)
-    conn_ctl.execute('INSERT INTO import_previews (token, project_id, source_id, sha256, mapping_hash, config_json, summary_json, created_at) '
-                     'VALUES (?, ?, ?, ?, ?, ?, ?, ?)', (token, source['project_id'], source['source_id'], sha, mh,
-                                                         json.dumps(cfg, ensure_ascii=False), json.dumps(summary, ensure_ascii=False), moment))
-    return {**summary, 'token': token, 'sha256': sha, 'mapping_hash': mh, 'config': cfg}
+    expires = utc_stamp((security_now or datetime.now(timezone.utc)) + PREVIEW_TTL)
+    version = _next_mapping_version(source, cfg)
+    conn_ctl.execute('INSERT INTO import_previews (token, project_id, source_id, sha256, mapping_hash, config_json, summary_json, '
+                     'created_at, state, actor, source_version, mapping_version, state_ref, identity, expires_at) '
+                     "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?, ?, ?, ?, ?)",
+                     (token, source['project_id'], source['source_id'], sha, mh, json.dumps(cfg, ensure_ascii=False),
+                      json.dumps(summary, ensure_ascii=False), moment, (actor or {}).get('username', ''), source['config_version'],
+                      version, _activation(conn_data, source['project_id'], source['source_id']),
+                      snapshot_identity(sha, mh, source.get('owner') or '', source['type']), expires))
+    return {**summary, 'token': token, 'sha256': sha, 'mapping_hash': mh, 'config': cfg, 'mapping_version': version, 'expires_at': expires}
 
 
 def upload_path(root: Path, project_id: str, sha: str) -> Path:
@@ -347,41 +376,98 @@ def read_monitored(root: Path, source: dict) -> bytes:
 
 
 def routing_context(conn_data, entry: dict | None, source_id: str, moment: str) -> dict:
-    """Raw entities of the project's other available sources (primary first wins), used only for recipient routing."""
+    """Raw entities of the project's other usable (active, available, fresh) sources, used only for recipient routing."""
     if not entry:
         return {}
-    ctx: dict = {}
-    for sid in [entry['workbook'], *[s['source_id'] for s in entry.get('extra_sources', [])]]:
-        got = None if sid == source_id else raw_state_at(conn_data, entry['project_id'], sid, moment)
-        for k, fields in (got[0].items() if got else ()):
-            ctx.setdefault(k, fields)
-    return ctx
+    return project_state(conn_data, entry, moment, exclude=source_id)['raw']
+
+
+def _finalize(conn_ctl, token: str, actor: dict, result: dict, recovered: bool) -> None:
+    """Control-database half of an import in ONE transaction: mapping/config, token use and audit together."""
+    with control._tx(conn_ctl, actor):
+        row = conn_ctl.execute("SELECT project_id, source_id, sha256, mapping_version, config_json, identity FROM import_previews "
+                               "WHERE token = ? AND state = 'COMMITTING'", (token,)).fetchone()
+        if row is None:
+            raise ConnectError('Import nie jest w toku.')
+        cfg = json.loads(row[4])
+        old = json.loads(conn_ctl.execute('SELECT config_json FROM data_sources WHERE source_id = ?', (row[1],)).fetchone()[0])
+        if old != cfg:
+            conn_ctl.execute('UPDATE data_sources SET config_json = ?, mapping_version = ?, config_version = config_version + 1 '
+                             'WHERE source_id = ?', (json.dumps(cfg, ensure_ascii=False), row[3], row[1]))
+        conn_ctl.execute("UPDATE import_previews SET state = 'USED', used = 1 WHERE token = ?", (token,))
+        control.audit(conn_ctl, actor, 'SOURCE_IMPORTED', project_id=row[0], target=row[1],
+                      new={'sha256': row[2], 'snapshot_identity': row[5], 'mapping_version': row[3],
+                           'outcome': result.get('outcome'), 'recovered': recovered})
+
+
+def recover_imports(conn_data, conn_ctl) -> int:
+    """C02: finish or release imports interrupted between the two databases. An import whose snapshot identity is the
+    source's active snapshot is completed in the control database; otherwise its approval is released for retry."""
+    rows = conn_ctl.execute("SELECT token, project_id, source_id, identity, actor FROM import_previews WHERE state = 'COMMITTING'").fetchall()
+    for token, pid, sid, identity, who in rows:
+        latest = conn_data.execute('SELECT s.sha256 FROM snapshot_activations a JOIN snapshots s ON s.id = a.snapshot_id '
+                                   'WHERE a.project_id = ? AND a.source_id = ? ORDER BY a.id DESC LIMIT 1', (pid, sid)).fetchone()
+        system = {'id': None, 'username': who or 'system'}
+        if latest and latest[0] == identity:
+            _finalize(conn_ctl, token, system, {'outcome': 'RECOVERED'}, recovered=True)
+        else:
+            with control._tx(conn_ctl):
+                conn_ctl.execute("UPDATE import_previews SET state = 'PENDING' WHERE token = ? AND state = 'COMMITTING'", (token,))
+                control.audit(conn_ctl, system, 'SOURCE_IMPORT_RELEASED', project_id=pid, target=sid, result='ERROR')
+    return len(rows)
 
 
 def commit(conn_data, conn_ctl, root: Path, source: dict, token: str, raw: bytes, actor: dict, as_of: date,
-           now: datetime, workflow: dict | None, entry: dict | None = None) -> dict:
-    row = conn_ctl.execute('SELECT sha256, mapping_hash, config_json, used FROM import_previews WHERE token = ? AND source_id = ?',
+           now: datetime, workflow: dict | None, entry: dict | None = None, security_now: datetime | None = None) -> dict:
+    """Saga across the control and data databases: validate the approval -> keep the file copy -> reserve the token ->
+    record the snapshot (idempotent by identity) -> finalize config + token + audit in one control transaction.
+    A failure is never reported as success; an interrupted import is completed or released by recover_imports()."""
+    control.require_admin(actor)
+    recover_imports(conn_data, conn_ctl)
+    row = conn_ctl.execute('SELECT sha256, mapping_hash, config_json, state, actor, source_version, mapping_version, state_ref, '
+                           'expires_at, identity, project_id FROM import_previews WHERE token = ? AND source_id = ?',
                            (token, source['source_id'])).fetchone()
-    if row is None or row[3]:
+    if row is None or row[3] == 'USED':
         raise ConnectError('Podgląd wygasł lub został już użyty — wykonaj nowy podgląd.')
+    if row[3] == 'COMMITTING':
+        raise ConnectError('Import tego podglądu jest w toku.')
+    if row[4] != actor.get('username'):
+        raise ConnectError('Podgląd przygotował inny użytkownik — wykonaj własny podgląd.')
+    if not row[8] or row[8] < utc_stamp(security_now or datetime.now(timezone.utc)):
+        raise ConnectError('Podgląd wygasł — wykonaj nowy podgląd.')
     cfg = json.loads(row[2])
     if file_sha(raw) != row[0] or mapping_hash(cfg) != row[1]:
         raise ConnectError('Plik lub mapowanie zmieniły się od podglądu — wykonaj nowy podgląd.')
-    entities, errors = parse(raw, cfg, source.get('owner') or '')
+    fresh = _load_source(conn_ctl, source['source_id'])
+    if fresh['config_version'] != row[5] or not fresh['active'] or fresh['project_id'] != row[10]:
+        raise ConnectError('Zmieniły się ustawienia źródła od podglądu — wykonaj nowy podgląd.')
+    if _activation(conn_data, fresh['project_id'], fresh['source_id']) != row[7]:
+        raise ConnectError('Zmienił się stan źródła od podglądu (inny import) — wykonaj nowy podgląd.')
+    entities, errors = parse(raw, cfg, fresh.get('owner') or '')
     if errors:
         raise ConnectError(f'Import zatrzymany: {len(errors)} błędnych wierszy. Popraw plik i wykonaj nowy podgląd.')
-    store_upload(root, source['project_id'], raw)
-    old_cfg = source.get('config') or {}
-    with control._tx(conn_ctl):
-        if conn_ctl.execute('UPDATE import_previews SET used = 1 WHERE token = ? AND used = 0', (token,)).rowcount != 1:
+    try:
+        store_upload(root, fresh['project_id'], raw)
+    except (OSError, ConnectError) as exc:
+        raise ConnectError('Import nie został zapisany: nie udało się zachować kopii pliku. Stan projektu bez zmian.') from exc
+    with control._tx(conn_ctl, actor):
+        if conn_ctl.execute("UPDATE import_previews SET state = 'COMMITTING' WHERE token = ? AND state = 'PENDING'", (token,)).rowcount != 1:
             raise ConnectError('Podgląd został już użyty — wykonaj nowy podgląd.')
-        if old_cfg != cfg:  # first approved mapping is version 1; each later change is a new version
-            conn_ctl.execute('UPDATE data_sources SET config_json = ?, mapping_version = mapping_version + ? WHERE source_id = ?',
-                             (json.dumps(cfg, ensure_ascii=False), 1 if old_cfg else 0, source['source_id']))
-    result = record_source(conn_data, Snapshot(source['project_id'], source['source_id'], row[0], (), tuple(entities)),
-                           as_of, now, workflow, routing_context(conn_data, entry, source['source_id'], utc_stamp(now)))
-    control.audit(conn_ctl, actor, 'SOURCE_IMPORTED', project_id=source['project_id'], target=source['source_id'],
-                  new={'sha256': row[0], 'records': len(entities), 'outcome': result['outcome']})
+    snapshot = Snapshot(fresh['project_id'], fresh['source_id'], row[9], (), tuple(entities), row[0], row[6], row[1])
+    try:
+        result = record_source(conn_data, snapshot, as_of, now, workflow, routing_context(conn_data, entry, fresh['source_id'], utc_stamp(now)))
+    except Exception as exc:
+        with control._tx(conn_ctl):  # release without re-checking the actor: the approval must never stay reserved
+            conn_ctl.execute("UPDATE import_previews SET state = 'PENDING' WHERE token = ? AND state = 'COMMITTING'", (token,))
+            control.audit(conn_ctl, actor, 'SOURCE_IMPORT_FAILED', project_id=fresh['project_id'], target=fresh['source_id'],
+                          new={'sha256': row[0]}, result='ERROR')
+        raise ConnectError('Import nie został zapisany (błąd zapisu danych). Stan projektu bez zmian — możesz ponowić zatwierdzenie.') from exc
+    try:
+        _finalize(conn_ctl, token, actor, result, recovered=False)
+    except Exception as exc:
+        raise ConnectError('Import niedokończony: dane zapisano, a konfiguracja zostanie uzgodniona przy odzyskiwaniu. '
+                           'Nie traktuj go jako zakończonego.') from exc
+    detect_consolidated(conn_data, entry, now)
     return result
 
 
@@ -400,40 +486,69 @@ def ingest(conn_data, root: Path, source: dict, as_of: date, now: datetime, work
     if code:
         record_source_failure(conn_data, source['project_id'], source['source_id'], code, as_of, now, workflow)
         return {'outcome': 'FAILED', 'error_code': code}
-    return record_source(conn_data, Snapshot(source['project_id'], source['source_id'], file_sha(raw), (), tuple(entities)),
-                         as_of, now, workflow, routing_context(conn_data, entry, source['source_id'], utc_stamp(now)))
+    sha, mh = file_sha(raw), mapping_hash(cfg)
+    snapshot = Snapshot(source['project_id'], source['source_id'], snapshot_identity(sha, mh, source.get('owner') or '', source['type']),
+                        (), tuple(entities), sha, source['mapping_version'], mh)
+    result = record_source(conn_data, snapshot, as_of, now, workflow, routing_context(conn_data, entry, source['source_id'], utc_stamp(now)))
+    detect_consolidated(conn_data, entry, now)
+    return result
+
+
+def _freshness(entry: dict, moment: str) -> tuple[date, int]:
+    max_age = reports.thresholds_for(entry.get('workflow') or {})['source_max_age_days']
+    return reports.warsaw(datetime.fromisoformat(moment.replace('Z', '+00:00'))).date(), max_age
+
+
+def project_state(conn_data, entry: dict, moment: str, usable: set[str] | None = None, exclude: str | None = None) -> dict:
+    """The authoritative consolidated project model (project_flow/model.py) with the project's freshness threshold."""
+    today, max_age = _freshness(entry, moment)
+    return model.project_state(conn_data, entry, moment, today, max_age, usable, exclude)
 
 
 def consolidated_state(conn_data, entry: dict, moment: str, usable: set[str] | None = None
                        ) -> tuple[dict | None, list[dict], list[dict]]:
-    """Primary source + current snapshots of other available sources, merged by explicit priority (lower wins;
-    the primary workbook always wins). Unavailable or stale sources (not in `usable`) contribute nothing — their
-    history stays, older snapshots are never used; conflicts are reported with provenance."""
-    primary = raw_state_at(conn_data, entry['project_id'], entry['workbook'], moment)
-    statuses, conflicts = [], []
-    if primary is None:
-        return None, statuses, conflicts
-    merged, stale = dict(primary[0]), primary[1]
-    origin = {k: entry['workbook'] for k in merged}
-    for source in entry.get('extra_sources', []):
-        got = None if usable is not None and source['source_id'] not in usable else \
-            raw_state_at(conn_data, entry['project_id'], source['source_id'], moment)
-        statuses.append({**source, 'available': got is not None})
-        if got is None:
-            continue
-        for k, fields in got[0].items():
-            if k in merged:
-                if merged[k] != fields:
-                    conflicts.append({'entity': f'{k[0]} {k[1]}', 'kept_from': origin[k], 'ignored_from': source['source_id']})
-                continue
-            merged[k], origin[k] = fields, source['source_id']
-    return derive(merged, stale), statuses, conflicts
+    """Compatibility view of project_state(): (derived state or None, additional source statuses, conflicts)."""
+    ps = project_state(conn_data, entry, moment, usable)
+    return ps['state'], [{**s, 'available': s['usable']} for s in ps['sources']], ps['conflicts']
+
+
+def detect_consolidated(conn_data, entry: dict | None, now: datetime) -> list[str]:
+    """C09: readiness/risk changes caused by several sources together, only on a complete (FULL) model."""
+    if not entry or not entry.get('extra_sources'):
+        return []
+    ps = project_state(conn_data, entry, utc_stamp(now))
+    if ps['status'] != 'FULL' or ps['state'] is None:
+        return []
+    readiness = {k: f['readiness'] for (kind, k), f in ps['state'].items() if kind == 'Readiness'}
+    return record_consolidated(conn_data, entry['project_id'], readiness, ps['state'], {'sources': ps['used']},
+                               entry.get('workflow'), now)
+
+
+def cleanup(conn_ctl, root: Path, now: datetime) -> dict:
+    """C03 retention: expired unused previews; upload copies referenced by no open preview and by no source's latest
+    import, older than a grace period (wizard steps before the preview keep their fresh upload)."""
+    stamp = utc_stamp(now)
+    with control._tx(conn_ctl):
+        previews = conn_ctl.execute("DELETE FROM import_previews WHERE state = 'PENDING' AND expires_at <> '' AND expires_at < ?",
+                                    (stamp,)).rowcount
+    keep = {sha for (sha,) in conn_ctl.execute("SELECT sha256 FROM import_previews WHERE state IN ('PENDING', 'COMMITTING')")}
+    keep |= {sha for (sha,) in conn_ctl.execute(
+        "SELECT sha256 FROM import_previews p WHERE state = 'USED' AND rowid = (SELECT max(rowid) FROM import_previews q "
+        "WHERE q.source_id = p.source_id AND q.state = 'USED')")}
+    files = 0
+    limit = time.time() - UPLOAD_GRACE_SECONDS
+    for path in (root / 'projects').glob('*/uploads/*.xlsx'):
+        if path.stem not in keep and not path.is_symlink() and path.stat().st_mtime < limit:
+            path.unlink()
+            files += 1
+    return {'previews': previews, 'files': files}
 
 
 def device_cards(conn_data, conn_ctl, entry: dict, moment: str) -> dict:
     """Cards joined only through explicitly configured relations; diagnostics for missing keys, duplicates,
     ambiguous 1:1 matches and orphans. Unavailable sources are reported, never filled with older data."""
-    srcs = {s['source_id']: s for s in control.sources(conn_ctl, entry['project_id'])}
+    usable = {s['source_id'] for s in project_state(conn_data, entry, moment)['sources'] if s['usable']}
+    srcs = {s['source_id']: s for s in control.sources(conn_ctl, entry['project_id']) if s['active'] and s['source_id'] in usable}
     relations = conn_ctl.execute('SELECT name, from_source_id, from_field, to_source_id, to_field, cardinality FROM source_relations '
                                  'WHERE project_id = ? AND active = 1 ORDER BY id', (entry['project_id'],)).fetchall()
     cache: dict[str, dict | None] = {}
@@ -542,7 +657,7 @@ def add_source(conn_ctl, actor: dict, root: Path, project_id: str, form: dict) -
     while conn_ctl.execute('SELECT 1 FROM data_sources WHERE source_id = ?', (sid,)).fetchone():
         n += 1
         sid = f'{base}-{n}'
-    with control._tx(conn_ctl):
+    with control._tx(conn_ctl, actor):
         conn_ctl.execute('INSERT INTO data_sources (source_id, project_id, name, type, owner_department_id, path, priority, created_at) '
                          'VALUES (?, ?, ?, ?, ?, ?, ?, ?)', (sid, project_id, f['name'], stype, f['owner_department_id'],
                                                              f['path'], f['priority'], utc_stamp(datetime.now(timezone.utc))))
@@ -558,6 +673,10 @@ def source(conn_ctl, source_id: str) -> dict:
     return found
 
 
+def _load_source(conn_ctl, source_id: str) -> dict:
+    return source(conn_ctl, source_id)
+
+
 def update_source(conn_ctl, actor: dict, root: Path, source_id: str, form: dict) -> None:
     control.require_admin(actor)
     old = source(conn_ctl, source_id)
@@ -565,9 +684,10 @@ def update_source(conn_ctl, actor: dict, root: Path, source_id: str, form: dict)
         raise ConnectError('Źródło główne zmienia się w ustawieniach projektu.')
     f = _source_fields(conn_ctl, root, form)
     active = 1 if form.get('active', '1') == '1' else 0
-    with control._tx(conn_ctl):
-        conn_ctl.execute('UPDATE data_sources SET name = ?, owner_department_id = ?, path = ?, priority = ?, active = ? '
-                         'WHERE source_id = ?', (f['name'], f['owner_department_id'], f['path'], f['priority'], active, source_id))
+    with control._tx(conn_ctl, actor):
+        conn_ctl.execute('UPDATE data_sources SET name = ?, owner_department_id = ?, path = ?, priority = ?, active = ?, '
+                         'config_version = config_version + 1 WHERE source_id = ?',
+                         (f['name'], f['owner_department_id'], f['path'], f['priority'], active, source_id))
         control.audit(conn_ctl, actor, 'SOURCE_UPDATED', project_id=old['project_id'], target=source_id,
                       old={k: old[k] for k in ('name', 'path', 'priority', 'active')},
                       new={'name': f['name'], 'path': f['path'], 'priority': f['priority'], 'active': bool(active)})
@@ -600,7 +720,7 @@ def add_relation(conn_ctl, actor: dict, project_id: str, form: dict) -> int:
         ends += [src['source_id'], field]
     if ends[0] == ends[2]:
         raise ConnectError('Relacja musi łączyć dwa różne źródła.')
-    with control._tx(conn_ctl):
+    with control._tx(conn_ctl, actor):
         rid = conn_ctl.execute('INSERT INTO source_relations (project_id, name, from_source_id, from_field, to_source_id, to_field, '
                                'cardinality) VALUES (?, ?, ?, ?, ?, ?, ?)', (project_id, name, *ends, form['cardinality'])).lastrowid
         control.audit(conn_ctl, actor, 'RELATION_CREATED', project_id=project_id, target=name,
@@ -610,7 +730,7 @@ def add_relation(conn_ctl, actor: dict, project_id: str, form: dict) -> int:
 
 def set_relation_active(conn_ctl, actor: dict, project_id: str, relation_id: int, active: bool) -> None:
     control.require_admin(actor)
-    with control._tx(conn_ctl):
+    with control._tx(conn_ctl, actor):
         if conn_ctl.execute('UPDATE source_relations SET active = ? WHERE id = ? AND project_id = ?',
                             (int(active), relation_id, project_id)).rowcount != 1:
             raise ConnectError('Nie znaleziono relacji.')

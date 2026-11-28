@@ -37,7 +37,9 @@ def test_sources_are_linked_into_one_project_view(steps):
 def test_changes_become_events_risks_and_internal_notifications(steps):
     rev, eta, notes = steps[10], steps[11], steps[12]
     assert rev['events'] == ['DOCUMENT_REVISION_APPROVED E-001'] and rev['outcomes']['Rejestr dokumentacji'] == 'NEW'
-    assert eta['events'] == ['MATERIAL_ETA_CHANGED 004712']
+    # Sprint 06 / C09: the delivery change also yields one consolidated risk event for the assembly task
+    assert eta['events'] == ['MATERIAL_ETA_CHANGED 004712', 'TASK_READINESS_CHANGED D-AS-01']
+    assert 'ASSEMBLY: TASK_READINESS_CHANGED' in eta['notifications']
     assert 'ASSEMBLY: MATERIAL_ETA_CHANGED' in eta['notifications']  # impacted task's department from the schedule
     assert steps[8]['readiness_assembly'] == 'WAITING' and eta['readiness_assembly'] == 'AT_RISK'
     assert len(notes['planned']) >= 3 and notes['sent'] == 0
