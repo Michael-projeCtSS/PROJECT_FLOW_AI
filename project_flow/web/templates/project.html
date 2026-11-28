@@ -1,4 +1,4 @@
-{% extends 'base.html' %}{% from '_ui.html' import icon, empty, source_banner, page_head, task_table %}
+{% extends 'base.html' %}{% from '_ui.html' import icon, empty, source_banner, page_head, task_table, badge, dept %}
 {% block title %}Projekt {{ access.project_id }}{% endblock %}
 {% block content %}
 {% call page_head('Projekt ' ~ access.project_id, (('Projekty', '/projects'), (access.project_id, '')),
@@ -9,7 +9,24 @@
 {% if rows is none %}
 <div class="card">{{ empty('Brak aktualnych danych', 'Zadania pojawią się po poprawnym wczytaniu arkusza.', 'database') }}</div>
 {% else %}
-{{ task_table(rows, departments) }}
+<div data-pf-workspace>
+  <div class="pf-workspace-tabs" role="group" aria-label="Widok zadań">
+    <button class="btn" type="button" data-pf-view="list" aria-pressed="true">{{ icon('file','i-sm') }} Lista</button>
+    <button class="btn" type="button" data-pf-view="board" aria-pressed="false">{{ icon('grid','i-sm') }} Kanban</button>
+    <button class="btn" type="button" data-pf-view="dates" aria-pressed="false">{{ icon('calendar','i-sm') }} Terminy</button>
+  </div>
+  <div data-pf-panel="list">{{ task_table(rows, departments) }}</div>
+  {% macro pf_task(r) %}<button class="pf-task-card" type="button" data-pf-task="{{ r.task_id }}"><span class="pf-task-meta">{{ r.task_id }} · {{ r.department }}</span><strong>{{ r.title }}</strong><span class="pf-task-meta">{{ badge(r.readiness,'readiness') }}<span>{{ r.due_date or 'Brak terminu' }}</span></span></button>{% endmacro %}
+  <div data-pf-panel="board" hidden><p class="pf-subtle u-mb16">Tablica tylko do odczytu. Wybierz zadanie, aby otworzyć szczegóły.</p><div class="pf-kanban">
+    {% for status in ('TODO','IN_PROGRESS','BLOCKED','DONE') %}{% set items = rows|selectattr('status','equalto',status)|list %}
+    <section class="pf-lane"><div class="pf-lane-head">{{ badge(status) }}<strong>{{ items|length }}</strong></div>{% for r in items %}{{ pf_task(r) }}{% else %}<p class="pf-subtle">Brak zadań</p>{% endfor %}</section>{% endfor %}
+  </div></div>
+  <div data-pf-panel="dates" hidden><p class="pf-subtle u-mb16">Oś terminów (bez szacowania dat rozpoczęcia). Wybierz zadanie, aby otworzyć szczegóły.</p><section class="card">
+    {% for day in rows|selectattr('due_date')|map(attribute='due_date')|unique|sort %}<div class="pf-date-group"><h3>{{ day }}</h3><div class="pf-date-tasks">{% for r in rows|selectattr('due_date','equalto',day) %}{{ pf_task(r) }}{% endfor %}</div></div>{% endfor %}
+    {% set undated=rows|rejectattr('due_date')|list %}{% if undated %}<div class="pf-date-group"><h3>Bez terminu</h3><div class="pf-date-tasks">{% for r in undated %}{{ pf_task(r) }}{% endfor %}</div></div>{% endif %}
+    {% if not rows %}{{ empty('Brak zadań') }}{% endif %}
+  </section></div>
+</div>
 <section class="u-mt16 card">
   <div class="card-head"><h2>{{ icon('clock') }}Ostatnie zmiany</h2><a class="faint" href="/p/{{ access.project_id }}/history">Pełna historia →</a></div>
   {% if events %}<ol class="timeline">{% for e in events %}<li><div class="title">{{ e.event_type|label }}</div><div class="faint">{{ e.entity_key }}{% if e.old or e.new %} · {{ e.old|label or '—' }} → {{ e.new|label or '—' }}{% endif %}</div><div class="when">{{ e.at_local }}</div></li>{% endfor %}</ol>

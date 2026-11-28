@@ -158,6 +158,13 @@ def dashboard(conn: sqlite3.Connection, root: Path, access: Access, now: datetim
                      + [('info', f"{c['task_id']} · {c['event_type']}", f"{c['old'] or '—'} → {c['new'] or '—'}")
                         for c in s['schedule_and_responsibility_changes']])
     ids = visible_tasks(state, access)
+    scoped_ids = ids if access.is_pm else {i for i in ids if state[('Task', i)].get('department') in access.departments}
+    scoped_rows = task_rows(state, scoped_ids, today, access)
+    view['task_total'] = len(scoped_rows)
+    view['task_counts'] = {status: sum(r['status'] == status for r in scoped_rows)
+                           for status in ('TODO', 'IN_PROGRESS', 'BLOCKED', 'DONE')}
+    view['readiness_counts'] = {status: sum(r['readiness'] == status for r in scoped_rows)
+                                for status in ('READY', 'WAITING', 'AT_RISK', 'BLOCKED', 'DONE', 'UNKNOWN')}
     horizon = (today + timedelta(days=14)).isoformat()
     upcoming = [r for r in task_rows(state, ids if access.is_pm else {i for i in ids if state[('Task', i)].get('department') in access.departments}, today, access)
                 if r['status'] != 'DONE' and r['due_date'] and r['due_date'] <= horizon][:8]

@@ -1,0 +1,31 @@
+/* ProjectFlow AI — identity 02. Author credit: Michał Gomółka. */
+:root { --indigo: #4263EB; --indigo-hover: #3454D2; --navy: #182B46; --teal: #19A88A; }
+[data-theme="dark"] { --canvas:#101620; --surface:#18212F; --surface-2:#141D2A; --border:#2B384B; --border-strong:#394960; --text:#EEF2F8; --text-2:#C1CDDC; --text-3:#A2B2C8; }
+.brand img { border-radius: 9px; }
+.brand-text strong { font-weight: 730; letter-spacing: -.035em; }
+.brand-ai { color: var(--accent-text); }
+.auth-brand .brand-ai { color:#9DAFFF; }
+.pf-credit { display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; padding:14px var(--sp-8); margin-top:auto; border-top:1px solid var(--border); color:var(--text-3); font-size:12px; }
+.pf-credit strong { font-weight:600; color:var(--text-2); }
+.pf-auth-credit { color:#D7E4F3; font-size:13px; margin-top:8px; }
+.pf-auth-credit strong { color:#fff; font-weight:600; }
+.pf-about { display:flex; align-items:center; gap:16px; flex-wrap:wrap; }
+.pf-about img { width:48px; height:48px; }
+.pf-about p { color:var(--text-2); margin-top:5px; }
+.refresh-hero { padding:18px 24px; margin-bottom:17px; }
+.refresh-hero h1 { font-size:clamp(22px,2vw,29px); }
+.refresh-eyebrow { margin-bottom:5px; }
+.refresh-intro { margin:5px 0 7px; }
+.refresh-section { margin:16px 0 9px; }
+.kpi { padding:12px 15px; gap:5px; }
+.refresh-kpi-icon { width:30px; height:30px; border-radius:8px; }
+.kpi-label { min-height:1.3em; }
+.kpi-value { font-size:30px; }
+.kpis { margin-bottom:16px; }
+.refresh-flow-preview { margin-bottom:16px; }
+.refresh-handoff-grid { padding:10px; gap:10px; }
+.refresh-handoff { padding:10px 12px; }
+.refresh-handoff-route { margin-bottom:7px; }
+.card-head h2 { letter-spacing:-.02em; }
+.auth-brand { background-color:#182B46; }
+@media (max-width:720px) { .pf-credit { padding:12px 16px; } .refresh-hero { padding:16px; } .kpi-label { min-height:2.6em; } }
