@@ -7,6 +7,8 @@ Every present sheet must match its headers exactly; values are literals only (no
 from __future__ import annotations
 
 import json
+import re
+from datetime import date
 from typing import Any
 
 from .core import InputError, day
@@ -16,6 +18,7 @@ MAX_ROWS = 10000
 SHEETS: dict[str, dict[str, Any]] = {
     'Documents': {'kind': 'Document', 'key': ('doc_id',),
                   'headers': ('doc_id', 'title', 'department', 'revision', 'status', 'approved_at'),
+                  'optional': ('locator',),  # v2.1: safe document locator (text only, never opened)
                   'required': ('doc_id', 'title', 'department', 'revision', 'status'),
                   'enums': {'status': ('DRAFT', 'APPROVED')}, 'dates': ('approved_at',)},
     'Dependencies': {'kind': 'Dependency', 'key': ('task_id', 'depends_on_task_id'),
@@ -36,6 +39,15 @@ SHEETS: dict[str, dict[str, Any]] = {
                 'enums': {'status': ('PROPOSED', 'APPROVED', 'REJECTED', 'IMPLEMENTED')}, 'dates': ()},
 }
 Entity = tuple[str, str, int, dict[str, str]]  # (kind, stable key, row index, non-empty fields)
+NO_FUTURE = ('approved_at', 'decided_at')  # facts that cannot happen after the business date
+# Safe locator: https URL without credentials, or a document-system ID / relative path without traversal.
+LOCATOR = re.compile(r"https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~%!$&'()*+,;=:/-]*)?(\?[A-Za-z0-9._~%!$&'()*+,;=:/?-]*)?"
+                     r"|[A-Za-z0-9][A-Za-z0-9._ /-]{0,199}")
+
+
+def safe_locator(value: str) -> bool:
+    return (len(value) <= 500 and bool(LOCATOR.fullmatch(value)) and '..' not in value.split('/')
+            and '//' not in value.split('://', 1)[-1])
 
 
 def entity_key(parts: list[str]) -> str:
@@ -49,11 +61,12 @@ def parse_sheet(ws: Any, name: str, spec: dict[str, Any]) -> list[Entity]:
     def fail(code: str) -> None:
         raise InputError(f'{prefix}_{code}')
 
-    headers = spec['headers']
-    if (ws.max_row or 0) > MAX_ROWS + 1 or (ws.max_column is not None and ws.max_column != len(headers)):
-        fail('SCHEMA_MISMATCH')
     rows = ws.iter_rows()
-    if tuple(c.value for c in next(rows, ())) != headers:
+    found = tuple(c.value for c in next(rows, ()))
+    allowed = (spec['headers'], spec['headers'] + spec.get('optional', ()))
+    headers = found if found in allowed else spec['headers']
+    if (found not in allowed or (ws.max_row or 0) > MAX_ROWS + 1
+            or (ws.max_column is not None and ws.max_column != len(headers))):
         fail('SCHEMA_MISMATCH')
     out: list[Entity] = []
     seen: set[str] = set()
@@ -96,11 +109,16 @@ def parse_sheet(ws: Any, name: str, spec: dict[str, Any]) -> list[Entity]:
     return out
 
 
-def parse_extra_sheets(wb: Any, tasks: dict[str, dict]) -> tuple[Entity, ...]:
+def parse_extra_sheets(wb: Any, tasks: dict[str, dict], as_of: date | None = None) -> tuple[Entity, ...]:
     entities: list[Entity] = []
     for name, spec in SHEETS.items():
         if name in wb.sheetnames:
             entities += parse_sheet(wb[name], name, spec)
+    for kind, _, _, f in entities:
+        if as_of and any(f.get(c, '') > as_of.isoformat() for c in NO_FUTURE):
+            raise InputError(f'{kind.upper()}S_FUTURE_DATE')
+        if kind == 'Document' and f.get('locator') and not safe_locator(f['locator']):
+            raise InputError('DOCUMENTS_INVALID_LOCATOR')
     _cross_validate(entities, tasks)
     return tuple(entities)
 

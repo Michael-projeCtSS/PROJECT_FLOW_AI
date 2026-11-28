@@ -1,5 +1,18 @@
 # Raport weryfikacyjny
 
+## 2026-11-28 — Sprint 03 / P02.1: workflow hardening (PR #3)
+
+| ID | Znalezisko | Test reprodukujący (przed poprawką) | Poprawka |
+|---|---|---|---|
+| W01 | zadanie BLOCKED bez zależności miało gotowość READY | `test_blocked_task_is_never_ready` (READY ≠ BLOCKED) | status BLOCKED → gotowość BLOCKED |
+| W02 | B → C → B przywracało starą akceptację | `test_reactivated_revision_requires_fresh_acceptance` | historia powiązań (migracja v4); nowa decyzja wymagana |
+| W03 | akceptacja niezwiązana z nadawcą/odbiorcą/rezultatem | `test_acceptance_bound_to_sender_receiver_deliverable_and_revision` | klucz powiązania: projekt, zadanie, dokument, rewizja, nadawca, odbiorca |
+| W04 | brak lokalizatora dokumentu | `test_document_locator_is_validated_and_carried_to_notifications`, `test_unsafe_document_locator_rejected` (6), `test_documents_sheet_without_locator_column_still_valid` | opcjonalna kolumna `locator`, walidacja, `document_locator` w powiadomieniach (tekst) |
+| W05 | brak kontroli aktualności dla nowych arkuszy | `test_future_business_dates_rejected` (2), `test_old_unchanged_history_needs_no_artificial_update_and_early_decision_does_not_apply` | daty w przyszłości odrzucane, decyzja sprzed zatwierdzenia nie obowiązuje, stare dane bez sztucznych aktualizacji |
+| W06 | STATUS niezgodny ze stanem GitHub | — | STATUS zaktualizowany |
+
+Wynik: `python -X warn_default_encoding -m pytest -q` → **142 passed** (14 nowych). Migracje v1–v3 bez zmian, v4 dodana.
+
 ## 2026-11-28 — Sprint 02 / P02: workflow & infoflow (PR #3)
 
 Testy pisane przed logiką (31 w `tests/test_workflow.py`): diff czysty (brak zdarzeń dla identycznego stanu/zmiany kolejności; status/termin/właściciel/dział z wartością poprzednią i aktualną; dodanie/usunięcie), stany przekazań (5 przypadków, akceptacja starej rewizji nieprzenoszalna), DONE ≠ akceptacja i ponowne potwierdzenie po nowej rewizji, cykle/brakujące zależności/AT_RISK, silnik nie zmienia pól zadań, routing z konfiguracji + sprawy koordynatora (niezmapowany dział, brak reguły, brak odbiorcy), 5 przypadków niepoprawnej konfiguracji; integracyjnie przez SQLite: baseline = 1 powiadomienie, zmiana kolejności i formatowania bez zdarzeń biznesowych, powrót do wersji (BLOCKED→IN_PROGRESS), kompletność powiadomienia (rola, projekt, typ, priorytet, źródło z snapshot/aktywacją/hash, unikalny klucz), 7 przypadków błędnych arkuszy (snapshot odrzucony, brak fałszywych usunięć), błędne nagłówki, niepoprawna konfiguracja routingu (zmiany zapisane, 0 powiadomień), scenariusz end-to-end.

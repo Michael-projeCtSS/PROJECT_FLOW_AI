@@ -213,7 +213,23 @@ CREATE TABLE notifications (
 ) STRICT;
 """ + _append_only('entities', 'change_events', 'notifications')
 
-MIGRATIONS: tuple[str, ...] = (SCHEMA_V1, SCHEMA_V2, SCHEMA_V3)
+# v4 (P02.1): per-activation handoff binding history; a decision carried over from another binding
+# (revision, sender, receiver, deliverable, project) is not a current acceptance (audit W02/W03).
+SCHEMA_V4 = """
+CREATE TABLE handoff_bindings (
+  activation_id INTEGER NOT NULL,
+  project_id TEXT NOT NULL,
+  handoff_id TEXT NOT NULL,
+  binding_key TEXT NOT NULL CHECK (json_valid(binding_key)),
+  decision_key TEXT CHECK (decision_key IS NULL OR json_valid(decision_key)),
+  decision_valid INTEGER CHECK (decision_valid IN (0, 1)),
+  PRIMARY KEY (activation_id, handoff_id),
+  FOREIGN KEY (activation_id, project_id) REFERENCES snapshot_activations(id, project_id),
+  CHECK ((decision_key IS NULL) = (decision_valid IS NULL))
+) STRICT;
+""" + _append_only('handoff_bindings')
+
+MIGRATIONS: tuple[str, ...] = (SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4)
 
 
 def key(*parts: Any) -> str:
@@ -532,16 +548,84 @@ def _after_activation(conn, project_id: str, prev_id: int | None, snapshot_id: i
     """P02 change detection for an activation. First import (or a contract version change) is a baseline:
     one BASELINE_CREATED event instead of a flood of 'added' notifications."""
     schema = dict(conn.execute('SELECT id, schema_version FROM snapshots WHERE id IN (?, ?)', (prev_id or -1, snapshot_id)))
-    new = derive(_state(conn, snapshot_id))
+    raw = _state(conn, snapshot_id)
+    stale = _record_bindings(conn, project_id, activation_id, raw)
+    new = derive(raw, stale)
     if prev_id is None or schema.get(prev_id) != schema[snapshot_id]:
         findings = sum(1 for kind, _ in new if kind == 'Finding')
         events, prev = [Event('BASELINE_CREATED', 'Snapshot', str(snapshot_id), 'findings', '', str(findings))], new
     else:
-        prev = derive(_state(conn, prev_id))
+        prev_activation = conn.execute('SELECT max(id) FROM snapshot_activations WHERE id < ? AND project_id = ? AND '
+                                       'source_id = (SELECT source_id FROM snapshot_activations WHERE id = ?)',
+                                       (activation_id, project_id, activation_id)).fetchone()[0]
+        prev = derive(_state(conn, prev_id), _stale_at(conn, prev_activation))
         events = detect(prev, new)
     sha = conn.execute('SELECT sha256 FROM snapshots WHERE id = ?', (snapshot_id,)).fetchone()[0]
     _emit(conn, project_id, events, prev, new, workflow, stamp, ('activation', activation_id),
           {'snapshot_id': snapshot_id, 'sha256': sha})
+
+
+def _bindings(project_id: str, raw: State) -> dict[str, tuple[str, str | None]]:
+    """Per handoff: (binding key, decision key). Binding = what an acceptance refers to."""
+    out = {}
+    for (kind, hid), h in raw.items():
+        if kind != 'Handoff':
+            continue
+        doc = raw.get(('Document', h.get('doc_id', '')), {})
+        revision = doc.get('revision', '') if doc.get('status') == 'APPROVED' else ''
+        binding = key(project_id, h['source_task_id'], h.get('doc_id', ''), revision, h['from_department'], h['to_department'])
+        decision = key(h['decision'], h.get('decision_revision', ''), h.get('decided_at', '')) if h.get('decision') else None
+        out[hid] = (binding, decision)
+    return out
+
+
+def _record_bindings(conn, project_id: str, activation_id: int, raw: State) -> set[str]:
+    """Store this activation's bindings; return handoffs whose decision was carried over from a different
+    binding earlier in this source's history (e.g. revision B -> C -> B, or a changed receiver)."""
+    source = conn.execute('SELECT source_id FROM snapshot_activations WHERE id = ?', (activation_id,)).fetchone()[0]
+    earlier = [r[0] for r in conn.execute('SELECT id FROM snapshot_activations WHERE project_id = ? AND source_id = ? '
+                                          'AND id < ? ORDER BY id', (project_id, source, activation_id))]
+    stale: set[str] = set()
+    rows = []
+    for hid, (binding, decision) in sorted(_bindings(project_id, raw).items()):
+        if decision is not None:
+            seen = dict(((a, (b, d)) for a, b, d in conn.execute(
+                'SELECT activation_id, binding_key, decision_key FROM handoff_bindings WHERE project_id = ? AND handoff_id = ?',
+                (project_id, hid))))
+            history = [seen.get(a, (None, None)) for a in earlier]
+            i, introduced_in_run = len(history) - 1, False
+            while i >= 0 and history[i][0] == binding:
+                introduced_in_run = introduced_in_run or history[i][1] != decision
+                i -= 1
+            if not introduced_in_run and i >= 0 and history[i][1] == decision:
+                stale.add(hid)
+        rows.append((activation_id, project_id, hid, binding, decision,
+                     None if decision is None else int(hid not in stale)))
+    conn.executemany('INSERT INTO handoff_bindings VALUES (?, ?, ?, ?, ?, ?)', rows)
+    return stale
+
+
+def _stale_at(conn, activation_id: int | None) -> set[str]:
+    return {r[0] for r in conn.execute('SELECT handoff_id FROM handoff_bindings WHERE activation_id = ? '
+                                       'AND decision_valid = 0', (activation_id or -1,))}
+
+
+def current_state(conn: sqlite3.Connection, project_id: str, source_id: str) -> State | None:
+    """Derived state of the current snapshot (latest check successful) or None — never a historical one."""
+    if current_snapshot(conn, project_id, source_id) is None:
+        return None
+    activation = conn.execute('SELECT id, snapshot_id FROM snapshot_activations WHERE project_id = ? AND source_id = ? '
+                              'ORDER BY id DESC LIMIT 1', (project_id, source_id)).fetchone()
+    return derive(_state(conn, activation[1]), _stale_at(conn, activation[0]))
+
+
+def _document_ref(ev: Event, look: State) -> dict:
+    """Document id, revision and locator as plain text (never fetched or opened)."""
+    doc_id = ev.entity_key if ev.entity_kind == 'Document' else \
+        look.get((ev.entity_kind, ev.entity_key), {}).get('doc_id', '') if ev.entity_kind in ('Handoff', 'HandoffState') else ''
+    doc = look.get(('Document', doc_id), {}) if doc_id else {}
+    return {k: v for k, v in (('document_id', doc_id), ('document_revision', doc.get('revision', '')),
+                              ('document_locator', doc.get('locator', ''))) if v}
 
 
 def _emit(conn, project_id: str, events: list[Event], prev: State, new: State, workflow: dict | None, stamp: str,
@@ -565,7 +649,8 @@ def _emit(conn, project_id: str, events: list[Event], prev: State, new: State, w
         return
     for n in route(events, prev, new, workflow):
         change_id = ids[n.event]
-        source = {**provenance, f'{anchor[0]}_id': anchor[1], 'change_event_id': change_id,
+        source = {**provenance, **_document_ref(n.event, {**prev, **new}), f'{anchor[0]}_id': anchor[1],
+                  'change_event_id': change_id,
                   'entity_kind': n.event.entity_kind, 'entity_key': n.event.entity_key, 'field': n.event.field,
                   'old': n.event.old, 'new': n.event.new, 'detail': n.detail}
         conn.execute('INSERT INTO notifications (notification_key, project_id, change_event_id, recipient_role, event_type, '

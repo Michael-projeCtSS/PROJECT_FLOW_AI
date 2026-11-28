@@ -218,7 +218,7 @@ def read_snapshot(root: Path, project: dict, as_of: date) -> Snapshot:
         if not seen:
             raise InputError('EMPTY_SNAPSHOT')
         from .contract import parse_extra_sheets  # local import: contract depends on core
-        entities = parse_extra_sheets(wb, {r['task_id']: r for r in validated})
+        entities = parse_extra_sheets(wb, {r['task_id']: r for r in validated}, as_of)
         return Snapshot(project['project_id'], project['workbook'], hashlib.sha256(raw).hexdigest(), tuple(validated),
                         entities)
     finally:

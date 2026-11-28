@@ -67,7 +67,7 @@ def base_data() -> dict[str, list[list]]:
                   _task('C-AU-01', 'Program PLC i wizualizacja', 'Automatyka', 'Automation lead', 'TODO', '2026-12-10'),
                   _task('C-AS-01', 'Montaż szafy sterowniczej', 'Montaż', 'Assembly lead', 'TODO', '2026-12-08'),
                   _task('C-CO-01', 'Uruchomienie instalacji', 'Rozruch', 'Commissioning lead', 'TODO', '2026-12-15')],
-        'Documents': [['D-EL-01', 'Schematy szafy sterowniczej', 'Elektryka', 'A', 'DRAFT', None]],
+        'Documents': [['D-EL-01', 'Schematy szafy sterowniczej', 'Elektryka', 'A', 'DRAFT', None, 'DMS/EL/D-EL-01']],
         'Dependencies': [['C-PU-01', 'C-IN-01'], ['C-WH-01', 'C-PU-01'], ['C-AU-01', 'C-EL-01'], ['C-AU-01', 'C-IN-01'],
                          ['C-AS-01', 'C-EL-01'], ['C-AS-01', 'C-WH-01'], ['C-CO-01', 'C-AU-01'], ['C-CO-01', 'C-AS-01']],
         'Handoffs': [['H-01', 'C-EL-01', 'Elektryka', 'Automatyka', 'D-EL-01', '2026-12-02', None, None, None, None],
@@ -88,7 +88,8 @@ def write_workbook(path: Path, data: dict[str, list[list]]) -> None:
     for name, spec in SHEETS.items():
         if name in data:
             sheet = wb.create_sheet(name)
-            sheet.append(list(spec['headers']))
+            columns = spec['headers'] + spec.get('optional', ())
+            sheet.append(list(columns[:len(data[name][0])] if data[name] else spec['headers']))
             for row in data[name]:
                 sheet.append(row)
     path.parent.mkdir(parents=True, exist_ok=True)

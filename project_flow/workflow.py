@@ -101,8 +101,11 @@ def _cycle_members(nodes: set[str], edges: dict[str, set[str]]) -> set[str]:
     return members
 
 
-def derive(state: State) -> State:
-    """Add HandoffState, Readiness and Finding entities. Source entities are returned unchanged."""
+def derive(state: State, stale_decisions: frozenset[str] | set[str] = frozenset()) -> State:
+    """Add HandoffState, Readiness and Finding entities. Source entities are returned unchanged.
+
+    stale_decisions: handoff IDs whose recorded decision was carried over from an earlier binding
+    (revision, sender, receiver, deliverable) — determined from history by the store; ignored here."""
     tasks, docs, handoffs, materials = (_of(state, k) for k in ('Task', 'Document', 'Handoff', 'Material'))
     deps = [(f['task_id'], f['depends_on_task_id']) for f in _of(state, 'Dependency').values()]
     out: State = dict(state)
@@ -117,7 +120,8 @@ def derive(state: State) -> State:
         else:  # deliverable = completed source task (DONE means READY, never ACCEPTED)
             available = tasks.get(h['source_task_id'], {}).get('status') == 'DONE'
             revision = handed_over = ''
-        applies = bool(available and h.get('decision') and h.get('decision_revision', '') == revision)
+        applies = bool(available and h.get('decision') and hid not in stale_decisions
+                       and h.get('decision_revision', '') == revision and h.get('decided_at', '') >= handed_over)
         s = {'status': 'PENDING' if not available else (h['decision'] if applies else 'READY'),
              'source_task_id': h['source_task_id'], 'from_department': h['from_department'],
              'to_department': h['to_department']}
@@ -158,7 +162,7 @@ def derive(state: State) -> State:
         due = t.get('due_date', '')
         risk = (any(tasks[d].get('status') == 'BLOCKED' or (due and tasks[d].get('due_date', '') > due) for d in open_preds)
                 or any(m.get('status') == 'SHORTAGE' or (due and m.get('eta', '') > due) for m in own_materials))
-        blocked = tid in cyclic or any(d not in tasks for d in p)
+        blocked = t.get('status') == 'BLOCKED' or tid in cyclic or any(d not in tasks for d in p)
         readiness = 'BLOCKED' if blocked else 'READY' if not waits else 'AT_RISK' if risk else 'WAITING'
         out[('Readiness', tid)] = {'readiness': readiness, **({'waiting_on': ','.join(waits)} if waits else {})}
     return out

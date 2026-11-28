@@ -270,3 +270,106 @@ def test_end_to_end_demo_ten_steps(tmp_path):
     assert steps[10]['snapshots'] == steps[8]['snapshots']
     assert not any(e.endswith('REMOVED') for s in steps.values() for e in s.get('events', []))
     assert steps[3]['see_step'] == steps[4]['see_step'] == 2 and steps[6]['see_step'] == 5
+
+
+# --- Sprint 03 / P02.1 hardening (W01-W05) ---
+
+def test_blocked_task_is_never_ready():  # W01
+    s = derive(state({'A': task('BLOCKED')}))
+    assert s[('Readiness', 'A')]['readiness'] == 'BLOCKED'
+
+
+def approved_b(data=None):
+    data = data or demo.base_data()
+    data['Documents'][0][3:6] = ['B', 'APPROVED', '2026-11-27']
+    data['Tasks'][1][5] = 'DONE'
+    return data
+
+
+def h01(conn):
+    from project_flow.store import current_state
+    return current_state(conn, demo.PROJECT, demo.SOURCE)[('HandoffState', 'H-01')]['status']
+
+
+def test_reactivated_revision_requires_fresh_acceptance(project):  # W02
+    root, conn = project
+    data = approved_b()
+    ingest(root, conn, data)
+    data['Handoffs'][0][6:9] = ['ACCEPTED', 'B', '2026-11-27']
+    ingest(root, conn, data)
+    assert h01(conn) == 'ACCEPTED'
+    rev_c = copy.deepcopy(data)
+    rev_c['Documents'][0][3:6] = ['C', 'APPROVED', '2026-11-28']
+    ingest(root, conn, rev_c)
+    assert h01(conn) == 'READY'
+    ingest(root, conn, data)  # B again; the old acceptance is still in the sheet
+    assert h01(conn) == 'READY'
+    fresh = copy.deepcopy(data)
+    fresh['Handoffs'][0][8] = '2026-11-28'  # a new decision recorded after the re-approval
+    ingest(root, conn, fresh)
+    assert h01(conn) == 'ACCEPTED'
+
+
+def test_acceptance_bound_to_sender_receiver_deliverable_and_revision(project):  # W03
+    root, conn = project
+    data = approved_b()
+    data['Handoffs'][0][6:9] = ['ACCEPTED', 'B', '2026-11-27']
+    ingest(root, conn, data)
+    assert h01(conn) == 'ACCEPTED'
+    moved = copy.deepcopy(data)
+    moved['Handoffs'][0][3] = 'Rozruch'  # different receiver, same decision cells
+    ingest(root, conn, moved)
+    assert h01(conn) == 'READY'
+    ingest(root, conn, data)  # back to the original receiver: the old decision is not restored
+    assert h01(conn) == 'READY'
+
+
+def test_document_locator_is_validated_and_carried_to_notifications(project):  # W04
+    root, conn = project
+    ingest(root, conn)
+    data = approved_b()
+    data['Documents'][0][6] = 'https://dms.example.com/docs/D-EL-01?rev=B'
+    ingest(root, conn, data)
+    sources = [json.loads(r[0]) for r in conn.execute(
+        "SELECT source_json FROM notifications WHERE event_type IN ('DOCUMENT_REVISION_APPROVED', 'HANDOFF_READY')")]
+    assert sources and all(s['document_locator'] == 'https://dms.example.com/docs/D-EL-01?rev=B'
+                           and s['document_revision'] == 'B' for s in sources)
+
+
+@pytest.mark.parametrize('locator', ['javascript:alert(1)', 'file:///C:/x.pdf', r'\\server\share\x.pdf',
+                                     '../secret.pdf', 'http://dms.example.com/x', 'https://user:pw@dms.example.com/x'])
+def test_unsafe_document_locator_rejected(project, locator):  # W04
+    root, conn = project
+    data = demo.base_data()
+    data['Documents'][0][6] = locator
+    assert ingest(root, conn, data)['error_code'] == 'DOCUMENTS_INVALID_LOCATOR'
+
+
+def test_documents_sheet_without_locator_column_still_valid(project):  # W04 compatibility
+    root, conn = project
+    data = demo.base_data()
+    data['Documents'] = [row[:6] for row in data['Documents']]
+    assert ingest(root, conn, data)['outcome'] == 'NEW'
+
+
+@pytest.mark.parametrize('mutate,code', [
+    (lambda d: d['Documents'][0].__setitem__(slice(3, 6), ['B', 'APPROVED', '2026-11-30']), 'DOCUMENTS_FUTURE_DATE'),
+    (lambda d: d['Handoffs'][2].__setitem__(8, '2026-12-01'), 'HANDOFFS_FUTURE_DATE'),
+])
+def test_future_business_dates_rejected(project, mutate, code):  # W05
+    root, conn = project
+    data = demo.base_data()
+    mutate(data)
+    assert ingest(root, conn, data)['error_code'] == code
+
+
+def test_old_unchanged_history_needs_no_artificial_update_and_early_decision_does_not_apply(project):  # W05
+    root, conn = project
+    data = demo.base_data()
+    data['Documents'][0][3:6] = ['B', 'APPROVED', '2026-01-10']
+    data['Handoffs'][0][6:9] = ['ACCEPTED', 'B', '2026-01-12']
+    data['Handoffs'][1][6:9] = ['ACCEPTED', 'B', '2026-01-05']  # decided before the approval it claims to accept
+    assert ingest(root, conn, data)['outcome'] == 'NEW'
+    from project_flow.store import current_state
+    s = current_state(conn, demo.PROJECT, demo.SOURCE)
+    assert s[('HandoffState', 'H-01')]['status'] == 'ACCEPTED' and s[('HandoffState', 'H-02')]['status'] == 'READY'
