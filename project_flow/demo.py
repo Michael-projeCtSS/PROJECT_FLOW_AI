@@ -15,12 +15,14 @@ from openpyxl import Workbook
 
 from .contract import SHEETS
 from .core import HEADERS
+from .reports import build, render
 from .store import connect, ingest_project
 
 PROJECT = 'DEMO-C'
 SOURCE = 'projects/DEMO-C.xlsx'
 AS_OF = date(2026, 11, 28)
 START = datetime(2026, 11, 28, 8, 0, tzinfo=timezone.utc)
+REPORT_NOW = datetime(2026, 11, 28, 16, 0, tzinfo=timezone.utc)  # 17:00 Europe/Warsaw
 DEPARTMENTS = {'Kierownictwo projektu': 'PROJECT_MANAGER', 'Elektryka': 'ELECTRICAL_ENGINEERING',
                'AKPiA': 'INSTRUMENTATION_ENGINEERING', 'Automatyka': 'AUTOMATION_ENGINEERING',
                'Zaopatrzenie': 'PURCHASING', 'Magazyn': 'WAREHOUSE', 'Montaż': 'ASSEMBLY', 'Rozruch': 'COMMISSIONING'}
@@ -59,11 +61,11 @@ def _task(tid: str, title: str, dept: str, owner: str, status: str, due: str) ->
 
 def base_data() -> dict[str, list[list]]:
     return {
-        'Tasks': [_task('C-PM-01', 'Koordynacja projektu', 'Kierownictwo projektu', 'PM', 'IN_PROGRESS', '2026-12-20'),
+        'Tasks': [_task('C-PM-01', 'Koordynacja projektu', 'Kierownictwo projektu', 'PM', 'IN_PROGRESS', None),
                   _task('C-EL-01', 'Schematy elektryczne szafy', 'Elektryka', 'Electrical lead', 'IN_PROGRESS', '2026-12-01'),
                   _task('C-IN-01', 'Dobór aparatury pomiarowej', 'AKPiA', 'Instrumentation lead', 'DONE', '2026-11-25'),
-                  _task('C-PU-01', 'Zakup aparatury', 'Zaopatrzenie', 'Purchasing lead', 'IN_PROGRESS', '2026-12-03'),
-                  _task('C-WH-01', 'Przyjęcie dostaw', 'Magazyn', 'Warehouse lead', 'TODO', '2026-12-05'),
+                  _task('C-PU-01', 'Zakup aparatury', 'Zaopatrzenie', 'Purchasing lead', 'IN_PROGRESS', '2026-11-28'),
+                  _task('C-WH-01', 'Przyjęcie dostaw', 'Magazyn', 'Warehouse lead', 'TODO', '2026-11-27'),
                   _task('C-AU-01', 'Program PLC i wizualizacja', 'Automatyka', 'Automation lead', 'TODO', '2026-12-10'),
                   _task('C-AS-01', 'Montaż szafy sterowniczej', 'Montaż', 'Assembly lead', 'TODO', '2026-12-08'),
                   _task('C-CO-01', 'Uruchomienie instalacji', 'Rozruch', 'Commissioning lead', 'TODO', '2026-12-15')],
@@ -158,17 +160,45 @@ def run_demo(workdir: Path) -> list[dict]:
         record(9, 'Awaria źródła (brak pliku) — dane nie są usuwane', ingest())
         (root / SOURCE).write_bytes(saved)
         record(10, 'Odzyskanie źródła', ingest())
+        data = copy.deepcopy(data)
+        data['Materials'][0][4] = 'SHORTAGE'
+        record(11, 'Zaopatrzenie zgłasza brak obudowy szafy (raportowanie)', ingest(data))
     finally:
         conn.close()
     return steps
 
 
+EXAMPLES = (('daily', None, 'raport-dzienny-kierownika'), ('department', 'AUTOMATION_ENGINEERING', 'raport-automatyka'),
+            ('department', 'PURCHASING', 'raport-zaopatrzenie'), ('weekly', None, 'raport-tygodniowy'),
+            ('analytics', None, 'analityka-przeplywu'))
+
+
+def write_reports(workdir: Path, out_dir: Path) -> list[Path]:
+    """Example P03 reports (Markdown; HTML for the daily briefing) from the finished demo database."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    conn = connect(workdir / 'demo.sqlite')
+    written = []
+    try:
+        for report_type, role, name in EXAMPLES:
+            report = build(conn, workdir / 'fixtures', PROJECT, report_type, REPORT_NOW, role=role)
+            for fmt in ('md', 'html') if report_type == 'daily' else ('md',):
+                path = out_dir / f'{name}.{fmt}'
+                path.write_text(render(report, fmt), encoding='utf-8', newline='\n')
+                written.append(path)
+    finally:
+        conn.close()
+    return written
+
+
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description='P02 end-to-end demo on synthetic DEMO-C (offline, no sending)')
+    parser = argparse.ArgumentParser(description='P02/P03 end-to-end demo on synthetic DEMO-C (offline, no sending)')
     parser.add_argument('--workdir', type=Path, default=None)
+    parser.add_argument('--reports-dir', type=Path, default=None, help='also write example reports (Markdown/HTML)')
     args = parser.parse_args(argv)
     workdir = args.workdir or Path(tempfile.mkdtemp(prefix='project_flow_demo_'))
-    print(json.dumps({'workdir': str(workdir), 'steps': run_demo(workdir)}, ensure_ascii=False, indent=2))
+    steps = run_demo(workdir)
+    reports = [str(p) for p in write_reports(workdir, args.reports_dir)] if args.reports_dir else []
+    print(json.dumps({'workdir': str(workdir), 'steps': steps, 'reports': reports}, ensure_ascii=False, indent=2))
     return 0
 
 
