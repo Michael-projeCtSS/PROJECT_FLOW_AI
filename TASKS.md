@@ -17,4 +17,6 @@ Każdy etap: testy regresji + demo + aktualizacja STATUS.md; zaakceptowany diff 
 | P10 | Pilotaż | 1 projekt, 1 skrzynka, shadow mode; backup/restore, audyt, runbook, akceptacja IT | ACCEPTANCE, SECURITY |
 | P11 | Opcjonalna wysyłka po akceptacji | osobny feature flag, sprawdzone odbiorcy i snapshot, reconciliation dla niepewnego wyniku, kill switch | SECURITY, INTEGRATIONS |
 
+Stan (2026-11-28): P00 zweryfikowany; P00.1 — PR #1; P01 — PR #2 (baza: P00.1); P02 — PR #3 (baza: P01). Żaden PR nie jest scalony; kolejne etapy dopiero po audycie. P02 zrealizowany etapami: diff i routing Tasks → zależności → przekazania → Documents/Materials/Changes (kryteria akceptacji per arkusz: `docs/EXCEL.md`, Contract v2). Poza zakresem P02: harmonogram, terminy względem zegara i digest (P03), transport (P09).
+
 Po P10 dopiero rozważ automatyczne zewnętrzne potwierdzenia, integrację ERP i inne pliki. Nie rozszerzaj zakresu bez zgody. Każde zadanie można dzielić na mniejsze podzadania; nie pomijaj bram bezpieczeństwa.

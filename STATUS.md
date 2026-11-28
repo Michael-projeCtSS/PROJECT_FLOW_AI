@@ -3,7 +3,9 @@
 - P00: lokalny demonstrator zweryfikowany ponownie 2026-11-28 (ETAP 0).
 - P00.1: poprawki F1–F4 i D1–D3, `.gitignore`, `.gitattributes`, `.claude/settings.json` — 50 passed (także z wymuszonym EncodingWarning); gałąź `fix/p00.1-hardening`, PR do audytu (nie scalać bez akceptacji).
 - P01: SQLite, migracje, snapshoty z historią aktywacji, idempotencja wiadomości, izolacja w SQL — 76 passed; gałąź `feature/p01-storage`, PR z bazą `fix/p00.1-hardening` (audyt osobno; nie scalać bez akceptacji).
-- Następne: po audycie i scaleniu PR P00.1 i P01 — P02 (diff i routing). Nie rozpoczęte.
+- Sprint 02 / ETAP A: audyt A1–A7 zamknięty (A5 → PR #1, A1–A4/A6/A7 → PR #2, migracja v2).
+- P02: workflow & infoflow (kontrakt v2, diff, routing, przekazania, zależności, kolejka powiadomień, migracja v3, DEMO-C) — 128 passed; gałąź `feature/p02-workflow`, PR #3 z bazą `feature/p01-storage`.
+- **Punkt wznowienia:** commity lokalne gotowe; push gałęzi `fix/p00.1-hardening`, `feature/p01-storage`, `feature/p02-workflow` zablokowany przez klasyfikator trybu auto Claude Code — wymaga wykonania przez użytkownika lub reguły zezwalającej; potem PR #3 i weryfikacja CI. Następny etap (P03) dopiero po audycie.
 - Repozytorium: prywatne GitHub `PROJECT_FLOW_AI`; `main` = stabilna wersja; etapy przez gałęzie `feature/*` / `fix/*` i PR; bez force push.
 - Decyzje: Excel read-only; lokalny dry-run; brak modelu/realnej poczty w P00; Microsoft 365 tylko hipoteza do potwierdzenia; brak autonomicznych odpowiedzi klientom; **Python 3.12 oficjalną wersją projektu (kod zgodny z 3.11+)**; zależności instalowane z `requirements.lock.txt` (`--require-hashes`).
 - Otwarte: rzeczywiste formaty plików, dostawca poczty, licencje, role i odpowiedzialność, polityka AI/RODO, sposób hostowania.
@@ -12,6 +14,13 @@
 Po każdym etapie dopisz: datę, ID, zmienione pliki, decyzje, komendy i rzeczywiste wyniki testów, ograniczenia, kolejny krok. Nie wpisuj niezweryfikowanych sukcesów.
 
 ## Dziennik
+
+### 2026-11-28 — Sprint 02 (audyt A1–A7 + P02)
+- ETAP A: A5 (pakiet XLSX: typy zawartości, relacje, `TargetMode=External`, nazwy) na `fix/p00.1-hardening`; A1 (COMMIT), A2 (odzyskanie źródła), A3 (klucze JSON), A4 (uszkodzona konfiguracja), A6 (FK aktywacja↔odczyt), A7 (`current_public_facts`) na `feature/p01-storage` + migracja v2 (v1 zachowana, test migracji z wypełnionej bazy v1).
+- P02: `project_flow/contract.py`, `workflow.py`, `demo.py`, store v3 (`entities`, `change_events`, `notifications`), `tests/test_workflow.py` (31 testów), dokumentacja (EXCEL Contract v2, ARCHITECTURE, README, TASKS, VERIFY), CI z demo P02.
+- Decyzje: przekazanie READY = zatwierdzona rewizja dokumentu albo zadanie DONE (nigdy auto-ACCEPTED); akceptacja wiąże się z rewizją; gotowość następnika wymaga DONE poprzedników, zaakceptowanych przekazań do jego działu i dostarczonych materiałów; AT_RISK = poprzednik BLOCKED / termin poprzednika lub ETA materiału po terminie następnika (bez zegara — P03); routing wyłącznie z `registry.projects[].workflow` (role, bez osób i adresów); baseline = jedno powiadomienie; zdarzenia gotowości pomijają przejścia do/z DONE.
+- Wyniki: `python -X warn_default_encoding -m pytest -q` → 128 passed (P00.1: 63, P01: 34, P02: 31); demo P00 bez zmian; `python -m project_flow.demo` → 10 kroków zgodnych ze scenariuszem.
+- Ograniczenia: push i CI dla commitów Sprint 02 niezweryfikowane (blokada push); brak zegarowych terminów, digestów i transportu (P03/P09); snapshoty sprzed kontraktu v2 nie mają danych z dodatkowych arkuszy (pierwsza zmiana po aktualizacji = baseline).
 
 ### 2026-11-28 — P01 (SQLite: snapshoty i idempotencja)
 - Zmienione pliki: `project_flow/store.py` (nowy), `project_flow/core.py` (wydzielone `resolve`/`compose`/`registered`, typy `Snapshot` i `PublicFact`, bez zmiany zachowania), `project_flow/__main__.py` (`--db [PATH]`, `--ingest`, `--mailbox`, `--now`), `tests/test_store.py` (26 testów), `docs/ARCHITECTURE.md`, `README.md`, `.github/workflows/tests.yml`, `STATUS.md`, `VERIFY.md`.

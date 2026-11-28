@@ -24,5 +24,18 @@ One Project_Master per project at start. Real engineering workbooks remain intac
 
 P00 entire snapshot rejected if a row is invalid, stale (>7 calendar days relative to --as-of), duplicate, other project, or unknown status. Public fields are explicitly approved by responsible humans and stored in workbook. Real deployment must protect those columns with permissions/workflow, not trust arbitrary editors. Public claims reference physical row index + task ID + hash. No spreadsheet data copied to external service in P00. Blank dates not invented. For production stale cutoff per project/data type, timestamps UTC and business approval timestamp, last retrieved time separate. Preserve original workbook and formulas.
 
+## Contract v2 (P02) — optional sheets, implemented in `project_flow/contract.py`
+v1 workbooks (Tasks only) stay valid; `Tasks` is unchanged. Each present sheet: exact headers in this order, literal values only, unique stable key, enums and ISO dates validated; any violation rejects the whole snapshot with `<SHEET>_<CODE>` (e.g. `HANDOFFS_INVALID_DECISION`) and never removes data.
+
+| Sheet | Columns (key in bold) | Rules | Acceptance (tests in `tests/test_workflow.py`) |
+|---|---|---|---|
+| Documents | **doc_id**, title, department, revision, status DRAFT/APPROVED, approved_at | APPROVED ⇔ approved_at | new approved revision → `DOCUMENT_REVISION_APPROVED` to handoff receivers + PM; invalid approval rejected |
+| Dependencies | **task_id, depends_on_task_id** | unknown IDs are findings (`MISSING_DEPENDENCY`), cycles `DEPENDENCY_CYCLE` | readiness BLOCKED/WAITING/AT_RISK/READY; duplicates rejected |
+| Handoffs | **handoff_id**, source_task_id, from_department, to_department, doc_id, due_date, decision ACCEPTED/REJECTED, decision_revision, decided_at, reject_reason | source task and document exist; sender = task and document department; decision needs decided_at (+ revision when doc); REJECTED needs reason | effective status PENDING → READY (approved doc or DONE task, never auto-ACCEPTED) → ACCEPTED/REJECTED only for the current revision; new revision → `HANDOFF_REACCEPTANCE_REQUIRED` |
+| Materials | **material_id**, task_id, description, department, status REQUESTED/ORDERED/DELIVERED/SHORTAGE, eta | task exists | `MATERIAL_SHORTAGE` → Purchasing, PM, impacted task owner (HIGH); eta later than task due → task AT_RISK |
+| Changes | **change_id**, title, department, status PROPOSED/APPROVED/REJECTED/IMPLEMENTED, affected_task_ids | affected tasks exist | `CHANGE_PROPOSED` → PM; status change → owner, impacted, PM; downstream tasks are never created automatically |
+
+Derived state is computed, never written back: the engine does not change dates or statuses.
+
 ## P02+ proposed tables
 `Projects`: project_id, name, customer_id, manager_id, active, planned_milestone. `Tasks`: above + dependencies (separate junction table), confirmed_by, confirmed_at, priority, blocker_code, deliverable_id. `Documents`: doc_id, revision, status, approved_at, file_link, intended_receivers. `Changes`: change_id, impact, owner, decision_status, affected_tasks. `Materials`: material_id, order_status, eta, confirmed_at, missing_qty. `Handoffs`: handoff_id, artifact/revision, from/to, due, received_at, accepted_at. `Contacts`: separate ACL registry in backend, never infer from Excel text. Each uses stable IDs and explicit owner. Import legacy sheets via mapping preview, validate every row and require human confirmation before activating. Conflicting values mark source unavailable.

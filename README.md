@@ -26,6 +26,12 @@ Trwały zapis (P01, lokalny SQLite, domyślnie `runtime/project_flow.sqlite`, ig
 ```
 Ponowne przetworzenie tego samego `message_id` zwraca `already_processed: true` bez nowych zdarzeń. `--now 2026-11-28T12:00:00Z` ustala zegar UTC (testy/demo). Bez `--db` wynik jest identyczny jak w P00.
 
+Demonstracja P02 (syntetyczny projekt DEMO-C, 8 działów, 10 kroków, bez wysyłki):
+
+```powershell
+.\.venv\Scripts\python.exe -m project_flow.demo
+```
+
 Wynik: JSON z decyzją `DRAFT_REVIEW` albo `MANUAL_REVIEW`, tekstem szkicu, odwołaniami do źródeł i problemami do koordynatora. Nic nie jest wysyłane. W demonstracji nie używa się modelu AI ani sieci. Data --as-of jest jawnie zamrożona dla fixture.
 
 ## Uruchom Claude Code
