@@ -1,0 +1,8 @@
+{
+  "decision": "MANUAL_REVIEW",
+  "reason": "UNAUTHORIZED_OR_UNKNOWN_PROJECT",
+  "draft": null,
+  "evidence": [],
+  "coordinator_issue": "UNAUTHORIZED_OR_UNKNOWN_PROJECT",
+  "send_enabled": false
+}

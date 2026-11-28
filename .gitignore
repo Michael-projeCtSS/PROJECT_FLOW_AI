@@ -1,0 +1,67 @@
+# Virtual environments
+.venv/
+venv/
+env/
+.python-version
+
+# Python caches and build artefacts
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+build/
+dist/
+*.egg-info/
+
+# Secrets and credentials (only .env.example may be committed)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+*.p12
+*.crt
+*.cer
+secrets/
+credentials*.json
+token*.json
+
+# Runtime state, local databases, logs
+runtime/
+logs/
+*.log
+*.sqlite*
+*.db
+
+# Real company data and correspondence (never committed; synthetic fixtures are allowed below)
+private/
+data/
+*.xls
+*.xlsx
+*.xlsm
+*.xlsb
+*.csv
+*.eml
+*.msg
+*.mbox
+*.pst
+*.ost
+!fixtures/**/*.xlsx
+
+# Office lock files, temp and OS files
+~$*
+*.tmp
+*.bak
+*.swp
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# Local tool settings
+.claude/settings.local.json
+.vscode/
+.idea/

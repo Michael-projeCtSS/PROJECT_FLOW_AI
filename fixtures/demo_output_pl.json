@@ -1,0 +1,65 @@
+{
+  "decision": "DRAFT_REVIEW",
+  "project_id": "DEMO-B",
+  "message_id": "demo-002",
+  "draft": "Dzie\u0144 dobry,\n\nAktualny zatwierdzony status projektu:\n- Dokumentacja elektryczna: zako\u0144czone.\n- Prefabrykacja szafy: w realizacji. Zatwierdzony termin: 2026-12-04.\n\nPozdrawiam",
+  "evidence": [
+    {
+      "project_id": "DEMO-B",
+      "source": "projects/DEMO-B.xlsx",
+      "sheet": "Tasks",
+      "cell": "I2",
+      "task_id": "B-001",
+      "value": "Dokumentacja elektryczna",
+      "sha256": "6aebba10793504932322d8f57b8ac875c97fc632a61ca30eabdd73dc349e143d",
+      "business_updated_at": "2026-11-27",
+      "as_of": "2026-11-28"
+    },
+    {
+      "project_id": "DEMO-B",
+      "source": "projects/DEMO-B.xlsx",
+      "sheet": "Tasks",
+      "cell": "J2",
+      "task_id": "B-001",
+      "value": "DONE",
+      "sha256": "6aebba10793504932322d8f57b8ac875c97fc632a61ca30eabdd73dc349e143d",
+      "business_updated_at": "2026-11-27",
+      "as_of": "2026-11-28"
+    },
+    {
+      "project_id": "DEMO-B",
+      "source": "projects/DEMO-B.xlsx",
+      "sheet": "Tasks",
+      "cell": "I3",
+      "task_id": "B-002",
+      "value": "Prefabrykacja szafy",
+      "sha256": "6aebba10793504932322d8f57b8ac875c97fc632a61ca30eabdd73dc349e143d",
+      "business_updated_at": "2026-11-27",
+      "as_of": "2026-11-28"
+    },
+    {
+      "project_id": "DEMO-B",
+      "source": "projects/DEMO-B.xlsx",
+      "sheet": "Tasks",
+      "cell": "J3",
+      "task_id": "B-002",
+      "value": "IN_PROGRESS",
+      "sha256": "6aebba10793504932322d8f57b8ac875c97fc632a61ca30eabdd73dc349e143d",
+      "business_updated_at": "2026-11-27",
+      "as_of": "2026-11-28"
+    },
+    {
+      "project_id": "DEMO-B",
+      "source": "projects/DEMO-B.xlsx",
+      "sheet": "Tasks",
+      "cell": "K3",
+      "task_id": "B-002",
+      "value": "2026-12-04",
+      "sha256": "6aebba10793504932322d8f57b8ac875c97fc632a61ca30eabdd73dc349e143d",
+      "business_updated_at": "2026-11-27",
+      "as_of": "2026-11-28"
+    }
+  ],
+  "coordinator_issue": "VERIFY_REPLY_AGAINST_ORIGINAL_MAIL",
+  "send_enabled": false
+}

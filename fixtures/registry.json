@@ -1,0 +1,1 @@
+{"projects":[{"project_id":"DEMO-A","workbook":"projects/DEMO-A.xlsx","authorized_senders":["customer-a@example.com"]},{"project_id":"DEMO-B","workbook":"projects/DEMO-B.xlsx","authorized_senders":["customer-b@example.com"]}]}

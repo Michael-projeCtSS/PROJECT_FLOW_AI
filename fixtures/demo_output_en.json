@@ -1,0 +1,54 @@
+{
+  "decision": "DRAFT_REVIEW",
+  "project_id": "DEMO-A",
+  "message_id": "demo-001",
+  "draft": "Hello,\n\nCurrent approved project status:\n- Communication configuration: completed.\n- Visualization updates: in progress.\n\nBest regards",
+  "evidence": [
+    {
+      "project_id": "DEMO-A",
+      "source": "projects/DEMO-A.xlsx",
+      "sheet": "Tasks",
+      "cell": "I2",
+      "task_id": "A-001",
+      "value": "Communication configuration",
+      "sha256": "2f2165bf70b918e0c188276475a80a525b95b4173916892c314abdb6b81a6d75",
+      "business_updated_at": "2026-11-27",
+      "as_of": "2026-11-28"
+    },
+    {
+      "project_id": "DEMO-A",
+      "source": "projects/DEMO-A.xlsx",
+      "sheet": "Tasks",
+      "cell": "J2",
+      "task_id": "A-001",
+      "value": "DONE",
+      "sha256": "2f2165bf70b918e0c188276475a80a525b95b4173916892c314abdb6b81a6d75",
+      "business_updated_at": "2026-11-27",
+      "as_of": "2026-11-28"
+    },
+    {
+      "project_id": "DEMO-A",
+      "source": "projects/DEMO-A.xlsx",
+      "sheet": "Tasks",
+      "cell": "I3",
+      "task_id": "A-002",
+      "value": "Visualization updates",
+      "sha256": "2f2165bf70b918e0c188276475a80a525b95b4173916892c314abdb6b81a6d75",
+      "business_updated_at": "2026-11-27",
+      "as_of": "2026-11-28"
+    },
+    {
+      "project_id": "DEMO-A",
+      "source": "projects/DEMO-A.xlsx",
+      "sheet": "Tasks",
+      "cell": "J3",
+      "task_id": "A-002",
+      "value": "IN_PROGRESS",
+      "sha256": "2f2165bf70b918e0c188276475a80a525b95b4173916892c314abdb6b81a6d75",
+      "business_updated_at": "2026-11-27",
+      "as_of": "2026-11-28"
+    }
+  ],
+  "coordinator_issue": "VERIFY_REPLY_AGAINST_ORIGINAL_MAIL",
+  "send_enabled": false
+}

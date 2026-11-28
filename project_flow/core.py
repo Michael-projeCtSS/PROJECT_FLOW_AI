@@ -1,0 +1,169 @@
+"""Deterministic offline status workflow; no transport or model calls."""
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import re
+import zipfile
+from datetime import date, datetime
+from pathlib import Path
+from typing import Any
+from openpyxl import load_workbook
+
+HEADERS = ('project_id', 'task_id', 'title', 'department', 'owner', 'status',
+           'due_date', 'updated_at', 'public_summary', 'public_status',
+           'public_due_date', 'public_approved')
+STATUSES = {'TODO': ('do wykonania', 'not started'), 'IN_PROGRESS': ('w realizacji', 'in progress'),
+            'BLOCKED': ('zablokowane', 'blocked'), 'DONE': ('zakończone', 'completed')}
+MAX_FILE = 5 * 1024 * 1024
+MAX_UNPACKED = 30 * 1024 * 1024
+
+
+class InputError(ValueError):
+    """Safe, non-sensitive reason code."""
+
+
+def day(value: Any, optional: bool = False) -> date | None:
+    if value is None or value == '':
+        if optional:
+            return None
+        raise InputError('MISSING_DATE')
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    if not isinstance(value, str) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}', value):
+        raise InputError('INVALID_DATE')
+    try:
+        return date.fromisoformat(value)
+    except ValueError as exc:
+        raise InputError('INVALID_DATE') from exc
+
+
+def confined(root: Path, relative: str) -> Path:
+    path = (root / relative).resolve()
+    if not path.is_relative_to(root.resolve()) or path.suffix.lower() != '.xlsx':
+        raise InputError('INVALID_SOURCE_PATH')
+    return path
+
+
+def read_snapshot(root: Path, project: dict, as_of: date) -> tuple[list[dict], str]:
+    path = confined(root, project['workbook'])
+    try:
+        with path.open('rb') as stream:
+            raw = stream.read(MAX_FILE + 1)
+        if len(raw) > MAX_FILE:
+            raise InputError('SOURCE_TOO_LARGE')
+        with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+            if sum(x.file_size for x in archive.infolist()) > MAX_UNPACKED:
+                raise InputError('SOURCE_TOO_LARGE')
+            if any('vbaproject' in x.filename.lower() or x.filename.startswith('xl/externalLinks/')
+                   for x in archive.infolist()):
+                raise InputError('ACTIVE_CONTENT')
+        wb = load_workbook(io.BytesIO(raw), read_only=True, data_only=False, keep_links=False)
+    except InputError:
+        raise
+    except Exception as exc:
+        raise InputError('SOURCE_UNAVAILABLE') from exc
+    try:
+        if 'Tasks' not in wb.sheetnames:
+            raise InputError('MISSING_SHEET')
+        ws = wb['Tasks']
+        if (ws.max_row or 0) > 10001 or (ws.max_column is not None and ws.max_column != len(HEADERS)):
+            raise InputError('SCHEMA_MISMATCH')
+        rows = ws.iter_rows()
+        header = next(rows, ())
+        if tuple(c.value for c in header) != HEADERS:
+            raise InputError('SCHEMA_MISMATCH')
+        facts, seen = [], set()
+        for index, cells in enumerate(rows, 2):
+            if index > 10001:
+                raise InputError('SOURCE_TOO_LARGE')
+            if any(c.data_type in ('f', 'e') for c in cells):
+                raise InputError('UNSUPPORTED_CELL')
+            vals = [c.value for c in cells]
+            if len(vals) > len(HEADERS):
+                raise InputError('SCHEMA_MISMATCH')
+            vals += [None] * (len(HEADERS) - len(vals))
+            if all(v is None for v in vals):
+                continue
+            row = dict(zip(HEADERS, vals))
+            for field in ('project_id', 'task_id', 'title', 'department', 'owner', 'status'):
+                if not isinstance(row[field], str) or not row[field].strip():
+                    raise InputError('INVALID_ROW')
+            if row['project_id'] != project['project_id']:
+                raise InputError('CROSS_PROJECT_ROW')
+            if row['task_id'] in seen:
+                raise InputError('DUPLICATE_TASK')
+            seen.add(row['task_id'])
+            if row['status'] not in STATUSES or row['public_approved'] not in ('YES', 'NO'):
+                raise InputError('INVALID_STATUS')
+            updated = day(row['updated_at'])
+            if not 0 <= (as_of - updated).days <= 7:
+                raise InputError('STALE_OR_FUTURE_DATA')
+            due = day(row['due_date'], True)
+            public_due = day(row['public_due_date'], True)
+            if row['public_status'] not in (None, '', row['status']) or (public_due and public_due != due):
+                raise InputError('PUBLIC_DATA_CONFLICT')
+            if row['public_approved'] == 'YES':
+                summary = row['public_summary']
+                if not isinstance(summary, str) or not summary.strip() or len(summary) > 300:
+                    raise InputError('INVALID_PUBLIC_SUMMARY')
+                if row['public_status'] not in STATUSES:
+                    raise InputError('MISSING_PUBLIC_STATUS')
+                facts.append({'task_id': row['task_id'], 'row': index, 'summary': summary,
+                              'status': row['public_status'], 'due': public_due.isoformat() if public_due else None,
+                              'updated_at': updated.isoformat()})
+        if not seen:
+            raise InputError('EMPTY_SNAPSHOT')
+        return facts, hashlib.sha256(raw).hexdigest()
+    finally:
+        wb.close()
+
+
+def process(root: Path, mail: dict, as_of: date) -> dict:
+    """Always return draft or review; never sends. Fixture sender is simulated."""
+    def manual(reason: str) -> dict:
+        return {'decision': 'MANUAL_REVIEW', 'reason': reason, 'draft': None,
+                'evidence': [], 'coordinator_issue': reason, 'send_enabled': False}
+    try:
+        if not isinstance(mail, dict) or any(not isinstance(mail.get(k), str) or not mail[k].strip()
+                for k in ('message_id', 'sender', 'subject', 'body', 'language')):
+            return manual('INVALID_MAIL')
+        if mail['language'] not in ('pl', 'en'):
+            return manual('UNSUPPORTED_LANGUAGE')
+        match = re.fullmatch(r'\[([A-Z0-9-]+)\] (status|status projektu)', mail['subject'].strip(), re.I)
+        if not match:
+            return manual('UNSUPPORTED_OR_AMBIGUOUS_SUBJECT')
+        registry = json.loads((root / 'registry.json').read_text(encoding='utf-8'))
+        matches = [p for p in registry['projects'] if p['project_id'] == match[1].upper()]
+        if len(matches) != 1 or mail['sender'].casefold() not in {s.casefold() for s in matches[0]['authorized_senders']}:
+            return manual('UNAUTHORIZED_OR_UNKNOWN_PROJECT')
+        project = matches[0]
+        facts, sha = read_snapshot(root, project, as_of)
+        if not facts:
+            return manual('NO_APPROVED_PUBLIC_FACTS')
+        en = mail['language'] == 'en'
+        lines = ['Hello,' if en else 'Dzień dobry,', '',
+                 'Current approved project status:' if en else 'Aktualny zatwierdzony status projektu:']
+        evidence = []
+        for f in facts:
+            lines.append(f"- {f['summary']}: {STATUSES[f['status']][int(en)]}." +
+                         (f" {'Approved deadline' if en else 'Zatwierdzony termin'}: {f['due']}." if f['due'] else ''))
+            fields = {'I': f['summary'], 'J': f['status']}
+            if f['due']:
+                fields['K'] = f['due']
+            for col, value in fields.items():
+                evidence.append({'project_id': project['project_id'], 'source': project['workbook'],
+                                 'sheet': 'Tasks', 'cell': f"{col}{f['row']}", 'task_id': f['task_id'],
+                                 'value': value, 'sha256': sha, 'business_updated_at': f['updated_at'],
+                                 'as_of': as_of.isoformat()})
+        lines += ['', 'Best regards' if en else 'Pozdrawiam']
+        return {'decision': 'DRAFT_REVIEW', 'project_id': project['project_id'],
+                'message_id': mail['message_id'], 'draft': '\n'.join(lines), 'evidence': evidence,
+                'coordinator_issue': 'VERIFY_REPLY_AGAINST_ORIGINAL_MAIL', 'send_enabled': False}
+    except InputError as exc:
+        return manual(str(exc))
+    except Exception:
+        return manual('INPUT_OR_SOURCE_ERROR')

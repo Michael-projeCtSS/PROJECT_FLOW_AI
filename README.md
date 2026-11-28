@@ -1,0 +1,52 @@
+# PROJECT FLOW AI | Starter Kit 0.1
+
+**Cel:** poczta + współdzielone Excele + automatyczny obieg informacji projektowej. Pakiet dla Claude Code (również Codex). To przetestowany rdzeń offline i specyfikacja dalszego rozwoju, nie wdrożony system firmowy.
+
+## Start w Windows (PowerShell)
+Rozpakuj ZIP, otwórz terminal w katalogu `PROJECT_FLOW_AI` (tam gdzie CLAUDE.md). Oficjalna wersja projektu: **Python 3.12** (kod zgodny z 3.11+). Wymagane też Git; Claude Code zainstalowany i zalogowany osobno. Instalator Windows: python.org (ostatni binarny wydany dla 3.12 to 3.12.10; nowsze 3.12.x są tylko źródłowe).
+
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe --version
+.\.venv\Scripts\python.exe -m pip install --require-hashes -r requirements.lock.txt
+.\.venv\Scripts\python.exe -m pip check
+.\.venv\Scripts\python.exe -m pytest -q
+.\.venv\Scripts\python.exe -m project_flow --root fixtures --mail fixtures/mail/status_en.json --as-of 2026-11-28
+```
+
+`requirements.txt` = bezpośrednie zależności; `requirements.lock.txt` = pełne drzewo z wersjami i hashami SHA256 (odtwarzalne środowisko). Zmiana zależności: edytuj `requirements.txt`, wygeneruj lock wg instrukcji w nagłówku pliku, uruchom testy.
+
+Linux/macOS: `python3 -m venv .venv`, następnie `.venv/bin/python` zamiast ścieżki Windows. Jeśli używasz aktywnego venv, `python -m pytest -q` oraz `python -m project_flow ...`.
+
+Wynik: JSON z decyzją `DRAFT_REVIEW` albo `MANUAL_REVIEW`, tekstem szkicu, odwołaniami do źródeł i problemami do koordynatora. Nic nie jest wysyłane. W demonstracji nie używa się modelu AI ani sieci. Data --as-of jest jawnie zamrożona dla fixture.
+
+## Uruchom Claude Code
+```powershell
+git init
+git add .
+git commit -m "chore: baseline project flow starter"
+claude --permission-mode plan
+```
+Jeśli Git wymaga konfiguracji tożsamości, skonfiguruj ją lokalnie lub pomiń commit do czasu konfiguracji. Wklej `prompts/START.md`. Po sprawdzeniu planu pozwól wdrożyć **tylko P01**. Na końcu sprawdź diff i testy. Następne sesje: `/next-task` lub wklej `prompts/NEXT.md`. Audyt: `/review-task` lub `prompts/REVIEW.md`. Nie używaj trybu omijającego uprawnienia.
+
+## Praca na podstawowym Claude Pro
+Jedna sesja = jeden etap, nie wczytuj wszystkich dokumentów naraz. Po zaakceptowaniu zmian zrób commit. Po dużym etapie `/clear`, a stan zachowuj w STATUS.md; podczas pracy `/compact` z naciskiem na testy, decyzje i niezakończone zadanie. Użyj standardowego modelu/effort; droższe modele tylko do trudnych decyzji. Nie uruchamiaj wielu agentów równolegle na ograniczonym limicie. Nie kopiuj prawdziwych danych firmy do czatu bez zgody IT.
+
+## Co jest gotowe
+- Syntetyczne pliki XLSX dwóch projektów i przykładowe wiadomości JSON.
+- Ścisła identyfikacja projektu po kodzie w temacie i dozwolonym adresie, walidacja danych, kontrola świeżości, szkice PL/EN wyłącznie z publicznych pól, audyt źródeł. Tryb offline bez wysyłki.
+- Testy regresji, specyfikacje, zadania, instrukcje i źródła techniczne.
+
+## Czego jeszcze nie ma
+Baza historii, detekcja zmian między snapshotami, panel, harmonogram, rzeczywista AI, poczta/SharePoint, akceptacje użytkowników i wysyłka. Wszystkie są osobnymi zadaniami. Nie ma dostępu do firmowych danych, ani potwierdzenia, że firma używa Microsoft 365. Nie instaluj n8n/React/Docker/PostgreSQL dopóki nie wynika to z potrzeb. Integracje można wymienić bez zmiany logiki domenowej.
+
+## Dokumentacja
+- `docs/PRODUCT.md` — cel, role, wymagania i KPI.
+- `docs/ARCHITECTURE.md` — warstwy, przepływ, model danych.
+- `docs/EXCEL.md` — kontrakt i migracja realnych arkuszy.
+- `docs/WORKFLOWS.md` — poczta, zmiany, blokady, raporty.
+- `docs/SECURITY.md` — granice bezpieczeństwa, akceptacje.
+- `docs/INTEGRATIONS.md` — Microsoft Graph, alternatywy i warunki IT.
+- `docs/ACCEPTANCE.md` — testy i bramy wdrożenia.
+- `docs/SOURCES.md` — oficjalne źródła i decyzje.
+- `TASKS.md`, `STATUS.md` — kolejka i punkt wznowienia pracy.

@@ -1,0 +1,20 @@
+# Backlog — kolejność obowiązkowa, jedno zadanie na sesję
+
+Każdy etap: testy regresji + demo + aktualizacja STATUS.md; zaakceptowany diff przed kolejnym etapem. P00 to dostarczony rdzeń; kolejne etapy nie są ukończone.
+
+| ID | Zakres | Kryterium ukończenia | Czytaj |
+|---|---|---|---|
+| P00 | Offline XLSX → szkic | Testy w repo, brak sieci | EXCEL, ACCEPTANCE |
+| P01 | SQLite: snapshoty i idempotencja | ponowne przetworzenie ID nie duplikuje zdarzeń; atomowe transakcje; identyczny hash nie zmienia statusu | ARCHITECTURE, ACCEPTANCE |
+| P02 | Diff i routing przekazań | status/revizja/termin zmieniony → zdarzenie do właściwego właściciela; deduplikacja; nieusuwanie danych po błędzie odczytu | WORKFLOWS, EXCEL |
+| P03 | Raporty i kontrola terminów | raport dzienny z opóźnieniami, brakami, potwierdzeniami, bez fikcyjnych procentów; clock injectable | WORKFLOWS |
+| P04 | Panel FastAPI + HTML | widok projektów, kolejka, źródła, błędy; role/ACL testowane, lokalny interfejs | PRODUCT, SECURITY |
+| P05 | Cykl akceptacji | draft → review → approval/reject; blokada po zmianie treści, odbiorcy lub snapshotu; symulowany outbox | SECURITY, ARCHITECTURE |
+| P06 | Adapter LLM (mock + wybrany API) | JSON schema, timeout, retry, walidacja claim IDs, budżet; brak modelowych decyzji o ACL/wysyłce | SECURITY, INTEGRATIONS |
+| P07 | Adapter plików SharePoint (test tenant) lub lokalny SMB | tylko allowlista, odczyt stabilnego snapshotu; brak zapisu; 429 i awarie obsłużone | INTEGRATIONS, EXCEL |
+| P08 | Adapter poczty (test tenant) | polling delta, durable cursor, poprawny reply draft, mailbox scope; brak Mail.Send | INTEGRATIONS, SECURITY |
+| P09 | Harmonogram + powiadomienia wewnętrzne | outbox, retry/backoff, dedup, digest, cisza nocna; fake transport, osobna akceptacja IT dla realnej wysyłki | WORKFLOWS, SECURITY |
+| P10 | Pilotaż | 1 projekt, 1 skrzynka, shadow mode; backup/restore, audyt, runbook, akceptacja IT | ACCEPTANCE, SECURITY |
+| P11 | Opcjonalna wysyłka po akceptacji | osobny feature flag, sprawdzone odbiorcy i snapshot, reconciliation dla niepewnego wyniku, kill switch | SECURITY, INTEGRATIONS |
+
+Po P10 dopiero rozważ automatyczne zewnętrzne potwierdzenia, integrację ERP i inne pliki. Nie rozszerzaj zakresu bez zgody. Każde zadanie można dzielić na mniejsze podzadania; nie pomijaj bram bezpieczeństwa.
