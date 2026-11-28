@@ -26,7 +26,9 @@ jobs:
         run: python -m pip install --disable-pip-version-check --require-hashes -r requirements.lock.txt
       - name: pip check
         run: python -m pip check
-      - name: pytest
+      - name: pytest (EncodingWarning enforced via pytest.ini)
+        env:
+          PYTHONWARNDEFAULTENCODING: "1"
         run: python -m pytest -q
       - name: Offline demo (no network, no send)
         run: python -m project_flow --root fixtures --mail fixtures/mail/status_en.json --as-of 2026-11-28

@@ -1,7 +1,9 @@
 # Stan projektu — punkt wznowienia
 
-- P00: lokalny demonstrator zweryfikowany ponownie 2026-11-28 (ETAP 0): testy i demo zielone, 4 znaleziska otwarte (VERIFY.md, F1–F4). Poprawki zaproponowane, niewdrożone.
-- Następne: decyzja o P00.1 (poprawki F1–F4 + korekty dokumentacji), propozycja `.claude/settings.json`, pierwszy commit (czeka na lokalną tożsamość Git), potem P01 — SQLite, snapshoty, idempotencja (plan przedstawiony, implementacja po akceptacji).
+- P00: lokalny demonstrator zweryfikowany ponownie 2026-11-28 (ETAP 0).
+- P00.1: poprawki F1–F4 i D1–D3, `.gitignore`, `.gitattributes`, `.claude/settings.json` — 50 passed (także z wymuszonym EncodingWarning); gałąź `fix/p00.1-hardening`, PR do audytu (nie scalać bez akceptacji).
+- Następne: P01 — SQLite, snapshoty, idempotencja (plan zatwierdzony z wymaganiami 1–10) na gałęzi `feature/p01-storage`.
+- Repozytorium: prywatne GitHub `PROJECT_FLOW_AI`; `main` = stabilna wersja; etapy przez gałęzie `feature/*` / `fix/*` i PR; bez force push.
 - Decyzje: Excel read-only; lokalny dry-run; brak modelu/realnej poczty w P00; Microsoft 365 tylko hipoteza do potwierdzenia; brak autonomicznych odpowiedzi klientom; **Python 3.12 oficjalną wersją projektu (kod zgodny z 3.11+)**; zależności instalowane z `requirements.lock.txt` (`--require-hashes`).
 - Otwarte: rzeczywiste formaty plików, dostawca poczty, licencje, role i odpowiedzialność, polityka AI/RODO, sposób hostowania.
 - Przed kolejną zmianą: sprawdź git status, uruchom testy bazowe, odczytaj spec wskazaną przez TASKS.md.
@@ -9,6 +11,13 @@
 Po każdym etapie dopisz: datę, ID, zmienione pliki, decyzje, komendy i rzeczywiste wyniki testów, ograniczenia, kolejny krok. Nie wpisuj niezweryfikowanych sukcesów.
 
 ## Dziennik
+
+### 2026-11-28 — P00.1 (poprawki audytu)
+- Zmienione pliki: `project_flow/core.py` (odrzucanie aktywnej zawartości i danych zewnętrznych bez rozróżniania wielkości liter, dokładny kod projektu), `tests/test_core.py` (UTF-8, +29 testów), `pytest.ini` (nowy), `docs/EXCEL.md` (D1–D3), `.claude/settings.json`, `.github/workflows/tests.yml` (tryb EncodingWarning), `STATUS.md`, `VERIFY.md`.
+- Decyzje: nowe kody `EXTERNAL_DATA` (linki, połączenia, Power Query, model danych) obok `ACTIVE_CONTENT`; obsługa takich źródeł tylko przez przyszły kontrolowany adapter.
+- Komendy i wyniki: przed poprawką 11 failed / 39 passed (F2, F3, D3); po: `python -m pytest -q` → 50 passed; `python -X warn_default_encoding -m pytest -q` → 50 passed; demo en/pl/unknown identyczne z oczekiwanymi.
+- Ograniczenia: reguły Claude Code to zabezpieczenie pomocnicze (bez sandboxa na Windows); Power Query wykrywane po częściach pakietu, nie po pełnej analizie OPC.
+- Następny krok: P01.
 
 ### 2026-11-28 — ETAP 0 (inicjalizacja środowiska + audyt P00)
 - Środowisko: Python 3.12.10 (python.org, instalacja per-user, bez zmian PATH i launchera; podpis PSF Valid, SHA256 = digest z sigstore). Python 3.15.0 pozostawiony. `.venv` na 3.12.10 (zweryfikowane `sys.version`, `sys.base_prefix`).
