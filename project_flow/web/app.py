@@ -27,7 +27,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .. import reports
 from ..store import connect as connect_data
-from .. import connect, control
+from .. import automate, connect, control
 from . import auth, data
 from .i18n import column, dept_tone, initials, t, tone
 
@@ -154,6 +154,7 @@ def create_app(cfg: WebConfig) -> FastAPI:
 
     @app.exception_handler(control.ControlError)
     @app.exception_handler(connect.ConnectError)
+    @app.exception_handler(automate.AutomateError)
     async def control_error(request: Request, exc: Exception):
         return render(request, 'error.html', {'title': 'Nie można wykonać operacji', 'message': str(exc)}, 400)
 
