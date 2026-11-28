@@ -13,7 +13,7 @@ from __future__ import annotations
 import sqlite3
 from datetime import date
 
-from .store import current_activations, raw_state_at
+from .store import app_decisions, current_activations, raw_state_at
 from .workflow import derive
 
 
@@ -48,7 +48,7 @@ def project_state(conn: sqlite3.Connection, entry: dict, moment: str, today: dat
         got = raw_state_at(conn, pid, entry['workbook'], moment)
         if got:
             loaded = True
-            raw, stale = dict(got[0]), got[1]
+            raw, stale = dict(got[0]), set(got[1])
             origin = {k: entry['workbook'] for k in raw}
             used.append({'source_id': entry['workbook'], 'snapshot_id': activations.get(entry['workbook'], (None, None))[1]})
     sources, conflicts = [], []
@@ -67,6 +67,9 @@ def project_state(conn: sqlite3.Connection, entry: dict, moment: str, today: dat
                     conflicts.append({'entity': f'{k[0]} {k[1]}', 'kept_from': origin[k], 'ignored_from': sid})
                 continue
             raw[k], origin[k] = fields, sid
+    applied = apply_decisions(raw, app_decisions(conn, pid, moment), stale)
+    if applied:
+        used.append({'source_id': 'app-decisions', 'cases': applied})
     if primary['status'] != 'AVAILABLE':
         status = primary['status'] if primary['status'] in ('STALE', 'UNAVAILABLE', 'NOT_INGESTED') else 'UNAVAILABLE'
     else:
@@ -74,3 +77,28 @@ def project_state(conn: sqlite3.Connection, entry: dict, moment: str, today: dat
     state = derive(raw, stale) if loaded else None
     return {'project_id': pid, 'status': status, 'primary': primary, 'sources': sources, 'raw': raw, 'state': state,
             'origin': origin, 'conflicts': conflicts, 'used': used}
+
+
+def apply_decisions(raw: dict, decisions: list[dict], stale: set[str]) -> list[str]:
+    """P05 / B5: handoff decisions taken in the application overlay the workbook decisions — never the workbook itself.
+    Precedence: a decision applies only to the handoff's CURRENT binding (document, approved revision, sender,
+    receiver); for the same binding the newest decision wins (a workbook date covers its whole day, so on the same day
+    the timestamped application decision wins). A changed revision, sender or receiver needs a new decision."""
+    applied = []
+    for d in decisions:  # oldest first: the newest applicable decision ends up in effect
+        k = ('Handoff', d['handoff_id'])
+        h = raw.get(k)
+        if not h:
+            continue
+        doc = raw.get(('Document', h.get('doc_id', '')), {})
+        revision = doc.get('revision', '') if h.get('doc_id') and doc.get('status') == 'APPROVED' else ''
+        if (d['doc_id'], d['revision'], d['from_department'], d['to_department']) !=                 (h.get('doc_id', ''), revision, h.get('from_department', ''), h.get('to_department', '')):
+            continue
+        workbook_applies = bool(h.get('decision')) and h.get('decision_revision', '') == revision and k[1] not in stale             and not h.get('decision_source', '').startswith('APP:')
+        if workbook_applies and h.get('decided_at', '')[:10] > d['decided_at'][:10]:
+            continue
+        raw[k] = {**h, 'decision': d['decision'], 'decision_revision': revision, 'decided_at': d['decided_at'],
+                  'decision_source': f"APP:{d['case_key']}"}
+        stale.discard(k[1])
+        applied.append(d['case_key'])
+    return applied

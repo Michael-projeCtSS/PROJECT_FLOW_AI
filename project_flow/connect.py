@@ -18,7 +18,7 @@ from typing import Any
 
 from . import control, model, reports
 from .core import MAX_FILE, InputError, Snapshot, day, safe_workbook
-from .store import raw_state_at, record_consolidated, record_source, record_source_failure, utc_stamp
+from .store import has_app_decisions, raw_state_at, record_consolidated, record_source, record_source_failure, utc_stamp
 from .workflow import derive
 
 KIND_BY_TYPE = {'Documents': 'Document', 'Materials': 'Material', 'Dependencies': 'Dependency', 'Handoffs': 'Handoff',
@@ -512,15 +512,16 @@ def consolidated_state(conn_data, entry: dict, moment: str, usable: set[str] | N
     return ps['state'], [{**s, 'available': s['usable']} for s in ps['sources']], ps['conflicts']
 
 
-def detect_consolidated(conn_data, entry: dict | None, now: datetime) -> list[str]:
-    """C09: readiness/risk changes caused by several sources together, only on a complete (FULL) model."""
-    if not entry or not entry.get('extra_sources'):
+def detect_consolidated(conn_data, entry: dict | None, now: datetime, force: bool = False) -> list[str]:
+    """C09 + P05: readiness and handoff-state changes of the consolidated model (several sources and/or application
+    decisions), only on a complete (FULL) model. `force` establishes the baseline of a single-source project before
+    its first application decision."""
+    if not entry or not (force or entry.get('extra_sources') or has_app_decisions(conn_data, entry['project_id'])):
         return []
     ps = project_state(conn_data, entry, utc_stamp(now))
     if ps['status'] != 'FULL' or ps['state'] is None:
         return []
-    readiness = {k: f['readiness'] for (kind, k), f in ps['state'].items() if kind == 'Readiness'}
-    return record_consolidated(conn_data, entry['project_id'], readiness, ps['state'], {'sources': ps['used']},
+    return record_consolidated(conn_data, entry['project_id'], ps['state'], ps['state'], {'sources': ps['used']},
                                entry.get('workflow'), now)
 
 

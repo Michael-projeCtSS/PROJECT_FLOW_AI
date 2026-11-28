@@ -270,6 +270,8 @@ def install(app, cfg, dbs, user_of, render) -> None:
     install_connect(app, cfg, dbs, user_of, render, read_form, one, admin_of)
     from .automate_views import install as install_automate
     install_automate(app, cfg, dbs, user_of, render, read_form, one, admin_of)
+    from .approvals_views import install as install_approvals
+    install_approvals(app, cfg, dbs, user_of, render, read_form, one)
 
     # --- own password ---
 

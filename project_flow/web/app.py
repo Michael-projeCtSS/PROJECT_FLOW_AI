@@ -27,7 +27,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .. import reports
 from ..store import connect as connect_data
-from .. import automate, connect, control
+from .. import approvals, automate, connect, control
 from . import auth, data
 from .i18n import column, dept_tone, initials, t, tone
 
@@ -155,6 +155,7 @@ def create_app(cfg: WebConfig) -> FastAPI:
     @app.exception_handler(control.ControlError)
     @app.exception_handler(connect.ConnectError)
     @app.exception_handler(automate.AutomateError)
+    @app.exception_handler(approvals.ApprovalError)
     async def control_error(request: Request, exc: Exception):
         return render(request, 'error.html', {'title': 'Nie można wykonać operacji', 'message': str(exc)}, 400)
 
@@ -381,14 +382,6 @@ def create_app(cfg: WebConfig) -> FastAPI:
         return render(request, 'future.html', {'active': 'mail', 'title': 'Centrum korespondencji', 'stage': 'P06–P08',
                                                'text': 'Obsługa skrzynki projektowej, szkice odpowiedzi i triage wiadomości. '
                                                        'Wymaga akceptacji IT i osobnego etapu wdrożenia.'})
-
-    @app.get('/approvals')
-    def approvals(request: Request):
-        with dbs() as (_, aconn):
-            user_of(request, aconn)
-        return render(request, 'future.html', {'active': 'approvals', 'title': 'Zatwierdzenia', 'stage': 'P05',
-                                               'text': 'Cykl akceptacji szkiców: przegląd, zatwierdzenie lub odrzucenie, '
-                                                       'blokada po zmianie treści, odbiorcy lub danych źródłowych.'})
 
     from .admin import install as install_admin
     install_admin(app, cfg, dbs, user_of, render)
