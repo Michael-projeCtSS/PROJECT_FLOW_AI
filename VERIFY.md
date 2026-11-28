@@ -1,5 +1,12 @@
 # Raport weryfikacyjny
 
+## 2026-11-28 — Sprint 02 / A5: granice walidacji pakietu XLSX (PR #1)
+
+Audyt: walidacja oparta wyłącznie na nazwach części była niewystarczająca. Testy reprodukujące (przed poprawką 12 failed): zawartość aktywna zadeklarowana tylko typem zawartości pod niewinną nazwą (`xl/custom.bin` + `application/vnd.ms-office.vbaProject`), główny skoroszyt `macroEnabled`/`template`, typ `connections+xml` pod inną nazwą, relacja `TargetMode="External"` dowolnego typu oraz `oleObject`, DOCTYPE i niepoprawny XML w `.rels`, nazwy `../`, `//`, `:` oraz duplikaty różniące się wielkością liter.
+
+Poprawka (`core.reject_active_or_external`): kontrola nazw (ścieżki, separatory, szyfrowanie, duplikaty bez rozróżniania wielkości liter) → `INVALID_PACKAGE`; `[Content_Types].xml` wymagany, typy aktywne → `ACTIVE_CONTENT`, zewnętrzne → `EXTERNAL_DATA`, główny typ musi być `spreadsheetml.sheet.main+xml`; wszystkie `.rels`: typy aktywne/zewnętrzne (porównanie ostatniego segmentu URI) oraz każda relacja `External` poza hyperlinkiem → odrzucenie; DTD/encje w metadanych → `INVALID_PACKAGE`. Wynik: `python -X warn_default_encoding -m pytest -q` → **63 passed**; demo bez zmian.
+
+Ograniczenie: deny-lista nad metadanymi pakietu, nie dowód bezpieczeństwa parsera openpyxl ani pełna walidacja OPC/schematów XML. Hyperlinki zewnętrzne są dozwolone (nie pobierają danych).
 ## 2026-11-28 — P01: SQLite, snapshoty, idempotencja
 
 Środowisko: Python 3.12.10, SQLite 3.49.1 (lokalnie); CI: ubuntu-latest, Python 3.12 (setup-python).

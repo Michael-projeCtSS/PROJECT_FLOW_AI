@@ -173,3 +173,53 @@ def test_read_only():
     p = ROOT / 'projects/DEMO-A.xlsx'; before = p.read_bytes()
     process(ROOT, mail(), TODAY)
     assert p.read_bytes() == before
+
+
+def rewrite_part(root, name, transform):
+    path = root / 'projects/DEMO-A.xlsx'
+    with zipfile.ZipFile(path) as src:
+        items = [(i.filename, src.read(i)) for i in src.infolist()]
+    with zipfile.ZipFile(path, 'w', zipfile.ZIP_DEFLATED) as dst:
+        for filename, data in items:
+            dst.writestr(filename, transform(data) if filename == name else data)
+
+
+CT, RELS = '[Content_Types].xml', 'xl/worksheets/_rels/sheet1.xml.rels'
+MAIN = b'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml'
+
+
+def rel(type_, target='file:///C:/x.xlsx'):
+    return lambda d: d.replace(b'</Relationships>', b'<Relationship Id="rX9" Type="' + type_ + b'" Target="'
+                               + target.encode() + b'" TargetMode="External"/></Relationships>')
+
+
+@pytest.mark.parametrize('name,transform,extra,reason', [
+    (CT, lambda d: d.replace(b'</Types>', b'<Override PartName="/xl/custom.bin" ContentType="application/vnd.ms-office.vbaProject"/></Types>'),
+     ('xl/custom.bin', b'x'), 'ACTIVE_CONTENT'),
+    (CT, lambda d: d.replace(MAIN, b'application/vnd.ms-excel.sheet.macroEnabled.main+xml'), None, 'ACTIVE_CONTENT'),
+    (CT, lambda d: d.replace(MAIN, b'application/vnd.openxmlformats-officedocument.spreadsheetml.template.main+xml'), None, 'INVALID_PACKAGE'),
+    (CT, lambda d: d.replace(b'</Types>', b'<Override PartName="/xl/x.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.connections+xml"/></Types>'),
+     None, 'EXTERNAL_DATA'),
+    (RELS, rel(b'http://example.com/custom'), None, 'EXTERNAL_DATA'),
+    (RELS, rel(b'http://schemas.openxmlformats.org/officeDocument/2006/relationships/oleObject'), None, 'ACTIVE_CONTENT'),
+    (RELS, lambda d: d.replace(b'?>', b'?><!DOCTYPE Relationships>', 1), None, 'INVALID_PACKAGE'),
+    (RELS, lambda d: b'<not-xml', None, 'INVALID_PACKAGE'),
+])
+def test_package_metadata_rejected_regardless_of_part_names(copy_root, name, transform, extra, reason):
+    rewrite_part(copy_root, name, transform)
+    if extra:
+        add_part(copy_root, *extra)
+    r = process(copy_root, mail(), TODAY)
+    assert r['decision'] == 'MANUAL_REVIEW' and r['reason'] == reason and not r['evidence']
+
+
+def test_external_hyperlink_relationship_allowed(copy_root):
+    rewrite_part(copy_root, RELS, rel(b'http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink',
+                                      'https://example.com/doc'))
+    assert process(copy_root, mail(), TODAY)['decision'] == 'DRAFT_REVIEW'
+
+
+@pytest.mark.parametrize('name', ['../evil.xml', 'xl/WORKSHEETS/sheet1.xml', 'xl//double.xml', 'xl/a:b.xml'])
+def test_unusual_or_ambiguous_part_names_rejected(copy_root, name):
+    add_part(copy_root, name, b'<x/>')
+    assert process(copy_root, mail(), TODAY)['reason'] == 'INVALID_PACKAGE'
