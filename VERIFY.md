@@ -1,5 +1,17 @@
 # Raport weryfikacyjny
 
+## 2026-11-28 — Sprint 03 / P03: raportowanie i kontrola projektu (PR #4)
+
+Testy przed implementacją (23 w `tests/test_reports.py`): strefa Europe/Warsaw (zima, lato, oba przełączenia czasu, przejście doby), zegar bez strefy odrzucony, klasy dat; raport dzienny (opóźnione C-WH-01, dzisiaj C-PU-01, bez terminu C-PM-01, zagrożone zależności, niepotwierdzone przekazania H-01/H-02, nowe rewizje B i C, brak materiału M-01, decyzja CH-01); źródło nieaktualne (walidacja z wczoraj → STALE) i niedostępne (→ UNAVAILABLE) — wszystkie sekcje UNKNOWN; progi eskalacji konfigurowalne i walidowane; raporty działów (Automatyka, Elektryka, Zaopatrzenie, nieznana rola odrzucona), zmiany terminu i właściciela; raport tygodniowy; analityka z danymi i bez (UNKNOWN, brak procentów); raport zewnętrzny tylko z zatwierdzonych i aktualnych danych publicznych; renderery Markdown/HTML (escapowanie `<script>`, brak linków, UNKNOWN); CLI.
+
+**Wyniki:** `python -X warn_default_encoding -m pytest -q` → **166 passed** (dwukrotnie). Przykłady w `docs/examples/` (raport dzienny kierownika MD/HTML, raport automatyka, raport zakupów, raport tygodniowy, analityka) — regeneracja bez różnic (sprawdzane też w CI).
+
+**Ograniczenia:** dni kalendarzowe (bez kalendarza dni roboczych); reguła czasu letniego UE zakodowana (zmiana prawa wymaga aktualizacji); brak harmonogramu i wysyłki (P09); raport zewnętrzny to dane do przeglądu, nie wiadomość; czas blokady znany tylko dla blokad zaobserwowanych po baseline.
+
+## 2026-11-28 — Sprint 03 / P02 flake (PR #3)
+
+`test_revert_to_previous_version_reports_the_reverse_change` padał sporadycznie (NEW zamiast REACTIVATED): openpyxl zapisuje bieżący czas w ZIP i `docProps/core.xml`. Test reprodukujący `test_demo_workbook_bytes_are_deterministic` (czerwony przed poprawką); demo zapisuje stałe znaczniki czasu. P02: 3× 143 passed.
+
 ## 2026-11-28 — Sprint 03 / P02.1: workflow hardening (PR #3)
 
 | ID | Znalezisko | Test reprodukujący (przed poprawką) | Poprawka |
