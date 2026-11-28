@@ -1,0 +1,56 @@
+{% extends 'base.html' %}{% from '_ui.html' import icon, badge, empty, page_head %}
+{% block title %}Źródła · {{ project.project_id }}{% endblock %}
+{% block content %}
+{% call page_head('Źródła danych · ' ~ project.project_id, (('Administracja', '/admin'), ('Źródła danych', '/admin/sources'), (project.project_id, '')), 'Każde źródło jest wczytywane osobno: awaria jednego nie zatrzymuje pozostałych, a jego starsze dane nie są pokazywane jako aktualne.') %}
+  <form method="post" action="/admin/projects/{{ project.project_id }}/refresh"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn btn-primary" type="submit">{{ icon('clock', 'i-sm') }}Odśwież źródła monitorowane</button></form>
+  <a class="btn" href="/p/{{ project.project_id }}/cards">Karty urządzeń</a>
+{% endcall %}
+{% if message %}<div class="banner info" role="status">{{ icon('check') }}<div><strong>{{ message }}</strong></div></div>{% endif %}
+{% if error %}<div class="banner danger" role="alert">{{ icon('alert') }}<div><strong>{{ error }}</strong></div></div>{% endif %}
+<section class="card">
+  <div class="card-head"><h2>{{ icon('database') }}Źródła projektu</h2></div>
+  <div class="table-wrap"><table class="table"><thead><tr><th>Źródło</th><th>Typ</th><th>Właściciel</th><th>Plik monitorowany</th><th>Priorytet</th><th>Mapowanie</th><th>Stan</th><th></th></tr></thead>
+    <tbody>{% for s in rows %}<tr><td><div class="cell-title"><strong>{{ s.name }}</strong><span>{{ s.source_id }}</span></div></td><td>{{ s.type }}{% if s.is_primary %} <span class="badge info plain">główne</span>{% endif %}</td>
+      <td>{{ s.owner or '—' }}</td><td>{% if s.path %}<code>{{ s.path }}</code>{% else %}<span class="faint">tylko import pliku</span>{% endif %}</td><td>{{ '—' if s.is_primary else s.priority }}</td>
+      <td>{% if s.is_primary %}kontrakt P00/P02{% elif s.config %}v{{ s.mapping_version }}{% else %}<span class="badge warn">brak</span>{% endif %}</td>
+      <td>{% if not s.active %}<span class="badge neutral">wyłączone</span>{% else %}{{ badge(s.status) }}{% if s.error_code %}<div class="faint">{{ s.error_code }}</div>{% endif %}{% endif %}</td>
+      <td class="u-right"><a class="btn" href="/admin/sources/{{ s.source_id|urlencode }}">Szczegóły</a></td></tr>{% endfor %}</tbody></table></div>
+</section>
+<div class="grid grid-2">
+  <form class="card" method="post" action="/admin/sources">
+    <div class="card-head"><h2>{{ icon('file') }}Dodaj źródło</h2></div>
+    <div class="card-body grid">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="project_id" value="{{ project.project_id }}">
+      <div class="field"><label for="s-type">Typ danych</label><select class="input" id="s-type" name="type" required>{% for t in types %}<option value="{{ t }}">{{ t }}</option>{% endfor %}</select></div>
+      <div class="field"><label for="s-name">Nazwa</label><input class="input" id="s-name" name="name" required maxlength="80" placeholder="np. Lista I/O szafy S1"></div>
+      <div class="field"><label for="s-owner">Dział właściciela (domyślny dział rekordów)</label><select class="input" id="s-owner" name="owner"><option value="">— brak —</option>{% for d in departments %}<option value="{{ d.name }}">{{ d.name }}</option>{% endfor %}</select></div>
+      <div class="field"><label for="s-path">Plik monitorowany (opcjonalnie)</label><input class="input" id="s-path" name="path" placeholder="projects/{{ project.project_id }}/lista-io.xlsx"><span class="faint">Puste = tylko import przesłanego pliku.</span></div>
+      <div class="field"><label for="s-priority">Priorytet konsolidacji (1–999, niższy wygrywa)</label><input class="input" id="s-priority" name="priority" type="number" min="1" max="999" value="100"></div>
+      <div class="actions"><button class="btn btn-primary" type="submit">Dodaj źródło</button></div>
+    </div>
+  </form>
+  <section class="card">
+    <div class="card-head"><h2>{{ icon('flow') }}Relacje między źródłami</h2></div>
+    {% if relations %}<ul class="list">{% for r in relations %}<li><div class="grow"><div class="title">{{ r.name }} <span class="badge info plain">{{ r.cardinality }}</span>{% if not r.active %} <span class="badge neutral">nieaktywna</span>{% endif %}</div>
+      <div class="sub">{{ r.from_source }}.{{ r.from_field }} → {{ r.to_source }}.{{ r.to_field }}</div></div>
+      <form method="post" action="/admin/projects/{{ project.project_id }}/relations"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="relation_id" value="{{ r.id }}"><input type="hidden" name="active" value="{{ '0' if r.active else '1' }}"><button class="btn" type="submit">{{ 'Wyłącz' if r.active else 'Włącz' }}</button></form></li>{% endfor %}</ul>
+    {% else %}{{ empty('Brak relacji', 'Rekordy różnych źródeł łączą się wyłącznie przez jawnie zdefiniowane relacje.', 'flow') }}{% endif %}
+    {% set mapped = rows|selectattr('config')|list %}
+    {% if mapped|length >= 2 %}
+    <form class="card-body grid" method="post" action="/admin/projects/{{ project.project_id }}/relations">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <div class="field"><label for="r-name">Nazwa relacji</label><input class="input" id="r-name" name="name" required maxlength="80" placeholder="np. Urządzenie → sygnały I/O"></div>
+      <div class="grid grid-2">
+        <div class="field"><label for="r-from">Z (rekord nadrzędny)</label><select class="input" id="r-from" name="from_source">{% for s in mapped %}<option value="{{ s.source_id }}">{{ s.name }}</option>{% endfor %}</select></div>
+        <div class="field"><label for="r-from-field">Pole</label><input class="input" id="r-from-field" name="from_field" required placeholder="tag"></div>
+        <div class="field"><label for="r-to">Do (rekordy powiązane)</label><select class="input" id="r-to" name="to_source">{% for s in mapped %}<option value="{{ s.source_id }}" {% if loop.index == 2 %}selected{% endif %}>{{ s.name }}</option>{% endfor %}</select></div>
+        <div class="field"><label for="r-to-field">Pole</label><input class="input" id="r-to-field" name="to_field" required placeholder="device"></div>
+      </div>
+      <div class="field"><label for="r-card">Krotność</label><select class="input" id="r-card" name="cardinality"><option value="1:N">1:N (jeden do wielu)</option><option value="1:1">1:1 (jeden do jednego)</option></select></div>
+      <p class="faint">Dostępne pola: {% for s in mapped %}<strong>{{ s.name }}</strong>: {{ s.config.columns.values()|map(attribute='field')|join(', ') }}{% if not loop.last %}; {% endif %}{% endfor %}</p>
+      <div class="actions"><button class="btn btn-primary" type="submit">Dodaj relację</button></div>
+    </form>
+    {% else %}<p class="card-body faint">Relację można dodać, gdy co najmniej dwa źródła dodatkowe mają zatwierdzone mapowanie.</p>{% endif %}
+  </section>
+</div>
+{% endblock %}

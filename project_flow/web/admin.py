@@ -10,7 +10,7 @@ from urllib.parse import parse_qs, quote
 from fastapi import Request
 from fastapi.responses import RedirectResponse
 
-from .. import control, reports
+from .. import connect, control, reports
 from ..workflow import ROLES
 from . import auth, data
 
@@ -51,7 +51,7 @@ def install(app, cfg, dbs, user_of, render) -> None:
             for p in projects:
                 for s in p['sources']:
                     status = ({'status': 'ARCHIVED', 'last_valid_as_of': None, 'error_code': None} if p['status'] == 'ARCHIVED'
-                              else reports.source_status(dconn, p['project_id'], s['path'], today, 0, stamp))
+                              else reports.source_status(dconn, p['project_id'], connect.engine_id(s), today, 0, stamp))
                     sources.append({**s, 'project_status': p['status'], **{k: status[k] for k in ('status', 'last_valid_as_of', 'error_code')}})
             failures = [dict(zip(('project_id', 'source_id', 'checked_at', 'error_code'), r)) for r in dconn.execute(
                 "SELECT project_id, source_id, checked_at, error_code FROM source_checks WHERE outcome = 'FAILED' "
@@ -265,6 +265,9 @@ def install(app, cfg, dbs, user_of, render) -> None:
         return page(request, 'org_dashboard.html', {'active': 'organization', 'rows': rows, 'meta': meta, 'totals': totals,
                                                     'complete': len(available) == len(rows),
                                                     'active_projects': sum(1 for r in rows if meta.get(r['project_id'], {}).get('status', 'ACTIVE') == 'ACTIVE')})
+
+    from .connect_views import install as install_connect
+    install_connect(app, cfg, dbs, user_of, render, read_form, one, admin_of)
 
     # --- own password ---
 

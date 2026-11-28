@@ -27,7 +27,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .. import reports
 from ..store import connect as connect_data
-from .. import control
+from .. import connect, control
 from . import auth, data
 from .i18n import column, dept_tone, initials, t, tone
 
@@ -36,7 +36,7 @@ SESSION_COOKIE, LOGIN_COOKIE = 'pf_session', 'pf_login_csrf'
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; "
        "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'")
 NAV = (('dashboard', 'Pulpit', 'home'), ('project', 'Projekt', 'folder'), ('my-tasks', 'Moje zadania', 'check'),
-       ('flow', 'Przepływ informacji', 'flow'), ('documents', 'Dokumentacja', 'file'),
+       ('flow', 'Przepływ informacji', 'flow'), ('documents', 'Dokumentacja', 'file'), ('cards', 'Karty urządzeń', 'package'),
        ('notifications', 'Powiadomienia', 'bell'), ('reports', 'Raporty', 'chart'), ('history', 'Historia', 'clock'))
 WEEKDAYS = ('poniedziałek', 'wtorek', 'środa', 'czwartek', 'piątek', 'sobota', 'niedziela')
 MONTHS = ('stycznia', 'lutego', 'marca', 'kwietnia', 'maja', 'czerwca', 'lipca', 'sierpnia', 'września',
@@ -51,6 +51,7 @@ class WebConfig:
     clock: Callable[[], datetime] = field(default=lambda: datetime.now(timezone.utc))  # business time (frozen in demo)
     security_clock: Callable[[], datetime] = field(default=lambda: datetime.now(timezone.utc))  # sessions: always real
     max_body: int = 64 * 1024  # bytes per form request (imports get their own limits)
+    max_upload: int = 5 * 1024 * 1024 + 64 * 1024  # import wizard file upload (5 MB workbook + form overhead)
     secure_cookies: bool = False   # set True behind TLS
     allowed_hosts: tuple[str, ...] = ('127.0.0.1', 'localhost')
     session_hours: int = 8
@@ -83,7 +84,8 @@ def create_app(cfg: WebConfig) -> FastAPI:
     @app.middleware('http')
     async def security_headers(request: Request, call_next):
         length = request.headers.get('content-length', '')
-        if request.method in ('POST', 'PUT', 'PATCH', 'DELETE') and (not length.isdigit() or int(length) > cfg.max_body):
+        limit = cfg.max_upload if request.url.path.endswith('/import/upload') else cfg.max_body
+        if request.method in ('POST', 'PUT', 'PATCH', 'DELETE') and (not length.isdigit() or int(length) > limit):
             response = HTMLResponse('Żądanie jest zbyt duże lub nie ma określonej długości.', status_code=413 if length else 411)
         else:
             response = await call_next(request)
@@ -151,7 +153,8 @@ def create_app(cfg: WebConfig) -> FastAPI:
         return RedirectResponse('/account/password', status_code=303)
 
     @app.exception_handler(control.ControlError)
-    async def control_error(request: Request, exc: control.ControlError):
+    @app.exception_handler(connect.ConnectError)
+    async def control_error(request: Request, exc: Exception):
         return render(request, 'error.html', {'title': 'Nie można wykonać operacji', 'message': str(exc)}, 400)
 
     @app.exception_handler(data.RegistryError)

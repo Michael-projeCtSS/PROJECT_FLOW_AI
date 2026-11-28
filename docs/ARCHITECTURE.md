@@ -64,3 +64,7 @@ Use parameterized SQL, migrations and explicit transaction. Store checks even if
 - **Uprawnienia:** zarządzanie tylko dla roli systemowej ADMIN (sprawdzane w backendzie, odmowy audytowane); administrator techniczny nie dostaje treści projektów; role i przypisania czytane przy każdym żądaniu (zmiany działają w otwartych sesjach); dezaktywacja i reset hasła kończą sesje; ostatni aktywny administrator chroniony; konta nie są usuwane; hasła tymczasowe jednorazowo w odpowiedzi, wymuszona zmiana przy logowaniu; audyt bez haseł, hashy i tokenów.
 - **Pulpit organizacji:** agregacja tylko projektów, którymi użytkownik kieruje; projekty bez aktualnych danych oznaczone „brak danych” i wyłączone z sum.
 
+## Connect (Sprint 05) — `project_flow/connect.py`, `project_flow/web/connect_views.py`
+- Źródła dodatkowe projektu (migracja kontrolna v3: priorytet, `mapping_templates`, `source_relations`, `import_previews`) są zwykłymi źródłami silnika: zmapowane wiersze → encje (`Document`, `Material`, `Equipment`, `IOPoint`, `Commissioning`…, magazyn danych v5) w snapshocie źródła; zdarzenia `RECORD_ADDED/REMOVED/CHANGED` dla typów bez reguł dziedzinowych.
+- Widoki projektu czytają stan skonsolidowany (`connect.consolidated_state`): źródło główne + dostępne i aktualne źródła dodatkowe według priorytetu; routing powiadomień korzysta z kontekstu innych źródeł (`store.record_source(..., context)`), wykrywanie zmian — tylko ze źródła importowanego. Szczegóły i kryteria: `docs/CONNECT.md`.
+

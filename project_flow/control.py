@@ -309,10 +309,10 @@ def projects(conn: sqlite3.Connection, include_archived: bool = True) -> list[di
 
 def sources(conn: sqlite3.Connection, project_id: str | None = None) -> list[dict]:
     rows = conn.execute('SELECT s.source_id, s.project_id, s.name, s.type, d.name, s.path, s.mapping_version, s.is_primary, '
-                        's.active, s.config_json FROM data_sources s LEFT JOIN departments d ON d.id = s.owner_department_id'
+                        's.active, s.config_json, s.priority FROM data_sources s LEFT JOIN departments d ON d.id = s.owner_department_id'
                         + (' WHERE s.project_id = ?' if project_id else '') + ' ORDER BY s.project_id, s.source_id',
                         (project_id,) if project_id else ()).fetchall()
-    keys = ('source_id', 'project_id', 'name', 'type', 'owner', 'path', 'mapping_version', 'is_primary', 'active', 'config')
+    keys = ('source_id', 'project_id', 'name', 'type', 'owner', 'path', 'mapping_version', 'is_primary', 'active', 'config', 'priority')
     return [{**dict(zip(keys, r)), 'is_primary': bool(r[7]), 'active': bool(r[8]), 'config': json.loads(r[9])} for r in rows]
 
 
@@ -403,6 +403,10 @@ def registry(conn: sqlite3.Connection) -> list[dict]:
         if primary is None:
             continue
         entry = {'project_id': pid, 'workbook': primary[0], 'authorized_senders': json.loads(senders)}
+        extra = conn.execute('SELECT source_id, type, priority, name FROM data_sources WHERE project_id = ? AND is_primary = 0 '
+                             'AND active = 1 ORDER BY priority, source_id', (pid,)).fetchall()
+        if extra:
+            entry['extra_sources'] = [{'source_id': s, 'type': t, 'priority': p, 'name': n} for s, t, p, n in extra]
         workflow = json.loads(wf)
         if workflow:
             entry['workflow'] = workflow

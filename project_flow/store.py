@@ -229,7 +229,26 @@ CREATE TABLE handoff_bindings (
 ) STRICT;
 """ + _append_only('handoff_bindings')
 
-MIGRATIONS: tuple[str, ...] = (SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4)
+# v5 (Sprint 05 Connect): mapped record kinds from additional sources (Equipment, IO list points, commissioning).
+SCHEMA_V5 = """
+CREATE TABLE entities_v5 (
+  snapshot_id INTEGER NOT NULL,
+  project_id TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('Document', 'Dependency', 'Handoff', 'Material', 'Change', 'Equipment', 'IOPoint',
+                                     'Commissioning')),
+  entity_key TEXT NOT NULL,
+  row_index INTEGER NOT NULL CHECK (row_index >= 2),
+  field TEXT NOT NULL,
+  value TEXT NOT NULL,
+  PRIMARY KEY (snapshot_id, kind, entity_key, field),
+  FOREIGN KEY (snapshot_id, project_id) REFERENCES snapshots(id, project_id) ON DELETE CASCADE
+) STRICT;
+INSERT INTO entities_v5 SELECT * FROM entities;
+DROP TABLE entities;
+ALTER TABLE entities_v5 RENAME TO entities;
+""" + _append_only('entities')
+
+MIGRATIONS: tuple[str, ...] = (SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5)
 
 
 def key(*parts: Any) -> str:
@@ -464,7 +483,7 @@ def _latest_outcome(conn: sqlite3.Connection, project_id: str, source_id: str) -
 
 
 def _record_snapshot(conn: sqlite3.Connection, snapshot: Snapshot, as_of: date, stamp: str,
-                     workflow: dict | None = None) -> dict:
+                     workflow: dict | None = None, context: State | None = None) -> dict:
     ident = (snapshot.project_id, snapshot.source_id)
     last = conn.execute('SELECT snapshot_id FROM snapshot_activations WHERE project_id = ? AND source_id = ? '
                         'ORDER BY id DESC LIMIT 1', ident).fetchone()
@@ -495,7 +514,8 @@ def _record_snapshot(conn: sqlite3.Connection, snapshot: Snapshot, as_of: date, 
                                      'activated_at) VALUES (?, ?, ?, ?, ?)', (*ident, snapshot_id, check_id, stamp)).lastrowid
         _event(conn, snapshot.project_id, 'SNAPSHOT_ACTIVATED', key('activation', activation_id), stamp,
                {'source_id': snapshot.source_id, 'snapshot_id': snapshot_id, 'check_id': check_id})
-        _after_activation(conn, snapshot.project_id, last[0] if last else None, snapshot_id, activation_id, workflow, stamp)
+        _after_activation(conn, snapshot.project_id, last[0] if last else None, snapshot_id, activation_id, workflow, stamp,
+                          context or {})
     return {'outcome': outcome, 'snapshot_id': snapshot_id, 'activated': activated, 'recovered': recovered}
 
 
@@ -544,7 +564,7 @@ def _state(conn: sqlite3.Connection, snapshot_id: int) -> State:
 
 
 def _after_activation(conn, project_id: str, prev_id: int | None, snapshot_id: int, activation_id: int,
-                      workflow: dict | None, stamp: str) -> None:
+                      workflow: dict | None, stamp: str, context: State | None = None) -> None:
     """P02 change detection for an activation. First import (or a contract version change) is a baseline:
     one BASELINE_CREATED event instead of a flood of 'added' notifications."""
     schema = dict(conn.execute('SELECT id, schema_version FROM snapshots WHERE id IN (?, ?)', (prev_id or -1, snapshot_id)))
@@ -561,7 +581,10 @@ def _after_activation(conn, project_id: str, prev_id: int | None, snapshot_id: i
         prev = derive(_state(conn, prev_id), _stale_at(conn, prev_activation))
         events = detect(prev, new)
     sha = conn.execute('SELECT sha256 FROM snapshots WHERE id = ?', (snapshot_id,)).fetchone()[0]
-    _emit(conn, project_id, events, prev, new, workflow, stamp, ('activation', activation_id),
+    # Routing only: entities of the project's other sources resolve selectors such as 'impacted' or 'receivers'
+    # (e.g. a material ETA change reaches the department of the task in the schedule). Detection uses this source only.
+    ctx = context or {}
+    _emit(conn, project_id, events, {**ctx, **prev}, {**ctx, **new}, workflow, stamp, ('activation', activation_id),
           {'snapshot_id': snapshot_id, 'sha256': sha})
 
 
@@ -618,6 +641,47 @@ def current_state(conn: sqlite3.Connection, project_id: str, source_id: str) -> 
     activation = conn.execute('SELECT id FROM snapshot_activations WHERE project_id = ? AND source_id = ? '
                               'ORDER BY id DESC LIMIT 1', (project_id, source_id)).fetchone()
     return state_of_activation(conn, activation[0])
+
+
+def raw_state_at(conn: sqlite3.Connection, project_id: str, source_id: str, moment: str) -> tuple[State, set[str]] | None:
+    """Underived state (facts + entities) and stale-decision set of a source as known at `moment`; None when
+    the source had not been read yet or its latest read before `moment` failed (never an older snapshot)."""
+    check = conn.execute('SELECT outcome FROM source_checks WHERE project_id = ? AND source_id = ? AND checked_at <= ? '
+                         'ORDER BY id DESC LIMIT 1', (project_id, source_id, moment)).fetchone()
+    if check is None or check[0] == 'FAILED':
+        return None
+    activation = conn.execute('SELECT id, snapshot_id FROM snapshot_activations WHERE project_id = ? AND source_id = ? '
+                              'AND activated_at <= ? ORDER BY id DESC LIMIT 1', (project_id, source_id, moment)).fetchone()
+    return (_state(conn, activation[1]), _stale_at(conn, activation[0])) if activation else None
+
+
+def record_source(conn: sqlite3.Connection, snapshot: Snapshot, as_of: date, now: datetime, workflow: dict | None = None,
+                  context: State | None = None) -> dict:
+    """Record a successful read of any source (primary or mapped import) in one transaction. `context`: current
+    entities of the project's other sources, used only to resolve notification recipients."""
+    stamp = utc_stamp(now)
+    try:
+        with transaction(conn):
+            _ensure_project(conn, snapshot.project_id)
+            return _record_snapshot(conn, snapshot, as_of, stamp, workflow, context)
+    except StoreError:
+        raise
+    except Exception as exc:
+        raise StoreError('STORE_WRITE_FAILED') from exc
+
+
+def record_source_failure(conn: sqlite3.Connection, project_id: str, source_id: str, code: str, as_of: date,
+                          now: datetime, workflow: dict | None = None) -> None:
+    """Record a failed read: never deletes data, one SOURCE_UNAVAILABLE event per transition."""
+    stamp = utc_stamp(now)
+    try:
+        with transaction(conn):
+            _ensure_project(conn, project_id)
+            _record_failure(conn, project_id, source_id, code, as_of, stamp, workflow)
+    except StoreError:
+        raise
+    except Exception as exc:
+        raise StoreError('STORE_WRITE_FAILED') from exc
 
 
 def state_at(conn: sqlite3.Connection, project_id: str, source_id: str, moment: str) -> State | None:

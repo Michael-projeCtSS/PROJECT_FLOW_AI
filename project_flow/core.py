@@ -60,7 +60,7 @@ class Snapshot:
 
     @property
     def business_updated_at(self) -> str:
-        return max(r['updated_at'] for r in self.rows)
+        return max((r['updated_at'] for r in self.rows), default='')
 
     def public_facts(self) -> list[PublicFact]:
         return [PublicFact(r['task_id'], r['row'], r['public_summary'], r['public_status'],
@@ -150,18 +150,24 @@ def reject_active_or_external(archive: zipfile.ZipFile) -> None:
                 raise InputError('EXTERNAL_DATA')
 
 
+def safe_workbook(raw: bytes) -> Any:
+    """P00.1 package checks (size, decompression, metadata, active content, external data), then a read-only
+    workbook without formula evaluation or external links. Shared by every XLSX reader (primary and imports)."""
+    if len(raw) > MAX_FILE:
+        raise InputError('SOURCE_TOO_LARGE')
+    with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+        if sum(x.file_size for x in archive.infolist()) > MAX_UNPACKED:
+            raise InputError('SOURCE_TOO_LARGE')
+        reject_active_or_external(archive)
+    return load_workbook(io.BytesIO(raw), read_only=True, data_only=False, keep_links=False)
+
+
 def read_snapshot(root: Path, project: dict, as_of: date) -> Snapshot:
     path = confined(root, project['workbook'])
     try:
         with path.open('rb') as stream:
             raw = stream.read(MAX_FILE + 1)
-        if len(raw) > MAX_FILE:
-            raise InputError('SOURCE_TOO_LARGE')
-        with zipfile.ZipFile(io.BytesIO(raw)) as archive:
-            if sum(x.file_size for x in archive.infolist()) > MAX_UNPACKED:
-                raise InputError('SOURCE_TOO_LARGE')
-            reject_active_or_external(archive)
-        wb = load_workbook(io.BytesIO(raw), read_only=True, data_only=False, keep_links=False)
+        wb = safe_workbook(raw)
     except InputError:
         raise
     except Exception as exc:

@@ -24,7 +24,8 @@ EVENT_TYPES = frozenset({
     'DEPENDENCY_ADDED', 'DEPENDENCY_REMOVED', 'HANDOFF_ADDED', 'HANDOFF_REMOVED', 'HANDOFF_READY',
     'HANDOFF_ACCEPTED', 'HANDOFF_REJECTED', 'HANDOFF_REACCEPTANCE_REQUIRED', 'HANDOFF_WITHDRAWN',
     'MATERIAL_ADDED', 'MATERIAL_REMOVED', 'MATERIAL_STATUS_CHANGED', 'MATERIAL_SHORTAGE', 'MATERIAL_ETA_CHANGED',
-    'CHANGE_PROPOSED', 'CHANGE_REMOVED', 'CHANGE_STATUS_CHANGED', 'FINDING_RAISED', 'FINDING_RESOLVED'})
+    'CHANGE_PROPOSED', 'CHANGE_REMOVED', 'CHANGE_STATUS_CHANGED', 'FINDING_RAISED', 'FINDING_RESOLVED',
+    'RECORD_ADDED', 'RECORD_REMOVED', 'RECORD_CHANGED'})
 State = dict[tuple[str, str], dict[str, str]]
 
 
@@ -253,6 +254,20 @@ def _finding(key: str, old: dict | None, new: dict | None) -> list[Event]:
     return []
 
 
+def _record(key: str, old: dict | None, new: dict | None, kind: str = 'Record') -> list[Event]:
+    """Generic records from mapped sources (Equipment, IOPoint, Commissioning): one event per record change."""
+    if old is None:
+        return [Event('RECORD_ADDED', kind, key)]
+    if new is None:
+        return [Event('RECORD_REMOVED', kind, key)]
+    changed = sorted(f for f in set(old) | set(new) if old.get(f, '') != new.get(f, ''))
+    if not changed:
+        return []
+    return [Event('RECORD_CHANGED', kind, key, ','.join(changed), json.dumps({f: old.get(f, '') for f in changed}, ensure_ascii=False),
+                  json.dumps({f: new.get(f, '') for f in changed}, ensure_ascii=False))]
+
+
+RECORD_KINDS = ('Equipment', 'IOPoint', 'Commissioning')
 RULES = {'Task': _task, 'Document': _document, 'Dependency': _presence('Dependency', 'DEPENDENCY'),
          'Handoff': _presence('Handoff', 'HANDOFF'), 'HandoffState': _handoff_state, 'Material': _material,
          'Change': _change, 'Readiness': _readiness, 'Finding': _finding}
@@ -264,7 +279,7 @@ def detect(prev: State, new: State) -> list[Event]:
     for kind, key in sorted(set(prev) | set(new)):
         old, cur = prev.get((kind, key)), new.get((kind, key))
         if old != cur:
-            events += RULES[kind](key, old, cur)
+            events += RULES[kind](key, old, cur) if kind in RULES else _record(key, old, cur, kind)
     return events
 
 
@@ -292,7 +307,7 @@ def _departments(selector: str, ev: Event, look: State) -> set[str]:
     if selector == 'owner':
         if kind == 'Task' and ev.field == 'department':
             found = {ev.old, ev.new}
-        elif kind in ('Task', 'Document', 'Material', 'Change'):
+        elif kind in ('Task', 'Document', 'Material', 'Change', *RECORD_KINDS):
             found = {e.get('department', '')}
         elif kind in ('Handoff', 'HandoffState'):
             found = {e.get('from_department', '')}

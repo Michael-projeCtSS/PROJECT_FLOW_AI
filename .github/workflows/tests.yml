@@ -44,3 +44,7 @@ jobs:
         run: |
           python -m project_flow.demo --workdir "$RUNNER_TEMP/demo3" --reports-dir docs/examples > /dev/null
           git diff --exit-code -- docs/examples
+      - name: Sprint 05 DEMO-D multi-source scenario (16 steps) is reproducible
+        run: |
+          python -m project_flow.demo_d --report docs/examples/DEMO-D-scenariusz.md
+          git diff --exit-code -- docs/examples/DEMO-D-scenariusz.md
