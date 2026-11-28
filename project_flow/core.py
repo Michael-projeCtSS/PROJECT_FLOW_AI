@@ -56,6 +56,7 @@ class Snapshot:
     source_id: str
     sha256: str
     rows: tuple[dict, ...]
+    entities: tuple = ()  # contract v2 optional sheets: (kind, key, row, fields)
 
     @property
     def business_updated_at(self) -> str:
@@ -216,7 +217,10 @@ def read_snapshot(root: Path, project: dict, as_of: date) -> Snapshot:
                               'public_due_date': public_due.isoformat() if public_due else None})
         if not seen:
             raise InputError('EMPTY_SNAPSHOT')
-        return Snapshot(project['project_id'], project['workbook'], hashlib.sha256(raw).hexdigest(), tuple(validated))
+        from .contract import parse_extra_sheets  # local import: contract depends on core
+        entities = parse_extra_sheets(wb, {r['task_id']: r for r in validated})
+        return Snapshot(project['project_id'], project['workbook'], hashlib.sha256(raw).hexdigest(), tuple(validated),
+                        entities)
     finally:
         wb.close()
 

@@ -15,10 +15,11 @@ from typing import Any, Iterator
 from openpyxl.utils import get_column_letter
 
 from .core import HEADERS, InputError, PublicFact, Snapshot, compose, manual, read_snapshot, registered, resolve
+from .workflow import Event, State, derive, detect, route, validate_config
 
 DEFAULT_DB = Path('runtime/project_flow.sqlite')
 DEFAULT_MAILBOX = 'fixture'
-SNAPSHOT_SCHEMA = 1  # version of the validated Tasks contract stored in snapshots.schema_version
+SNAPSHOT_SCHEMA = 2  # workbook contract version (contract.CONTRACT_VERSION) stored in snapshots.schema_version
 PUBLIC_FIELDS = ('public_summary', 'public_status', 'public_due_date')
 RETRYABLE = frozenset({'SOURCE_UNAVAILABLE', 'INPUT_OR_SOURCE_ERROR', 'STORE_WRITE_FAILED', 'DB_BUSY'})
 APPEND_ONLY = ('snapshots', 'facts', 'source_checks', 'snapshot_activations', 'events')
@@ -165,7 +166,54 @@ DROP TABLE events;
 ALTER TABLE events_v2 RENAME TO events;
 """ + _append_only('snapshot_activations', 'events')
 
-MIGRATIONS: tuple[str, ...] = (SCHEMA_V1, SCHEMA_V2)
+# v3 (P02): contract v2 entities, business change events and the planned-notification queue (no transport).
+SCHEMA_V3 = """
+INSERT INTO event_kinds VALUES ('ROUTING_CONFIG_INVALID');
+CREATE TABLE entities (
+  snapshot_id INTEGER NOT NULL,
+  project_id TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('Document', 'Dependency', 'Handoff', 'Material', 'Change')),
+  entity_key TEXT NOT NULL,
+  row_index INTEGER NOT NULL CHECK (row_index >= 2),
+  field TEXT NOT NULL,
+  value TEXT NOT NULL,
+  PRIMARY KEY (snapshot_id, kind, entity_key, field),
+  FOREIGN KEY (snapshot_id, project_id) REFERENCES snapshots(id, project_id) ON DELETE CASCADE
+) STRICT;
+CREATE TABLE change_events (
+  id INTEGER PRIMARY KEY,
+  project_id TEXT NOT NULL,
+  activation_id INTEGER,
+  check_id INTEGER,
+  event_type TEXT NOT NULL,
+  entity_kind TEXT NOT NULL,
+  entity_key TEXT NOT NULL,
+  field TEXT NOT NULL DEFAULT '',
+  old_value TEXT NOT NULL DEFAULT '',
+  new_value TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  dedup_key TEXT NOT NULL UNIQUE CHECK (json_valid(dedup_key) AND json_type(dedup_key) = 'array'),
+  UNIQUE (id, project_id),
+  FOREIGN KEY (activation_id, project_id) REFERENCES snapshot_activations(id, project_id),
+  FOREIGN KEY (check_id, project_id) REFERENCES source_checks(id, project_id),
+  CHECK ((activation_id IS NULL) <> (check_id IS NULL))
+) STRICT;
+CREATE TABLE notifications (
+  id INTEGER PRIMARY KEY,
+  notification_key TEXT NOT NULL UNIQUE CHECK (json_valid(notification_key) AND json_type(notification_key) = 'array'),
+  project_id TEXT NOT NULL REFERENCES projects(project_id),
+  change_event_id INTEGER NOT NULL,
+  recipient_role TEXT NOT NULL,
+  event_type TEXT NOT NULL,
+  priority TEXT NOT NULL CHECK (priority IN ('LOW', 'NORMAL', 'HIGH')),
+  source_json TEXT NOT NULL CHECK (json_valid(source_json)),
+  status TEXT NOT NULL DEFAULT 'PLANNED' CHECK (status = 'PLANNED'),
+  created_at TEXT NOT NULL,
+  FOREIGN KEY (change_event_id, project_id) REFERENCES change_events(id, project_id)
+) STRICT;
+""" + _append_only('entities', 'change_events', 'notifications')
+
+MIGRATIONS: tuple[str, ...] = (SCHEMA_V1, SCHEMA_V2, SCHEMA_V3)
 
 
 def key(*parts: Any) -> str:
@@ -293,9 +341,9 @@ def ingest_project(conn: sqlite3.Connection, root: Path, project_id: str, as_of:
         with transaction(conn):
             _ensure_project(conn, project_id)
             if snapshot:
-                info = _record_snapshot(conn, snapshot, as_of, stamp)
+                info = _record_snapshot(conn, snapshot, as_of, stamp, project.get('workflow'))
             else:
-                _record_failure(conn, project_id, project['workbook'], error, as_of, stamp)
+                _record_failure(conn, project_id, project['workbook'], error, as_of, stamp, project.get('workflow'))
                 info = {'outcome': 'FAILED', 'snapshot_id': None, 'activated': False, 'recovered': False}
     except StoreError:
         raise
@@ -332,10 +380,10 @@ def handle_message(conn: sqlite3.Connection, root: Path, mail: Any, as_of: date,
             if project:
                 _ensure_project(conn, project_id)
                 if snapshot:
-                    _record_snapshot(conn, snapshot, as_of, stamp)
+                    _record_snapshot(conn, snapshot, as_of, stamp, project.get('workflow'))
                     snapshot_id, sha, facts = current_public_facts(conn, project_id, project['workbook'], as_of)
                 else:
-                    _record_failure(conn, project_id, project['workbook'], error, as_of, stamp)
+                    _record_failure(conn, project_id, project['workbook'], error, as_of, stamp, project.get('workflow'))
             result = compose(project, sha, facts, mail, as_of) if snapshot_id else manual(error)
             status = 'FAILED' if result.get('reason') in RETRYABLE else 'PROCESSED'
             attempts = _save_message(conn, mailbox_id, provider_id, project_id, snapshot_id, status, result, stamp)
@@ -399,7 +447,8 @@ def _latest_outcome(conn: sqlite3.Connection, project_id: str, source_id: str) -
     return row[0] if row else None
 
 
-def _record_snapshot(conn: sqlite3.Connection, snapshot: Snapshot, as_of: date, stamp: str) -> dict:
+def _record_snapshot(conn: sqlite3.Connection, snapshot: Snapshot, as_of: date, stamp: str,
+                     workflow: dict | None = None) -> dict:
     ident = (snapshot.project_id, snapshot.source_id)
     last = conn.execute('SELECT snapshot_id FROM snapshot_activations WHERE project_id = ? AND source_id = ? '
                         'ORDER BY id DESC LIMIT 1', ident).fetchone()
@@ -411,6 +460,7 @@ def _record_snapshot(conn: sqlite3.Connection, snapshot: Snapshot, as_of: date, 
     if cur.rowcount == 1:
         snapshot_id, outcome = cur.lastrowid, 'NEW'
         _insert_facts(conn, snapshot_id, snapshot)
+        _insert_entities(conn, snapshot_id, snapshot)
     else:
         snapshot_id = conn.execute('SELECT id FROM snapshots WHERE project_id = ? AND source_id = ? AND sha256 = ?',
                                    (*ident, snapshot.sha256)).fetchone()[0]
@@ -421,12 +471,15 @@ def _record_snapshot(conn: sqlite3.Connection, snapshot: Snapshot, as_of: date, 
     if recovered:
         _event(conn, snapshot.project_id, 'SOURCE_RECOVERED', key('source-recovered', check_id), stamp,
                {'source_id': snapshot.source_id, 'check_id': check_id, 'snapshot_id': snapshot_id})
+        _emit(conn, snapshot.project_id, [Event('SOURCE_RECOVERED', 'Source', snapshot.source_id)], {}, {}, workflow,
+              stamp, ('check', check_id), {'snapshot_id': snapshot_id})
     activated = last is None or last[0] != snapshot_id
     if activated:
         activation_id = conn.execute('INSERT INTO snapshot_activations (project_id, source_id, snapshot_id, check_id, '
                                      'activated_at) VALUES (?, ?, ?, ?, ?)', (*ident, snapshot_id, check_id, stamp)).lastrowid
         _event(conn, snapshot.project_id, 'SNAPSHOT_ACTIVATED', key('activation', activation_id), stamp,
                {'source_id': snapshot.source_id, 'snapshot_id': snapshot_id, 'check_id': check_id})
+        _after_activation(conn, snapshot.project_id, last[0] if last else None, snapshot_id, activation_id, workflow, stamp)
     return {'outcome': outcome, 'snapshot_id': snapshot_id, 'activated': activated, 'recovered': recovered}
 
 
@@ -445,7 +498,7 @@ def _insert_facts(conn: sqlite3.Connection, snapshot_id: int, snapshot: Snapshot
 
 
 def _record_failure(conn: sqlite3.Connection, project_id: str, source_id: str, error: str | None,
-                    as_of: date, stamp: str) -> None:
+                    as_of: date, stamp: str, workflow: dict | None = None) -> None:
     """Failed read: never deletes data; one SOURCE_UNAVAILABLE event per availability transition."""
     code = error or 'INPUT_OR_SOURCE_ERROR'
     was_failed = _latest_outcome(conn, project_id, source_id) == 'FAILED'
@@ -454,6 +507,71 @@ def _record_failure(conn: sqlite3.Connection, project_id: str, source_id: str, e
     if not was_failed:
         _event(conn, project_id, 'SOURCE_UNAVAILABLE', key('source-unavailable', check_id), stamp,
                {'source_id': source_id, 'check_id': check_id, 'error_code': code})
+        _emit(conn, project_id, [Event('SOURCE_UNAVAILABLE', 'Source', source_id, 'error_code', '', code)], {}, {},
+              workflow, stamp, ('check', check_id), {})
+
+
+def _insert_entities(conn: sqlite3.Connection, snapshot_id: int, snapshot: Snapshot) -> None:
+    conn.executemany('INSERT INTO entities VALUES (?, ?, ?, ?, ?, ?, ?)',
+                     [(snapshot_id, snapshot.project_id, kind, ekey, row, field, value)
+                      for kind, ekey, row, fields in snapshot.entities for field, value in sorted(fields.items())])
+
+
+def _state(conn: sqlite3.Connection, snapshot_id: int) -> State:
+    state: State = {}
+    for ekey, field, value in conn.execute('SELECT row_key, field, value FROM facts WHERE snapshot_id = ?', (snapshot_id,)):
+        state.setdefault(('Task', ekey), {})[field] = value
+    for kind, ekey, field, value in conn.execute('SELECT kind, entity_key, field, value FROM entities WHERE snapshot_id = ?',
+                                                 (snapshot_id,)):
+        state.setdefault((kind, ekey), {})[field] = value
+    return state
+
+
+def _after_activation(conn, project_id: str, prev_id: int | None, snapshot_id: int, activation_id: int,
+                      workflow: dict | None, stamp: str) -> None:
+    """P02 change detection for an activation. First import (or a contract version change) is a baseline:
+    one BASELINE_CREATED event instead of a flood of 'added' notifications."""
+    schema = dict(conn.execute('SELECT id, schema_version FROM snapshots WHERE id IN (?, ?)', (prev_id or -1, snapshot_id)))
+    new = derive(_state(conn, snapshot_id))
+    if prev_id is None or schema.get(prev_id) != schema[snapshot_id]:
+        findings = sum(1 for kind, _ in new if kind == 'Finding')
+        events, prev = [Event('BASELINE_CREATED', 'Snapshot', str(snapshot_id), 'findings', '', str(findings))], new
+    else:
+        prev = derive(_state(conn, prev_id))
+        events = detect(prev, new)
+    sha = conn.execute('SELECT sha256 FROM snapshots WHERE id = ?', (snapshot_id,)).fetchone()[0]
+    _emit(conn, project_id, events, prev, new, workflow, stamp, ('activation', activation_id),
+          {'snapshot_id': snapshot_id, 'sha256': sha})
+
+
+def _emit(conn, project_id: str, events: list[Event], prev: State, new: State, workflow: dict | None, stamp: str,
+          anchor: tuple[str, int], provenance: dict) -> None:
+    """Persist business change events, then plan notifications (status PLANNED; transport is P09)."""
+    ids: dict[Event, int] = {}
+    for ev in events:
+        dedup = key('change', *anchor, ev.event_type, ev.entity_kind, ev.entity_key)
+        conn.execute('INSERT INTO change_events (project_id, activation_id, check_id, event_type, entity_kind, entity_key, '
+                     'field, old_value, new_value, created_at, dedup_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) '
+                     'ON CONFLICT (dedup_key) DO NOTHING',
+                     (project_id, anchor[1] if anchor[0] == 'activation' else None, anchor[1] if anchor[0] == 'check' else None,
+                      ev.event_type, ev.entity_kind, ev.entity_key, ev.field, ev.old, ev.new, stamp, dedup))
+        ids[ev] = conn.execute('SELECT id FROM change_events WHERE dedup_key = ?', (dedup,)).fetchone()[0]
+    if workflow is None or not events:
+        return
+    try:
+        validate_config(workflow)
+    except ValueError:
+        _event(conn, project_id, 'ROUTING_CONFIG_INVALID', key('routing-config-invalid', *anchor), stamp, {})
+        return
+    for n in route(events, prev, new, workflow):
+        change_id = ids[n.event]
+        source = {**provenance, f'{anchor[0]}_id': anchor[1], 'change_event_id': change_id,
+                  'entity_kind': n.event.entity_kind, 'entity_key': n.event.entity_key, 'field': n.event.field,
+                  'old': n.event.old, 'new': n.event.new, 'detail': n.detail}
+        conn.execute('INSERT INTO notifications (notification_key, project_id, change_event_id, recipient_role, event_type, '
+                     'priority, source_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (notification_key) DO NOTHING',
+                     (key('notification', change_id, n.recipient_role, n.event_type, n.detail), project_id, change_id,
+                      n.recipient_role, n.event_type, n.priority, json.dumps(source, sort_keys=True, ensure_ascii=False), stamp))
 
 
 def _event(conn: sqlite3.Connection, project_id: str | None, kind: str, dedup_key: str, stamp: str, payload: dict) -> None:
