@@ -36,12 +36,19 @@
   <div class="field"><label for="ai-ctx">Limit kontekstu (tokeny wejścia)</label><input class="input" id="ai-ctx" name="max_context_tokens" type="number" min="1000" max="200000" value="{{ settings.max_context_tokens }}"></div>
   <div class="field"><label for="ai-out">Limit odpowiedzi (tokeny)</label><input class="input" id="ai-out" name="max_output_tokens" type="number" min="100" max="16000" value="{{ settings.max_output_tokens }}"></div>
   <div class="field"><label for="ai-budget">Budżet miesięczny (tys. tokenów; 0 = brak wywołań zewnętrznych)</label><input class="input" id="ai-budget" name="monthly_budget" type="number" min="0" max="100000" value="{{ settings.monthly_budget }}"></div>
+  <div class="field"><label for="ai-uh">Limit zapytań użytkownika (na godzinę)</label><input class="input" id="ai-uh" name="user_calls_per_hour" type="number" min="1" max="1000" value="{{ settings.user_calls_per_hour }}"></div>
+  <div class="field"><label for="ai-gh">Limit zapytań globalnie (na godzinę)</label><input class="input" id="ai-gh" name="global_calls_per_hour" type="number" min="1" max="10000" value="{{ settings.global_calls_per_hour }}"></div>
+  <div class="field"><label for="ai-pin">Taryfa: wejście (za 1 mln tokenów, opcjonalnie)</label><input class="input" id="ai-pin" name="price_input_per_mtok" inputmode="decimal" value="{{ '%.3f'|format(settings.price_in_nano / 1000) if settings.price_in_nano else '' }}" placeholder="np. 4.00"></div>
+  <div class="field"><label for="ai-pout">Taryfa: wyjście (za 1 mln tokenów)</label><input class="input" id="ai-pout" name="price_output_per_mtok" inputmode="decimal" value="{{ '%.3f'|format(settings.price_out_nano / 1000) if settings.price_out_nano else '' }}" placeholder="np. 20.00"></div>
+  <div class="field"><label for="ai-cur">Waluta taryfy</label><input class="input" id="ai-cur" name="cost_currency" maxlength="3" value="{{ settings.cost_currency }}" placeholder="USD"></div>
+  <div class="field"><label for="ai-cost">Miesięczny limit kosztów (szacunek; puste = brak)</label><input class="input" id="ai-cost" name="monthly_cost_limit" inputmode="decimal" value="{{ '%.2f'|format(settings.cost_limit_nano / 1000000000) if settings.cost_limit_nano else '' }}"></div>
   <div class="actions span-3"><button class="btn btn-primary" type="submit">Zapisz</button><span class="faint">Ostatnia zmiana: {{ settings.updated_at or '—' }} {{ settings.updated_by }}</span></div>
 </div></form>
 
 <section class="card"><div class="card-body">
   <h2 class="h3">Użycie w bieżącym miesiącu</h2>
-  <p>Tokeny dostawców zewnętrznych: <strong>{{ usage.external_tokens }}</strong> z {{ usage.budget_tokens }} (pozostało {{ usage.remaining }}). <span class="faint">Od {{ usage.since }}.</span></p>
+  <p>Tokeny dostawców zewnętrznych (rozliczone, niepewne i zarezerwowane): <strong>{{ usage.external_tokens }}</strong> z {{ usage.budget_tokens }} (pozostało {{ usage.remaining }}). <span class="faint">Od {{ usage.since }} według zegara rzeczywistego; otwarte rezerwacje: {{ usage.open_reservations }}.</span></p>
+  {% if usage.tariff %}<p>Szacowany koszt: <strong>{{ '%.4f'|format(usage.cost) }} {{ usage.currency }}</strong>{% if usage.cost_limit %} z limitu {{ '%.2f'|format(usage.cost_limit) }} {{ usage.currency }}{% endif %} <span class="faint">— szacunek według skonfigurowanej taryfy, nie faktura dostawcy.</span></p>{% endif %}
   {% if usage.by_provider %}<div class="table-wrap"><table class="table"><thead><tr><th>Dostawca</th><th>Wywołania</th><th>Udane</th><th>Nieudane/zablokowane</th><th>Tokeny wejścia</th><th>Tokeny wyjścia</th></tr></thead>
   <tbody>{% for r in usage.by_provider %}<tr><td>{{ r.provider }}</td><td>{{ r.calls }}</td><td>{{ r.ok }}</td><td>{{ r.failed }}</td><td>{{ r.input_tokens }}</td><td>{{ r.output_tokens }}</td></tr>{% endfor %}</tbody></table></div>
   {% else %}<p class="faint">Brak wywołań modeli w tym miesiącu.</p>{% endif %}

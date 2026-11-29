@@ -131,7 +131,9 @@ def install(app, cfg, dbs, user_of, render) -> None:
                                                  'departments': control.departments(aconn, active_only=True), 'roles': ROLES,
                                                  'projects': control.projects(aconn, include_archived=False),
                                                  'triage': aconn.execute("SELECT 1 FROM user_permissions WHERE user_id = ? AND permission = 'MAIL_TRIAGE'",
-                                                                         (user_id,)).fetchone() is not None, **extra},
+                                                                         (user_id,)).fetchone() is not None,
+                                                 'ai_external': aconn.execute("SELECT 1 FROM user_permissions WHERE user_id = ? AND permission = "
+                                                                              "'AI_EXTERNAL'", (user_id,)).fetchone() is not None, **extra},
                     400 if extra.get('error') else 200)
 
     @app.get('/admin/users/{user_id}')
@@ -165,6 +167,10 @@ def install(app, cfg, dbs, user_of, render) -> None:
                     from .. import mailcenter
                     mailcenter.set_triage(aconn, actor, user_id, action == 'triage_on', cfg.security_clock())
                     extra['message'] = 'Zmieniono uprawnienie MAIL_TRIAGE.'
+                elif action in ('ai_external_on', 'ai_external_off'):
+                    from ..ai import policy as ai_policy
+                    ai_policy.set_permission(aconn, actor, user_id, 'AI_EXTERNAL', action == 'ai_external_on', cfg.security_clock())
+                    extra['message'] = 'Zmieniono uprawnienie AI_EXTERNAL (przekazywanie danych zewnętrznym dostawcom AI).'
                 elif action == 'sessions':
                     extra['message'] = f'Zakończono sesje: {control.invalidate_sessions(aconn, actor, user_id)}.'
                 else:
@@ -213,8 +219,10 @@ def install(app, cfg, dbs, user_of, render) -> None:
         if project is None:
             raise control.ControlError('Nie znaleziono projektu.')
         members = [u for u in control.users(aconn) if pid in u['projects']]
+        from ..ai import policy as ai_policy
         return page(request, 'admin_project.html', {'active': 'admin-projects', 'project': project, 'members': members,
-                                                    'transitions': control.TRANSITIONS[project['status']], **extra},
+                                                    'transitions': control.TRANSITIONS[project['status']],
+                                                    'ai_policy': ai_policy.project_policy(aconn, pid), 'ai_levels': ai_policy.LEVELS, **extra},
                     400 if extra.get('error') else 200)
 
     @app.get('/admin/projects/{pid}')
@@ -222,6 +230,19 @@ def install(app, cfg, dbs, user_of, render) -> None:
         with dbs() as (_, aconn):
             admin_of(request, aconn)
             return project_page(request, aconn, pid)
+
+    @app.post('/admin/projects/{pid}/ai-policy')
+    async def admin_project_ai_policy(request: Request, pid: str):
+        """L03: which information classes may reach external / local language models for this project (default: none external)."""
+        from ..ai import policy as ai_policy
+        with dbs() as (_, aconn):
+            actor = admin_of(request, aconn)
+            form = await read_form(request, actor)
+            try:
+                ai_policy.set_project_policy(aconn, actor, pid, one(form, 'external'), one(form, 'local'), cfg.security_clock())
+                return project_page(request, aconn, pid, message='Zmieniono politykę danych AI projektu.')
+            except (ValueError, control.ControlError) as exc:
+                return project_page(request, aconn, pid, error=str(exc))
 
     @app.post('/admin/projects/{pid}/status')
     async def admin_project_status(request: Request, pid: str):

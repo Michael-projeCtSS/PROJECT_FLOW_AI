@@ -45,6 +45,16 @@ def install(app, cfg, dbs, user_of, render, read_form, one, admin_of) -> None:
                 copilot.ask(aconn, dconn, user, pid, question, cfg.clock())
         return RedirectResponse(f'/p/{quote(pid)}/assistant#last', status_code=303)
 
+    @app.post('/p/{pid}/assistant/scope')
+    async def assistant_scope(request: Request, pid: str):
+        """L03: preview of what would reach the model for this question — field names only, for the asking user only."""
+        with dbs() as (dconn, aconn):
+            user, access = project_user(request, aconn, pid)
+            form = await read_form(request, user)
+            question = one(form, 'question').strip()[:500]
+            scope = copilot.llm_scope(aconn, dconn, user, pid, question, cfg.clock())
+            return render(request, 'assistant_scope.html', {'access': access, 'active': 'assistant', 'scope': scope, 'question': question})
+
     @app.post('/p/{pid}/assistant/clear')
     async def assistant_clear(request: Request, pid: str):
         with dbs() as (_, aconn):
@@ -106,7 +116,8 @@ def install(app, cfg, dbs, user_of, render, read_form, one, admin_of) -> None:
             actor = admin_of(request, aconn)
             form = await read_form(request, actor)
             keys = ('provider', 'model', 'endpoint', 'timeout_s', 'context_limit', 'monthly_budget', 'max_context_tokens', 'max_output_tokens',
-                    'max_retries')
+                    'max_retries', 'user_calls_per_hour', 'global_calls_per_hour', 'price_input_per_mtok', 'price_output_per_mtok', 'cost_currency',
+                    'monthly_cost_limit')
             try:
                 copilot.save_settings(aconn, actor, {**{k: one(form, k) for k in keys}, 'external_enabled': one(form, 'external_enabled') or '0'},
                                       cfg.security_clock())

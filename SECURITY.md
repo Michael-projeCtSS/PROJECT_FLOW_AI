@@ -22,6 +22,7 @@ Zatwierdzenie dotyczy jednej wersji i jej powiązania (treść, odbiorcy, warto�
 - Kontrakt odpowiedzi (`copilot.validate`): format, dowody z kontekstu dla każdego twierdzenia o rekordzie, brak rekordów spoza zakresu, ostrzeżenie o niepełnych danych, lista dozwolonych akcji z walidacją parametrów. Model nie jest źródłem prawdy i niczego nie autoryzuje.
 - Zewnętrzni dostawcy AI domyślnie wyłączeni; klucze nigdy w repozytorium, bazie, logach ani HTML (tylko zmienna procesu `PROJECT_FLOW_AI_*_API_KEY` lub Menedżer poświadczeń Windows, odczyt).
 - Model dostaje ograniczony wybór rekordów z autoryzowanego kontekstu (bez całych Exceli, bez pól kosztów/kontaktów/notatek), dane oznaczone jako dane; nie może wysyłać, zmieniać uprawnień, źródeł ani konfiguracji, uruchamiać kodu ani sterować PLC — z jego akcji zostaje tylko `OPEN_VIEW`. Szkice do klientów nigdy nie pochodzą z modelu.
+- Polityka danych AI: jawna lista pól z klasami, polityka projektu (domyślnie dane nie opuszczają aplikacji), osobne uprawnienie `AI_EXTERNAL`, podgląd zakresu danych; odpowiedzi modelu weryfikowane deterministycznie (fakty kontra wnioski); atomowa rezerwacja budżetu z zegarem rozliczeniowym; rotacja klucza wymaga ponownego testu.
 - SSRF: stałe adresy usług chmurowych, Ollama tylko na 127.0.0.1, bez przekierowań i proxy ze środowiska; zmienne nadpisujące bibliotekę blokują wywołanie. Status „połączona” tylko po teście bieżącej konfiguracji. Budżet tokenów (0 = brak wywołań), limity, rejestr wywołań bez treści. `docs/AI_PROVIDERS.md`.
 
 ## Źródła danych
