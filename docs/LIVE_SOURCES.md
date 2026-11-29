@@ -44,6 +44,27 @@ Lokalizacja (rodzaj + plik), skoroszyt i arkusz (z mapowania w kreatorze importu
 - Adresowanie pliku: identyfikator biblioteki (`b!…`) i ścieżka pliku w bibliotece albo identyfikator elementu; walidowane. Stałe adresy usług, bez proxy ze środowiska, bez automatycznego podążania za przekierowaniami.
 - QuickXorHash zaimplementowany według opisu algorytmu Microsoft i sprawdzony testem z definicją bitową.
 
+## Utwardzenie (kontynuacja Sprintu 08, L05–L07, L09)
+**Pobieranie strumieniowe (L05).** Pobieranie z Graph jest strumieniowe:
+- `Content-Length` sprawdzany, jeśli jest podany;
+- twardy limit faktycznie odebranych bajtów — transfer jest przerywany zaraz po przekroczeniu, nawet gdy metadane deklarują mały rozmiar;
+- łączny limit czasu;
+- najwyżej jedno przekierowanie, tylko na `https://*.sharepoint.com` i bez tokenu;
+- następnie kontrola rozmiaru, QuickXorHash i eTag.
+
+**Stany dostępu (L06).** Token aplikacji potwierdza tylko poprawne poświadczenia — stan globalny to „poświadczenia poprawne”, nigdy „połączona”. Dla każdego źródła SharePoint „Sprawdź dostęp” weryfikuje kolejno bibliotekę (i jej witrynę), witrynę i sam plik (tylko GET). Wynik jest jednym z: dostęp do witryny / biblioteki / źródła zweryfikowany, odmowa dostępu (z poziomem) albo błąd. Weryfikacja obowiązuje tylko dla lokalizacji, którą sprawdzono. Udany odczyt potwierdza dostęp do pliku, a odmowa przy odczycie oznacza źródło jako „odmowa dostępu”.
+
+**Ponowienia (L07).** `Retry-After` w sekundach lub jako data HTTP. Trwałe `next_retry_at` w stanie źródła — przed tym czasem źródło nie jest odpytywane, ani przez harmonogram, ani przez interwał. Odroczenia, interwały i terminy ponowień liczy zegar rzeczywisty, nie zegar biznesowy. `Retry-After` wychodzący poza okno odroczenia (30 min) jest od razu błędem źródła.
+
+**Rotacja sekretu Graph (L08).** Odcisk sekretu klienta (HMAC z solą) jest zapisywany przy teście poświadczeń. Inny sekret daje stan „gotowa do testu”.
+
+**Harmonogram Tasks z innej lokalizacji (L09).** Źródło główne może być czytane z zatwierdzonego folderu sieciowego lub z SharePoint. Pobrane bajty trafiają do **tego samego** importu P00/P02 (`store.ingest_project(raw=…)` → `core.read_snapshot`), z kontraktem arkusza Tasks, faktami publicznymi i raportami. Tożsamością źródła pozostaje ścieżka z rejestru, więc migracja tożsamości nie jest potrzebna:
+- historia snapshotów się zachowuje;
+- identyczny skoroszyt z nowej lokalizacji daje `UNCHANGED`, bez zdarzeń i nowych snapshotów;
+- błędy (brak pliku, inny arkusz) zapisują się pod tą samą tożsamością.
+
+Ścieżki lokalnej źródła głównego nie da się zmienić formularzem źródła.
+
 ## Granice nieprzetestowane
 Prawdziwa dzierżawa Microsoft 365, rzeczywisty udział SMB (testy na folderach lokalnych), zgodność QuickXorHash z wartościami zwracanymi przez SharePoint, blokady Excela na udziale sieciowym, uwierzytelnienie certyfikatem (zalecane produkcyjnie zamiast sekretu klienta — przyszły etap, decyzja IT). Brak połączeń z firmowymi systemami podczas developmentu.
 

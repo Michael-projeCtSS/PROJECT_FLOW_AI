@@ -28,6 +28,7 @@ Zatwierdzenie dotyczy jednej wersji i jej powiązania (treść, odbiorcy, warto�
 ## Źródła danych
 - Tylko odczyt. Folder sieciowy wyłącznie w zatwierdzonym folderze (allow-list administratora, ścieżka rzeczywista bez dowiązań; nigdy katalog główny dysku, foldery systemowe, profil użytkownika ani dane aplikacji); brak przeglądania dysków.
 - SharePoint przez Microsoft Graph: Sites.Selected, sekret klienta poza repozytorium i bazą, token tylko w pamięci, stałe adresy, przekierowanie pobierania tylko na `*.sharepoint.com` bez tokenu, kontrola rozmiaru, QuickXorHash i eTag.
+- Pobieranie Graph strumieniowe z twardym limitem bajtów i czasu; token potwierdza tylko poświadczenia — dostęp do witryny, biblioteki i pliku weryfikowany osobno; `Retry-After` (sekundy i data HTTP) z trwałym `next_retry_at` na zegarze rzeczywistym.
 - Plik zablokowany, w trakcie zapisu lub niepełny nie zastępuje ostatniego poprawnego snapshotu; po limicie odroczeń staje się błędem źródła. Zmiana struktury wymaga nowego mapowania zatwierdzonego przez administratora. `docs/LIVE_SOURCES.md`.
 
 ## Harmonogram
