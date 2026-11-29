@@ -337,8 +337,12 @@ def preview(conn_data, conn_ctl, source: dict, raw: bytes, config: dict, now: da
     return {**summary, 'token': token, 'sha256': sha, 'mapping_hash': mh, 'config': cfg, 'mapping_version': version, 'expires_at': expires}
 
 
+UPLOAD_NAME = 32  # hex characters of the SHA-256 in the file name: keeps Windows paths under 260 characters
+
+
 def upload_path(root: Path, project_id: str, sha: str) -> Path:
-    return root / 'projects' / project_id / 'uploads' / f'{sha}.xlsx'
+    """Content-addressed copy; the name is a SHA-256 prefix (the full hash is verified on every read)."""
+    return root / 'projects' / project_id / 'uploads' / f'{sha[:UPLOAD_NAME]}.xlsx'
 
 
 def store_upload(root: Path, project_id: str, raw: bytes) -> str:
@@ -360,7 +364,10 @@ def read_upload(root: Path, project_id: str, sha: str) -> bytes:
     path = upload_path(root, project_id, sha)
     if not path.is_file() or path.is_symlink():
         raise ConnectError('Nie znaleziono przesłanego pliku — prześlij go ponownie.')
-    return path.read_bytes()
+    raw = path.read_bytes()
+    if file_sha(raw) != sha:  # integrity: the stored copy must be exactly the file that was approved
+        raise ConnectError('Kopia przesłanego pliku jest niezgodna z oczekiwaną sumą kontrolną — prześlij plik ponownie.')
+    return raw
 
 
 def read_monitored(root: Path, source: dict) -> bytes:
@@ -539,7 +546,7 @@ def cleanup(conn_ctl, root: Path, now: datetime) -> dict:
     files = 0
     limit = time.time() - UPLOAD_GRACE_SECONDS
     for path in (root / 'projects').glob('*/uploads/*.xlsx'):
-        if path.stem not in keep and not path.is_symlink() and path.stat().st_mtime < limit:
+        if path.stem not in {k[:UPLOAD_NAME] for k in keep} and not path.is_symlink() and path.stat().st_mtime < limit:
             path.unlink()
             files += 1
     return {'previews': previews, 'files': files}
