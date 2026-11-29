@@ -43,7 +43,7 @@ def test_prepare_creates_home_migrates_and_backs_up_before_migration(tmp_path):
     lay, _ = ops.prepare(tmp_path / 'fresh', 'LOCAL')
     expected = ops.expected_versions()
     assert ops.db_version(lay.data_db) == expected['data'] and ops.db_version(lay.auth_db) == expected['control']
-    assert all(d.is_dir() for d in (lay.root, lay.backups, lay.logs)) and not ops.backups(lay)  # nothing to protect yet
+    assert all(d.is_dir() for d in (lay.projects, lay.backups, lay.logs)) and not ops.backups(lay)  # nothing to protect yet
     old = ops.Layout(tmp_path / 'old')
     ops.init_home(old.home)
     conn = sqlite3.connect(old.auth_db)
@@ -92,8 +92,8 @@ def seed(lay):
     auth.create_user(conn, 'marker', 'Przed kopią', PASSWORD, 'USER', {})
     auth.new_session(conn, conn.execute("SELECT id FROM users WHERE username = 'admin'").fetchone()[0], ops.clock(), 8)  # in the backup
     conn.close()
-    (lay.root / 'P1').mkdir(parents=True, exist_ok=True)
-    (lay.root / 'P1' / 'harmonogram.xlsx').write_bytes(b'PK-synthetic-workbook')
+    (lay.projects / 'P1').mkdir(parents=True, exist_ok=True)
+    (lay.projects / 'P1' / 'harmonogram.xlsx').write_bytes(b'PK-synthetic-workbook')
 
 
 def users(lay):
@@ -116,9 +116,9 @@ def test_backup_and_restore_round_trip(home):
     auth.create_user(conn, 'after', 'Po kopii', PASSWORD, 'USER', {})
     token = auth.new_session(conn, conn.execute("SELECT id FROM users WHERE username = 'admin'").fetchone()[0], ops.clock(), 8)
     conn.close()
-    (home.root / 'P1' / 'harmonogram.xlsx').unlink()
+    (home.projects / 'P1' / 'harmonogram.xlsx').unlink()
     result = ops.restore(home, archive)
-    assert users(home) == {'admin', 'marker'} and (home.root / 'P1' / 'harmonogram.xlsx').read_bytes() == b'PK-synthetic-workbook'
+    assert users(home) == {'admin', 'marker'} and (home.projects / 'P1' / 'harmonogram.xlsx').read_bytes() == b'PK-synthetic-workbook'
     assert result['pre_restore_backup'] and (home.backups / result['pre_restore_backup']).exists()
     conn = ctl(home)
     assert conn.execute('SELECT count(*) FROM sessions').fetchone()[0] == 0
@@ -142,7 +142,7 @@ def test_interrupted_restore_is_completed_consistently(home, stop_at):
     assert home.journal.exists()
     assert not ops.diagnostics(home)['ok']  # the operations page shows the interrupted restore
     lay, _ = ops.prepare(home.home, 'LOCAL')  # the next start completes the restore before opening the databases
-    assert users(lay) == {'admin', 'marker'} and (lay.root / 'P1' / 'harmonogram.xlsx').exists() and lay.config.exists()
+    assert users(lay) == {'admin', 'marker'} and (lay.projects / 'P1' / 'harmonogram.xlsx').exists() and lay.config.exists()
     assert not lay.journal.exists() and ops.diagnostics(lay)['ok']
 
 
@@ -269,3 +269,14 @@ def test_cli(home, capsys):
     assert ops.main(['diagnose', '--home', str(home.home)]) == 0 and '"checks"' in capsys.readouterr().out
     assert ops.main(['backup', '--home', str(home.home)]) == 0
     assert ops.main(['restore', str(home.home / 'missing.zip'), '--home', str(home.home)]) == 2
+
+
+def test_local_root_contains_projects_like_the_demo_workspace(home):
+    """Regression (found while building DEMO-E): source paths are projects/<code>/..., relative to the root that
+    CONTAINS projects/ — files must not land in projects/projects/."""
+    from project_flow import control
+    assert home.root == home.home and home.projects == home.home / 'projects'
+    (home.projects / 'P1').mkdir(parents=True, exist_ok=True)
+    (home.projects / 'P1' / 'lista.xlsx').write_bytes(b'PK')
+    assert control.validate_source_path(home.root, 'projects/P1/lista.xlsx') == 'projects/P1/lista.xlsx'
+    assert not (home.home / 'projects' / 'projects').exists()
