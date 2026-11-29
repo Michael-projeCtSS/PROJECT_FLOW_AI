@@ -90,7 +90,7 @@ def load_synthetic(conn_ctl, now: datetime) -> int:
 
 
 COLUMNS = ('message_key', 'sender', 'subject', 'body', 'language', 'received_at', 'project_id', 'assignment', 'candidates_json',
-           'classification', 'case_key')
+           'classification', 'case_key', 'assignment_version')
 
 
 def _row(r) -> dict:
@@ -105,10 +105,30 @@ def _managed(conn_ctl, user: dict) -> set[str]:
                                            "WHERE p.user_id = ? AND p.role = 'PROJECT_MANAGER' AND u.active = 1", (user.get('id'),))}
 
 
+def can_triage(conn_ctl, user: dict) -> bool:
+    """S05: unassigned mail needs the explicit MAIL_TRIAGE permission (not every project manager)."""
+    return conn_ctl.execute("SELECT 1 FROM user_permissions p JOIN users u ON u.id = p.user_id WHERE p.user_id = ? AND p.permission = 'MAIL_TRIAGE' "
+                            'AND u.active = 1', (user.get('id'),)).fetchone() is not None
+
+
 def can_view(conn_ctl, user: dict, m: dict) -> bool:
-    """Assigned mail: managers of that project. Unassigned mail: project managers (triage)."""
-    managed = _managed(conn_ctl, user)
-    return m['project_id'] in managed if m['project_id'] else bool(managed)
+    return m['project_id'] in _managed(conn_ctl, user) if m['project_id'] else can_triage(conn_ctl, user)
+
+
+def can_open_center(conn_ctl, user: dict) -> bool:
+    return bool(_managed(conn_ctl, user)) or can_triage(conn_ctl, user)
+
+
+def set_triage(conn_ctl, actor: dict, user_id: int, granted: bool, now: datetime) -> None:
+    control.require_admin(actor)
+    target = control.user(conn_ctl, user_id)
+    with control._tx(conn_ctl, actor):
+        if granted:
+            conn_ctl.execute("INSERT INTO user_permissions VALUES (?, 'MAIL_TRIAGE', ?, ?) ON CONFLICT DO NOTHING",
+                             (user_id, store.utc_stamp(now), actor['username']))
+        else:
+            conn_ctl.execute("DELETE FROM user_permissions WHERE user_id = ? AND permission = 'MAIL_TRIAGE'", (user_id,))
+        control.audit(conn_ctl, actor, 'MAIL_TRIAGE_GRANTED' if granted else 'MAIL_TRIAGE_REVOKED', target=target['username'])
 
 
 def message(conn_ctl, user: dict, key: str) -> dict:
@@ -124,9 +144,12 @@ def message(conn_ctl, user: dict, key: str) -> dict:
 
 def listing(conn_ctl, user: dict, tab: str) -> list[dict]:
     if tab == 'history':
-        return [dict(zip(('message_key', 'action', 'actor', 'detail', 'at'), r)) for r in conn_ctl.execute(
-            'SELECT message_key, action, actor, detail, at FROM mail_events ORDER BY id DESC LIMIT 300')
-            if can_view(conn_ctl, user, _row(conn_ctl.execute(f'SELECT {", ".join(COLUMNS)} FROM mail_messages WHERE message_key = ?', (r[0],)).fetchone()))]
+        out = []
+        for r in conn_ctl.execute('SELECT message_key, action, actor, detail, at FROM mail_events ORDER BY id DESC LIMIT 300'):
+            m = conn_ctl.execute(f'SELECT {", ".join(COLUMNS)} FROM mail_messages WHERE message_key = ?', (r[0],)).fetchone()
+            if can_view(conn_ctl, user, _row(m)):
+                out.append(dict(zip(('message_key', 'action', 'actor', 'detail', 'at'), r)))
+        return out
     out = []
     for r in conn_ctl.execute(f'SELECT {", ".join(COLUMNS)} FROM mail_messages ORDER BY id DESC'):
         m = _row(r)
@@ -142,25 +165,52 @@ def listing(conn_ctl, user: dict, tab: str) -> list[dict]:
     return out
 
 
-def assign(conn_ctl, user: dict, key: str, project_id: str, now: datetime) -> None:
-    """Manual assignment: only by the CURRENT manager of the target project and only for an authorised sender."""
+def _retire_draft(conn_ctl, case_key: str | None, now: datetime, why: str) -> None:
+    """The previous draft and its approval stop being valid (reassignment, changed linkage)."""
+    if not case_key:
+        return
+    case = approvals.details(conn_ctl, case_key)
+    action = {'PENDING_REVIEW': 'INVALIDATE', 'APPROVED': 'INVALIDATE', 'DRAFT': 'CANCEL', 'CHANGES_REQUESTED': 'CANCEL',
+              'INVALIDATED': 'CANCEL'}.get(case['state'])
+    if action:
+        approvals._move(conn_ctl, case['id'], case['state'], action, approvals.SYSTEM, None, why, case['current']['binding'],
+                        store.utc_stamp(now), case['project_id'], case_key)
+
+
+def assign(conn_ctl, user: dict, key: str, project_id: str, now: datetime, expected_version: int | None = None) -> None:
+    """S05-S07: unassigned mail — MAIL_TRIAGE; reassignment — MAIL_TRIAGE or the current project's manager. Target sender
+    authorisation is required. Compare-and-set on the assignment version (concurrent assignments: one wins); a
+    reassignment invalidates the previous draft and its approval."""
     m = message(conn_ctl, user, key)
+    version = m['assignment_version'] if expected_version is None else expected_version
+    refused = ''
     with control._tx(conn_ctl):
-        if project_id not in _managed(conn_ctl, user):
-            raise MailError('Przypisać można tylko do projektu, którym kierujesz.')
-        if m['sender'].casefold() not in _senders(conn_ctl).get(project_id, set()):
+        cur = _row(conn_ctl.execute(f'SELECT {", ".join(COLUMNS)} FROM mail_messages WHERE message_key = ?', (key,)).fetchone())
+        allowed = can_triage(conn_ctl, user) or (cur['project_id'] is not None and cur['project_id'] in _managed(conn_ctl, user))
+        if not allowed:
+            raise MailError('Przypisanie wymaga uprawnienia MAIL_TRIAGE albo roli kierownika bieżącego projektu wiadomości.')
+        if project_id not in _senders(conn_ctl):
+            raise MailError('Nieznany lub zarchiwizowany projekt.')
+        if cur['sender'].casefold() not in _senders(conn_ctl)[project_id]:
             _event(conn_ctl, key, 'ASSIGNMENT_REFUSED', user['username'], f'{project_id}: nadawca nieautoryzowany', now)
-            refused = True
+            refused = 'Nadawca nie jest autoryzowany dla tego projektu — odpowiedź zewnętrzna jest niedozwolona.'
+        elif cur['project_id'] == project_id:
+            raise MailError('Wiadomość jest już przypisana do tego projektu.')
         else:
-            conn_ctl.execute("UPDATE mail_messages SET project_id = ?, assignment = 'MANUAL' WHERE message_key = ?", (project_id, key))
-            _event(conn_ctl, key, 'ASSIGNED_MANUAL', user['username'], project_id, now)
-            refused = False
+            if conn_ctl.execute("UPDATE mail_messages SET project_id = ?, assignment = 'MANUAL', assignment_version = assignment_version + 1, "
+                                'case_key = NULL WHERE message_key = ? AND assignment_version = ?', (project_id, key, version)).rowcount != 1:
+                raise MailError('Wiadomość została w międzyczasie przypisana przez kogoś innego — odśwież widok.')
+            _retire_draft(conn_ctl, cur['case_key'], now, f'Wiadomość przypisano do innego projektu ({project_id}).')
+            _event(conn_ctl, key, 'REASSIGNED' if cur['project_id'] else 'ASSIGNED_MANUAL', user['username'],
+                   f"{cur['project_id'] or '—'} → {project_id}", now)
     if refused:
-        raise MailError('Nadawca nie jest autoryzowany dla tego projektu — odpowiedź zewnętrzna jest niedozwolona.')
+        raise MailError(refused)
 
 
 def draft(conn_data, conn_ctl, user: dict, key: str, now: datetime) -> str:
-    """Draft reply → CLIENT_REPLY case. Recipient = the authorised sender only; content = approved public facts only."""
+    """Draft reply -> CLIENT_REPLY case, deduplicated per (message, assignment version): concurrent requests yield one
+    case. Recipient = the authorised sender; content = approved public facts; the approval stays bound to the message's
+    project, assignment version and sender."""
     m = message(conn_ctl, user, key)
     if not m['project_id'] or m['project_id'] not in _managed(conn_ctl, user):
         raise MailError('Najpierw przypisz wiadomość do projektu, którym kierujesz.')
@@ -169,10 +219,19 @@ def draft(conn_data, conn_ctl, user: dict, key: str, now: datetime) -> str:
     authorised = _senders(conn_ctl).get(m['project_id'], set())
     if m['sender'].casefold() not in authorised:
         raise MailError('Nadawca nie jest autoryzowany dla projektu — odpowiedź zewnętrzna jest niedozwolona.')
+    prefix = store.key('mail-reply', key, m['assignment_version'])[:-1] + ','
+    attempt = conn_ctl.execute("SELECT count(*) FROM approval_cases WHERE substr(dedup_key, 1, length(?)) = ? "
+                               "AND state IN ('REJECTED', 'EXPIRED', 'CANCELLED', 'INVALIDATED')", (prefix, prefix)).fetchone()[0]
     case_key = copilot.create_client_reply_case(conn_ctl, conn_data, user, m['project_id'], m['language'], now, recipients=[m['sender']],
                                                 origin=f'mail:{key}', subject=f"Re: {m['subject']}",
-                                                config={'authorized_senders': sorted(authorised)})
+                                                config={'authorized_senders': sorted(authorised)},
+                                                mail={'mail': key, 'assignment_version': m['assignment_version']},
+                                                dedup_key=store.key('mail-reply', key, m['assignment_version'], attempt))
     with control._tx(conn_ctl):
-        conn_ctl.execute('UPDATE mail_messages SET case_key = ? WHERE message_key = ?', (case_key, key))
-        _event(conn_ctl, key, 'DRAFT_CASE_CREATED', user['username'], case_key, now)
+        if conn_ctl.execute('UPDATE mail_messages SET case_key = ? WHERE message_key = ? AND assignment_version = ? AND project_id = ?',
+                            (case_key, key, m['assignment_version'], m['project_id'])).rowcount != 1:
+            raise MailError('Przypisanie wiadomości zmieniło się w trakcie — szkic nie został powiązany.')
+        if not conn_ctl.execute("SELECT 1 FROM mail_events WHERE message_key = ? AND action = 'DRAFT_CASE_CREATED' AND detail = ?",
+                                (key, f"{case_key} v{m['assignment_version']}")).fetchone():
+            _event(conn_ctl, key, 'DRAFT_CASE_CREATED', user['username'], f"{case_key} v{m['assignment_version']}", now)
     return case_key

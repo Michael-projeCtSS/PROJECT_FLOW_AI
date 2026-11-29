@@ -191,7 +191,7 @@ class DeterministicProvider(Provider):
                 eid = ctx.cite('Task', key, f"{t.get('status', '')} · termin {t.get('due_date') or 'brak'}")
                 out.append(f"zadanie {key} ({t.get('department', '')}): {t.get('status', '')}, termin {t.get('due_date') or 'brak'} [{eid}]")
             else:
-                out.append(f'{item} (poza Twoim zakresem danych)')
+                out.append('pozycja poza Twoim zakresem danych (bez szczegółów)')
         return out
 
     def _blocks(self, ctx: Context, q: str):
@@ -324,13 +324,49 @@ class ExternalLLMProvider(Provider):
 PROVIDERS = {p.name: p for p in (DeterministicProvider(), MockProvider(), ExternalLLMProvider())}
 
 
+ENTITY_TOKEN = re.compile(r'\b[A-Z][A-Z0-9]{0,5}-[A-Z0-9][A-Z0-9-]{0,20}\b')
+EVIDENCE_REF = re.compile(r'\bE\d{1,4}\b')
+VIEW_PATHS = ('dashboard', 'project', 'my-tasks', 'flow', 'documents', 'cards', 'notifications', 'reports', 'history', 'assistant', 'reminders')
+FRESHNESS_NOTE = 'Dane niepełne'
+
+
 def validate(answer: Answer, ctx: Context) -> Answer:
-    """Evidence must come from the authorised context; unknown actions are dropped."""
-    unknown = [e for e in answer.evidence_ids if e not in ctx.evidence]
-    if unknown:
+    """S08 output contract (for every provider, an LLM included — it is never a source of truth):
+    format and sizes; every cited evidence id exists in the AUTHORISED context; every line that names a project record
+    cites evidence and names only records of this authorised context (no other project, no out-of-scope record);
+    incomplete data always carries a freshness note; actions only from the allow-list with validated parameters and the
+    permissions of the current role. Violations raise ValueError (the caller falls back to a labelled refusal)."""
+    if not isinstance(answer.lines, list) or len(answer.lines) > 200 or any(not isinstance(x, str) or len(x) > 2000 for x in answer.lines):
+        raise ValueError('ANSWER_FORMAT_INVALID')
+    if any(not isinstance(e, str) or e not in ctx.evidence for e in answer.evidence_ids):
         raise ValueError('EVIDENCE_NOT_IN_CONTEXT')
-    answer.actions = [a for a in answer.actions if a.get('type') in ALLOWED_ACTIONS]
+    known = {k for (_, k) in ctx.state} | {ctx.project_id}
+    for line in answer.lines:
+        cited = EVIDENCE_REF.findall(line)
+        if any(c not in ctx.evidence for c in cited):
+            raise ValueError('EVIDENCE_NOT_IN_CONTEXT')
+        tokens = [t for t in ENTITY_TOKEN.findall(line) if not t.startswith(ctx.project_id)]
+        if any(t not in known for t in tokens):
+            raise ValueError('UNKNOWN_OR_UNAUTHORISED_RECORD')
+        if tokens and not cited:
+            raise ValueError('CLAIM_WITHOUT_EVIDENCE')
+    if ctx.completeness != 'FULL' and not any(FRESHNESS_NOTE in n for n in answer.notes):
+        answer.notes.append(f'{FRESHNESS_NOTE} (stan: {ctx.completeness}) — brak pozycji w odpowiedzi nie oznacza braku problemu.')
+    actions = []
+    for a in answer.actions:
+        if not isinstance(a, dict):
+            continue
+        if a.get('type') == 'CREATE_CLIENT_REPLY_CASE' and a.get('lang') in ('pl', 'en') and ctx.scope.is_pm:
+            actions.append({'type': a['type'], 'lang': a['lang'], 'label': str(a.get('label', ''))[:120]})
+        elif a.get('type') == 'OPEN_VIEW' and re.fullmatch(rf'/p/{re.escape(ctx.project_id)}/({"|".join(VIEW_PATHS)})', str(a.get('href', ''))):
+            actions.append({'type': 'OPEN_VIEW', 'href': a['href'], 'label': str(a.get('label', ''))[:120]})
+    answer.actions = actions
     return answer
+
+
+def _retention(conn_ctl, now: datetime) -> None:
+    days = settings(conn_ctl).get('history_retention_days', 30)
+    conn_ctl.execute('DELETE FROM copilot_messages WHERE at < ?', (store.utc_stamp(now - timedelta(days=days)),))
 
 
 def ask(conn_ctl, conn_data, user: dict, project_id: str, question: str, now: datetime) -> tuple[Answer, Context]:
@@ -340,19 +376,39 @@ def ask(conn_ctl, conn_data, user: dict, project_id: str, question: str, now: da
     if provider.is_llm:
         provider = PROVIDERS['deterministic']  # a not-configured LLM is never used; the UI says which provider answered
     answer = validate(provider.answer(question, ctx), ctx)
-    conn_ctl.execute('INSERT INTO copilot_messages (user_id, project_id, question, intent, provider, answer_json, at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    _retention(conn_ctl, now)
+    conn_ctl.execute('INSERT INTO copilot_messages (user_id, project_id, question, intent, provider, answer_json, at, role) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
                      (user['id'], project_id, question, answer.intent, answer.provider,
                       json.dumps({'lines': answer.lines, 'evidence': [ctx.evidence[e] for e in answer.evidence_ids],
-                                                'actions': answer.actions, 'notes': answer.notes, 'completeness': ctx.completeness},
-                                               ensure_ascii=False), store.utc_stamp(now)))
+                                  'actions': answer.actions, 'notes': answer.notes, 'completeness': ctx.completeness}, ensure_ascii=False),
+                      store.utc_stamp(now), ctx.role))
     return answer, ctx
 
 
-def history(conn_ctl, user: dict, project_id: str, limit: int = 20) -> list[dict]:
-    rows = conn_ctl.execute('SELECT question, intent, provider, answer_json, at FROM copilot_messages WHERE user_id = ? AND project_id = ? '
+HIDDEN = 'Odpowiedź ukryta: Twoje uprawnienia lub dane zmieniły się od czasu tej rozmowy (cytowane rekordy nie są już dostępne dla Twojej roli).'
+
+
+def history(conn_ctl, conn_data, user: dict, project_id: str, now: datetime, limit: int = 20) -> list[dict]:
+    """S04: history is re-authorised on every read — current role required; an answer is shown only if it was given to
+    the SAME role and every cited record is still visible to the user now; expired entries are removed (retention)."""
+    ctx = build_context(conn_ctl, conn_data, user, project_id, now)  # PermissionError without a current role
+    _retention(conn_ctl, now)
+    rows = conn_ctl.execute('SELECT question, intent, provider, answer_json, at, role FROM copilot_messages WHERE user_id = ? AND project_id = ? '
                             'ORDER BY id DESC LIMIT ?', (user['id'], project_id, limit)).fetchall()
-    return [{'question': q, 'intent': i, 'provider': PROVIDERS.get(p, PROVIDERS['deterministic']).label, **json.loads(a), 'at': at}
-            for q, i, p, a, at in reversed(rows)]
+    out = []
+    for q, i, p, a, at, role in reversed(rows):
+        data = json.loads(a)
+        visible = role == ctx.role and all((e['kind'], e['key']) in ctx.state for e in data.get('evidence', []))
+        item = {'question': q, 'intent': i, 'provider': PROVIDERS.get(p, PROVIDERS['deterministic']).label, 'at': at, **data}
+        if not visible:
+            item.update(lines=[HIDDEN], evidence=[], actions=[], notes=[], hidden=True)
+        out.append(item)
+    return out
+
+
+def clear_history(conn_ctl, user: dict, project_id: str) -> int:
+    """A user deletes his/her own conversation in one project (other users and projects are untouched)."""
+    return conn_ctl.execute('DELETE FROM copilot_messages WHERE user_id = ? AND project_id = ?', (user['id'], project_id)).rowcount
 
 
 # --- client reply drafts (shared with the Mail Center) ---------------------------------------------------------
@@ -372,7 +428,8 @@ def client_reply_draft(conn_ctl, conn_data, project_id: str, lang: str, now: dat
 
 
 def create_client_reply_case(conn_ctl, conn_data, user: dict, project_id: str, lang: str, now: datetime, recipients: list | None = None,
-                             origin: str | None = None, subject: str = 'Status projektu', config: dict | None = None) -> str:
+                             origin: str | None = None, subject: str = 'Status projektu', config: dict | None = None,
+                             mail: dict | None = None, dedup_key: str | None = None) -> str:
     from . import approvals
     draft = client_reply_draft(conn_ctl, conn_data, project_id, lang, now, subject)
     if not draft.get('draft'):
@@ -381,14 +438,15 @@ def create_client_reply_case(conn_ctl, conn_data, user: dict, project_id: str, l
     return approvals.create(conn_ctl, conn_data, project_id=project_id, case_type='CLIENT_REPLY', origin=origin or f"user:{user['username']}",
                             title=f'Odpowiedź do klienta ({lang.upper()}): {subject}', body=draft['draft'], language=lang,
                             rationale='Szkic z zatwierdzonych faktów publicznych (bez pól wewnętrznych). Zatwierdzenie nie wysyła wiadomości.',
-                            items=items, recipients=recipients or [], operation={'type': 'SEND_EMAIL_DRAFT_ONLY', 'send_enabled': False},
+                            items=items, recipients=recipients or [],
+                            operation={'type': 'SEND_EMAIL_DRAFT_ONLY', 'send_enabled': False, **(mail or {})}, dedup_key=dedup_key,
                             approver_roles=['PROJECT_MANAGER'], actor=user if origin is None else None, config=config, now=now)
 
 
 # --- AI provider configuration (no secrets) ---------------------------------------------------------------------
 
 def settings(conn_ctl) -> dict:
-    keys = ('provider', 'model', 'mode', 'timeout_s', 'context_limit', 'monthly_budget', 'updated_at', 'updated_by')
+    keys = ('provider', 'model', 'mode', 'timeout_s', 'context_limit', 'monthly_budget', 'updated_at', 'updated_by', 'history_retention_days')
     return dict(zip(keys, conn_ctl.execute(f'SELECT {", ".join(keys)} FROM ai_settings WHERE id = 1').fetchone()))
 
 

@@ -9,6 +9,10 @@ from fastapi.responses import RedirectResponse
 from .. import approvals, control, copilot
 from . import data
 
+REMINDER_LABELS = {'TASK_DUE_SOON': 'Zbliża się termin', 'TASK_OVERDUE': 'Po terminie', 'TASK_ESCALATION': 'Eskalacja: zadanie po terminie',
+                   'HANDOFF_WAITING': 'Przekazanie po terminie', 'HANDOFF_ESCALATION': 'Eskalacja: przekazanie',
+                   'APPROVAL_PENDING': 'Sprawa czeka na decyzję', 'APPROVAL_ESCALATION': 'Eskalacja: sprawa bez decyzji'}
+
 
 def install(app, cfg, dbs, user_of, render, read_form, one, admin_of) -> None:
     def project_user(request, aconn, pid):
@@ -23,7 +27,8 @@ def install(app, cfg, dbs, user_of, render, read_form, one, admin_of) -> None:
             ctx = copilot.build_context(aconn, dconn, user, pid, cfg.clock())
             provider = copilot.PROVIDERS.get(copilot.settings(aconn)['provider'], copilot.PROVIDERS['deterministic'])
             return render(request, 'assistant.html', {
-                'access': access, 'active': 'assistant', 'history': copilot.history(aconn, user, pid), 'suggested': copilot.SUGGESTED,
+                'access': access, 'active': 'assistant', 'history': copilot.history(aconn, dconn, user, pid, cfg.clock()),
+                'suggested': copilot.SUGGESTED, 'retention': copilot.settings(aconn).get('history_retention_days', 30),
                 'provider': copilot.PROVIDERS['deterministic'] if provider.is_llm else provider, 'completeness': ctx.completeness,
                 'sources': ctx.sources, 'error': error[:200], 'source': data.snapshot(dconn, access, cfg.clock())[0]})
 
@@ -37,6 +42,14 @@ def install(app, cfg, dbs, user_of, render, read_form, one, admin_of) -> None:
                 copilot.ask(aconn, dconn, user, pid, question, cfg.clock())
         return RedirectResponse(f'/p/{quote(pid)}/assistant#last', status_code=303)
 
+    @app.post('/p/{pid}/assistant/clear')
+    async def assistant_clear(request: Request, pid: str):
+        with dbs() as (_, aconn):
+            user, _ = project_user(request, aconn, pid)
+            await read_form(request, user)
+            copilot.clear_history(aconn, user, pid)
+        return RedirectResponse(f'/p/{quote(pid)}/assistant', status_code=303)
+
     @app.post('/p/{pid}/assistant/reply-case')
     async def assistant_reply_case(request: Request, pid: str):
         with dbs() as (dconn, aconn):
@@ -49,6 +62,28 @@ def install(app, cfg, dbs, user_of, render, read_form, one, admin_of) -> None:
             except approvals.ApprovalError as exc:
                 return RedirectResponse(f'/p/{quote(pid)}/assistant?error={quote(str(exc)[:200])}', status_code=303)
         return RedirectResponse(f'/approvals/{key}', status_code=303)
+
+    @app.get('/p/{pid}/reminders')
+    def reminders_view(request: Request, pid: str):
+        from .. import reminders
+        with dbs() as (dconn, aconn):
+            user, access = project_user(request, aconn, pid)
+            return render(request, 'reminders.html', {'access': access, 'active': 'reminders', 'items': reminders.for_role(dconn, pid, access.role),
+                                                      'kinds': REMINDER_LABELS, 'source': data.snapshot(dconn, access, cfg.clock())[0]})
+
+    @app.post('/p/{pid}/reminders/mute')
+    async def reminders_mute(request: Request, pid: str):
+        from .. import reminders
+        with dbs() as (_, aconn):
+            user, _ = project_user(request, aconn, pid)
+            form = await read_form(request, user)
+            hours = one(form, 'hours', '24')
+            try:
+                reminders.mute(aconn, user, pid, one(form, 'entity_kind')[:40], one(form, 'entity_key'), int(hours) if hours.isdigit() else 0,
+                               cfg.clock())
+            except reminders.ReminderError as exc:
+                raise control.ControlError(str(exc)) from exc
+        return RedirectResponse(f'/p/{quote(pid)}/reminders', status_code=303)
 
     @app.get('/admin/ai')
     def ai_settings(request: Request, error: str = '', saved: str = ''):

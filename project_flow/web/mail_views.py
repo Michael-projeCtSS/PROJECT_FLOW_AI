@@ -17,14 +17,16 @@ def install(app, cfg, dbs, user_of, render, read_form, one) -> None:
         except PermissionError as exc:
             raise data.Forbidden('mail') from exc
         return render(request, 'mail_message.html', {'active': 'mail', 'm': m, 'classes': mailcenter.CLASSES, 'message': message,
-                                                     'error': error, 'managed': sorted(mailcenter._managed(aconn, user)),
+                                                     'error': error,
+                                                     'managed': sorted(mailcenter._senders(aconn)) if mailcenter.can_triage(aconn, user)
+                                                     else sorted(mailcenter._managed(aconn, user)),
                                                      'states': approvals.STATES}, 400 if error else 200)
 
     @app.get('/mail-center')
     def mail_center(request: Request, tab: str = 'inbox'):
         with dbs() as (_, aconn):
             user = user_of(request, aconn)
-            if not mailcenter._managed(aconn, user):
+            if not mailcenter.can_open_center(aconn, user):
                 raise data.Forbidden('mail')
             tab = tab if tab in dict(mailcenter.TABS) else 'inbox'
             return render(request, 'mail_center.html', {'active': 'mail', 'tab': tab, 'tabs': mailcenter.TABS, 'demo': cfg.demo,
@@ -36,7 +38,7 @@ def install(app, cfg, dbs, user_of, render, read_form, one) -> None:
         with dbs() as (_, aconn):
             user = user_of(request, aconn)
             await read_form(request, user)
-            if not cfg.demo or not mailcenter._managed(aconn, user):
+            if not cfg.demo or not mailcenter.can_open_center(aconn, user):
                 raise data.Forbidden('mail')
             mailcenter.load_synthetic(aconn, cfg.clock())
         return RedirectResponse('/mail-center', status_code=303)

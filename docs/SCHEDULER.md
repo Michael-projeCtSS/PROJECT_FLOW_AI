@@ -20,3 +20,11 @@ Dzierżawa (brak równoczesnego wykonania), klucz idempotencji (ten sam termin n
 - Pętla w tle (wątek daemon, co 30 s) w trybie `start_demo.ps1` / `python -m project_flow.web --demo`; nic nie robi, dopóki kill switch jest włączony lub żadne zadanie nie jest włączone. Testy wywołują `tick()` bezpośrednio.
 - Panel administratora „Harmonogram automatyzacji”: zadania, stan kolejki, ostatnie i następne wykonania (czas Warszawy), błędy, historia, zatrzymanie/wznowienie, „Uruchom teraz”, „Wykonaj zaległe” — z autoryzacją, CSRF i audytem. „Uruchom teraz” jest świadomą akcją administratora (działa także przy włączonym kill switchu, który blokuje wykonanie automatyczne).
 - Demo C5: `python -m project_flow.demo_scheduler --report docs/examples/DEMO-D-harmonogram.md` (10 kroków, restart bez duplikatów).
+
+## Sprint 08 — bezpieczeństwo wykonania (S01–S03)
+- **Worker**: unikalny identyfikator procesu (`WORKER_ID`); claim w transakcji ponownie sprawdza `enabled`, stan, termin i kill switch; ręczne i automatyczne uruchomienia współdzielą tę samą dzierżawę.
+- **Fencing**: każdy claim zwiększa `jobs.fence`; zapis wyniku i odnowienie dzierżawy wymagają zgodnego tokenu — nieaktualny worker kończy się wynikiem `STALE` i nie zmienia stanu zadania.
+- **Odnawianie dzierżawy i anulowanie**: `RunContext.check()` wywoływane przez handlery między jednostkami pracy odnawia dzierżawę, sprawdza token, kill switch i limit czasu. To **anulowanie kooperacyjne**, nie twardy timeout.
+- **Idempotencja**: `execution_key` (zadanie + termin) oddzielony od numeru próby (`attempt`); raporty zapisywane raz na wykonanie (unikalny indeks), powiadomienia, sprawy i przypomnienia deduplikowane własnymi kluczami — ponowienie po awarii nie tworzy duplikatów.
+- **Wyniki**: `OK`, `PARTIAL` (część źródeł nieudana), `FAILED` (wszystkie jednostki nieudane — ponowienie z backoffem), `TIMEOUT`, `CANCELLED` (kill switch), `ABANDONED`, `STALE`.
+- **Przypomnienia (S09)**: `project_flow/reminders.py` — zbliżający się termin, po terminie, eskalacja, przekazania po terminie, sprawy czekające na decyzję; progi konfigurowalne, deduplikacja per etap, wyciszanie rekordu (audyt), widok „Przypomnienia” w projekcie; bez wysyłki.

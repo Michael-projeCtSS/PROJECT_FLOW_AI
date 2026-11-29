@@ -93,13 +93,23 @@ def _source_versions(conn_ctl, entry: dict, proof: list[dict]) -> dict:
 
 
 def _binding(project_id: str, version: int, proposal: dict, evidence_items: list[dict], config_hash: str,
-             sources: dict | None = None, activation: int | None = None) -> dict:
-    return {'project_id': project_id, 'version': version, 'policy': POLICY_VERSION, 'config': config_hash,
+             sources: dict | None = None, activation: int | None = None, mail: list | None = None) -> dict:
+    return {'project_id': project_id, 'version': version, 'policy': POLICY_VERSION, 'config': config_hash, 'mail': mail,
             'content': _hash({k: proposal.get(k) for k in ('title', 'body', 'operation', 'language')}),
             'recipients': sorted(proposal.get('recipients') or []),
             'evidence': [[e['kind'], e['key'], e['field'], e['value'], e['source_id']] for e in evidence_items],
             'sources': sources or {}, 'activation': activation,
             'conflicts': sorted({json.dumps(e['conflict'], sort_keys=True) for e in evidence_items if e.get('conflict')})}
+
+
+def _mail_state(conn_ctl, operation: dict) -> list | None:
+    """S05-S07: a reply drafted for a message is bound to the message's CURRENT project, assignment version and sender
+    (reassignment or a changed linkage invalidates the draft and its approval)."""
+    key = (operation or {}).get('mail')
+    if not key:
+        return None
+    row = conn_ctl.execute('SELECT project_id, assignment_version, sender FROM mail_messages WHERE message_key = ?', (key,)).fetchone()
+    return [key, *row] if row else [key, None, None, None]
 
 
 def _activation(conn_data, project_id: str, operation: dict) -> int | None:
@@ -160,7 +170,7 @@ def create(conn_ctl, conn_data, *, project_id: str, case_type: str, origin: str,
                 'language': language}
     cfg_hash = _config_hash(entry, config, case_type)
     binding = _binding(project_id, 1, proposal, proof, cfg_hash, _source_versions(conn_ctl, entry, proof),
-                       _activation(conn_data, project_id, proposal['operation']))
+                       _activation(conn_data, project_id, proposal['operation']), _mail_state(conn_ctl, proposal['operation']))
     with control._tx(conn_ctl):
         if viewer is not None and _role(conn_ctl, actor, project_id) is None:  # re-checked inside the transaction
             raise ApprovalError('Sprawę może utworzyć tylko uczestnik projektu.')
@@ -306,7 +316,8 @@ def current_binding(conn_ctl, conn_data, case: dict, version: dict, now: datetim
     entry = project_entry(conn_ctl, case['project_id'])
     proof = evidence(conn_data, entry, version['items'], _stamp(now))
     return _binding(case['project_id'], case['version'], version['proposal'], proof, _config_hash(entry, version['config'], case['case_type']),
-                    _source_versions(conn_ctl, entry, proof), _activation(conn_data, case['project_id'], version['proposal']['operation']))
+                    _source_versions(conn_ctl, entry, proof), _activation(conn_data, case['project_id'], version['proposal']['operation']),
+                    _mail_state(conn_ctl, version['proposal']['operation']))
 
 
 def decide(conn_ctl, conn_data, user: dict, case_key: str, action: str, *, version: int, binding_hash: str, reason: str = '',
@@ -383,6 +394,8 @@ def _why(old: dict, new: dict) -> str:
         parts.append('zmiana konfiguracji projektu lub mapowania źródła')
     if old.get('conflicts') != new.get('conflicts'):
         parts.append('zmiana konfliktów danych')
+    if old.get('mail') != new.get('mail'):
+        parts.append('zmiana przypisania wiadomości, projektu lub nadawcy')
     if old.get('policy') != new.get('policy'):
         parts.append('nowa wersja polityki bezpieczeństwa')
     return 'Zmieniły się dane: ' + ('; '.join(parts) or 'powiązanie wersji')
@@ -413,7 +426,8 @@ def edit(conn_ctl, conn_data, user: dict, case_key: str, *, version: int, title:
             raise ApprovalError('Ktoś zapisał nowszą wersję — odśwież widok.')
         new_version = version + 1
         binding = _binding(case['project_id'], new_version, proposal, proof, _config_hash(entry, old['config'], case['case_type']),
-                           _source_versions(conn_ctl, entry, proof), _activation(conn_data, case['project_id'], proposal['operation']))
+                           _source_versions(conn_ctl, entry, proof), _activation(conn_data, case['project_id'], proposal['operation']),
+                           _mail_state(conn_ctl, proposal['operation']))
         _insert_version(conn_ctl, case['id'], new_version, proposal, rationale, proof, old['items'], old['config'], binding, user, moment)
         _move(conn_ctl, case['id'], case['state'], 'EDIT', user, _role(conn_ctl, user, case['project_id']), '', binding, moment,
               case['project_id'], case_key, version=new_version)

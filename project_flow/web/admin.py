@@ -129,7 +129,9 @@ def install(app, cfg, dbs, user_of, render) -> None:
     def user_page(request, aconn, user_id, **extra):
         return page(request, 'admin_user.html', {'active': 'admin-users', 'account': control.user(aconn, user_id),
                                                  'departments': control.departments(aconn, active_only=True), 'roles': ROLES,
-                                                 'projects': control.projects(aconn, include_archived=False), **extra},
+                                                 'projects': control.projects(aconn, include_archived=False),
+                                                 'triage': aconn.execute("SELECT 1 FROM user_permissions WHERE user_id = ? AND permission = 'MAIL_TRIAGE'",
+                                                                         (user_id,)).fetchone() is not None, **extra},
                     400 if extra.get('error') else 200)
 
     @app.get('/admin/users/{user_id}')
@@ -159,6 +161,10 @@ def install(app, cfg, dbs, user_of, render) -> None:
                     extra['message'] = 'Zmieniono dostęp do projektu (obowiązuje także w otwartych sesjach).'
                 elif action == 'reset':
                     extra['temporary'] = control.reset_password(aconn, actor, user_id)
+                elif action in ('triage_on', 'triage_off'):
+                    from .. import mailcenter
+                    mailcenter.set_triage(aconn, actor, user_id, action == 'triage_on', cfg.security_clock())
+                    extra['message'] = 'Zmieniono uprawnienie MAIL_TRIAGE.'
                 elif action == 'sessions':
                     extra['message'] = f'Zakończono sesje: {control.invalidate_sessions(aconn, actor, user_id)}.'
                 else:

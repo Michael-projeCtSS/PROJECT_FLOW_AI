@@ -246,7 +246,48 @@ CREATE TABLE generated_reports (
   report_type TEXT NOT NULL, role TEXT, generated_at TEXT NOT NULL, content_json TEXT NOT NULL CHECK (json_valid(content_json))
 ) STRICT;
 """
-MIGRATIONS = (SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9, SCHEMA_V10, SCHEMA_V11)  # v1 = SCHEMA (created with IF NOT EXISTS, also covers pre-versioned P04 databases)
+# v12 (Sprint 08 / ETAP A): scheduler fencing + logical execution vs attempt + PARTIAL/STALE outcomes; idempotent job
+# reports; Copilot history bound to the role that saw it + retention; MAIL_TRIAGE permission; mail assignment version;
+# internal reminder thresholds and mutes.
+SCHEMA_V12 = """
+ALTER TABLE jobs ADD COLUMN fence INTEGER NOT NULL DEFAULT 0;
+DROP TRIGGER job_runs_no_delete;
+CREATE TABLE job_runs_v12 (
+  id INTEGER PRIMARY KEY, job_id INTEGER NOT NULL REFERENCES jobs(id), execution_key TEXT NOT NULL, attempt INTEGER NOT NULL DEFAULT 1,
+  run_key TEXT NOT NULL UNIQUE, fence INTEGER NOT NULL DEFAULT 0, worker TEXT NOT NULL DEFAULT '',
+  trigger TEXT NOT NULL CHECK (trigger IN ('SCHEDULE', 'MANUAL')), started_at TEXT NOT NULL, finished_at TEXT,
+  outcome TEXT NOT NULL CHECK (outcome IN ('RUNNING', 'OK', 'PARTIAL', 'FAILED', 'TIMEOUT', 'CANCELLED', 'ABANDONED', 'STALE')),
+  result_json TEXT NOT NULL DEFAULT '{}', error TEXT NOT NULL DEFAULT ''
+) STRICT;
+INSERT INTO job_runs_v12 (id, job_id, execution_key, attempt, run_key, trigger, started_at, finished_at, outcome, result_json, error)
+  SELECT id, job_id, run_key, 1, run_key, trigger, started_at, finished_at, outcome, result_json, error FROM job_runs;
+DROP TABLE job_runs;
+ALTER TABLE job_runs_v12 RENAME TO job_runs;
+CREATE INDEX job_runs_execution ON job_runs(execution_key);
+CREATE TRIGGER job_runs_no_delete BEFORE DELETE ON job_runs BEGIN SELECT RAISE(ABORT, 'APPEND_ONLY'); END;
+ALTER TABLE generated_reports ADD COLUMN execution_key TEXT;
+CREATE UNIQUE INDEX generated_reports_once ON generated_reports(execution_key, project_id, report_type, ifnull(role, ''))
+  WHERE execution_key IS NOT NULL;
+ALTER TABLE copilot_messages ADD COLUMN role TEXT;
+ALTER TABLE ai_settings ADD COLUMN history_retention_days INTEGER NOT NULL DEFAULT 30;
+CREATE TABLE user_permissions (
+  user_id INTEGER NOT NULL REFERENCES users(id), permission TEXT NOT NULL CHECK (permission IN ('MAIL_TRIAGE')),
+  granted_at TEXT NOT NULL, granted_by TEXT NOT NULL, PRIMARY KEY (user_id, permission)
+) STRICT;
+ALTER TABLE mail_messages ADD COLUMN assignment_version INTEGER NOT NULL DEFAULT 1;
+CREATE TABLE reminder_settings (
+  id INTEGER PRIMARY KEY CHECK (id = 1), before_due_days INTEGER NOT NULL DEFAULT 1 CHECK (before_due_days BETWEEN 0 AND 30),
+  escalate_after_days INTEGER NOT NULL DEFAULT 2 CHECK (escalate_after_days BETWEEN 1 AND 60),
+  approval_wait_hours INTEGER NOT NULL DEFAULT 24 CHECK (approval_wait_hours BETWEEN 1 AND 720),
+  updated_at TEXT NOT NULL DEFAULT '', updated_by TEXT NOT NULL DEFAULT ''
+) STRICT;
+INSERT INTO reminder_settings (id) VALUES (1);
+CREATE TABLE reminder_mutes (
+  project_id TEXT NOT NULL REFERENCES projects(project_id), entity_kind TEXT NOT NULL, entity_key TEXT NOT NULL, muted_until TEXT NOT NULL,
+  muted_by TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (project_id, entity_kind, entity_key)
+) STRICT;
+"""
+MIGRATIONS = (SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9, SCHEMA_V10, SCHEMA_V11, SCHEMA_V12)  # v1 = SCHEMA (created with IF NOT EXISTS, also covers pre-versioned P04 databases)
 
 
 def connect(path: Path) -> sqlite3.Connection:
@@ -343,8 +384,12 @@ def session_user(conn: sqlite3.Connection, token: str | None, now: datetime) -> 
     projects = dict(conn.execute("SELECT up.project_id, up.role FROM user_projects up LEFT JOIN projects p "
                                  "ON p.project_id = up.project_id WHERE up.user_id = ? "
                                  "AND (p.status IS NULL OR p.status <> 'ARCHIVED') ORDER BY up.project_id", (row[0],)))
+    try:  # navigation hint only; every Mail Center action re-checks the permission in the database
+        triage = conn.execute("SELECT 1 FROM user_permissions WHERE user_id = ? AND permission = 'MAIL_TRIAGE'", (row[0],)).fetchone() is not None
+    except sqlite3.OperationalError:
+        triage = False
     return {'id': row[0], 'username': row[1], 'display_name': row[2], 'system_role': row[3], 'csrf': row[4],
-            'must_change_password': bool(row[5]), 'projects': projects}
+            'must_change_password': bool(row[5]), 'projects': projects, 'mail_triage': triage}
 
 
 def end_session(conn: sqlite3.Connection, token: str | None) -> None:

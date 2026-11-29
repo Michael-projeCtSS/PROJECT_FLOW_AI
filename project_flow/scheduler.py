@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import time
+import uuid
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -130,7 +131,7 @@ def ensure_default_jobs(conn_ctl, now: datetime) -> None:
 
 
 JOB_COLUMNS = ('id', 'job_key', 'job_type', 'project_id', 'schedule_kind', 'schedule_json', 'params_json', 'enabled', 'status', 'next_run_at',
-               'attempts', 'max_attempts', 'timeout_s', 'last_result', 'last_error', 'last_run_at', 'lease_until', 'lease_owner')
+               'attempts', 'max_attempts', 'timeout_s', 'last_result', 'last_error', 'last_run_at', 'lease_until', 'lease_owner', 'fence')
 
 
 def _job(conn_ctl, job_id: int) -> dict:
@@ -174,19 +175,58 @@ def set_enabled(conn_ctl, actor: dict, job_id: int, enabled: bool, now: datetime
 
 # --- execution ----------------------------------------------------------------------------------------------------
 
+WORKER_ID = 'w-' + uuid.uuid4().hex[:12]  # unique identity of this process as a scheduler worker
+
+
+class JobCancelled(Exception):
+    """Cooperative cancellation: time limit reached or kill switch turned on during the run."""
+
+
+class StaleWorker(Exception):
+    """The lease was taken over (fencing token changed): this worker must stop writing."""
+
+
+class RunContext:
+    """Given to every handler. `check()` is called between units of work: it enforces the time limit COOPERATIVELY
+    (a single unit — e.g. reading one workbook — is not interrupted), renews the lease, verifies the fencing token
+    and re-checks the kill switch. This is not a hard timeout; the documentation says so."""
+
+    def __init__(self, conn_ctl, job: dict, fence: int, owner: str, run_id: int, execution_key: str, now_real: datetime,
+                 lease_seconds: int, clock=time.monotonic):
+        self.conn_ctl, self.job, self.fence, self.owner = conn_ctl, job, fence, owner
+        self.run_id, self.execution_key, self.now_real = run_id, execution_key, now_real
+        self.lease_seconds, self.clock = lease_seconds, clock
+        self.started = clock()
+        self.deadline = self.started + job['timeout_s']
+
+    def check(self) -> None:
+        elapsed = self.clock() - self.started
+        if self.clock() > self.deadline:
+            raise JobCancelled('przekroczony limit czasu (anulowanie kooperacyjne)')
+        if settings(self.conn_ctl)['kill_switch']:
+            raise JobCancelled('kill switch włączony w trakcie wykonania')
+        lease = _stamp(self.now_real + timedelta(seconds=elapsed + self.lease_seconds))
+        with control._tx(self.conn_ctl):
+            if self.conn_ctl.execute("UPDATE jobs SET lease_until = ? WHERE id = ? AND fence = ? AND lease_owner = ? AND status = 'RUNNING'",
+                                     (lease, self.job['id'], self.fence, self.owner)).rowcount != 1:
+                raise StaleWorker('dzierżawa przejęta przez innego workera')
+
+
 def recover_abandoned(conn_ctl, now_real: datetime) -> int:
-    """After a crash or restart: runs left RUNNING with an expired lease become ABANDONED; the job is retried."""
+    """After a crash or restart: runs left RUNNING with an expired lease become ABANDONED; the job returns to IDLE with
+    the same logical execution (same slot), so the retry is a new ATTEMPT of the same execution. The next claim
+    increments the fencing token, so a late write of the old worker is rejected."""
     stamp = _stamp(now_real)
     rows = conn_ctl.execute("SELECT id FROM jobs WHERE status = 'RUNNING' AND lease_until < ?", (stamp,)).fetchall()
     with control._tx(conn_ctl):
         for (jid,) in rows:
-            conn_ctl.execute("UPDATE job_runs SET outcome = 'ABANDONED', finished_at = ?, error = 'przerwane (restart lub awaria)' "
+            conn_ctl.execute("UPDATE job_runs SET outcome = 'ABANDONED', finished_at = ?, error = 'przerwane (restart lub awaria workera)' "
                              "WHERE job_id = ? AND outcome = 'RUNNING'", (stamp, jid))
             conn_ctl.execute("UPDATE jobs SET status = 'IDLE', lease_until = NULL, lease_owner = NULL, attempts = attempts + 1 WHERE id = ?", (jid,))
     return len(rows)
 
 
-def tick(conn_ctl, conn_data, root, *, now_real: datetime, now_business: datetime, owner: str = 'local') -> dict:
+def tick(conn_ctl, conn_data, root, *, now_real: datetime, now_business: datetime, owner: str = WORKER_ID) -> dict:
     """One scheduler cycle: recover, then run due enabled jobs (capped). Nothing runs while the kill switch is on."""
     cfg = settings(conn_ctl)
     report = {'killed': bool(cfg['kill_switch']), 'recovered': 0, 'ran': [], 'busy': 0}
@@ -197,58 +237,91 @@ def tick(conn_ctl, conn_data, root, *, now_real: datetime, now_business: datetim
                            'ORDER BY next_run_at, id LIMIT ?', (_stamp(now_real), cfg['max_jobs_per_tick'])).fetchall()
     for (jid,) in due:
         outcome = run_job(conn_ctl, conn_data, root, jid, 'SCHEDULE', now_real=now_real, now_business=now_business, owner=owner)
-        if outcome == 'BUSY':
+        if outcome in ('BUSY', 'KILLED', 'NOT_DUE'):
             report['busy'] += 1
         else:
             report['ran'].append(outcome)
     return report
 
 
-def run_job(conn_ctl, conn_data, root, job_id: int, trigger: str, *, now_real: datetime, now_business: datetime, owner: str = 'local',
+def run_job(conn_ctl, conn_data, root, job_id: int, trigger: str, *, now_real: datetime, now_business: datetime, owner: str = WORKER_ID,
             actor: dict | None = None) -> str:
-    job = _job(conn_ctl, job_id)
+    """Claim (lease + fencing token, conditions re-checked inside the transaction) -> run the handler with a RunContext
+    -> finish only if this worker still holds the fencing token. Manual and automatic runs share the same claim."""
+    if settings(conn_ctl)['kill_switch']:
+        return 'KILLED'  # the global kill switch stops every execution, also "run now"
     cfg = settings(conn_ctl)
-    slot = job['next_run_at'] if trigger == 'SCHEDULE' else f'manual:{_stamp(now_real)}'
-    run_key = f"{job['job_key']}:{slot}" + (f"#a{job['attempts']}" if job['attempts'] else '')
-    with control._tx(conn_ctl):  # claim: a lease prevents concurrent execution of the same job
-        if conn_ctl.execute("UPDATE jobs SET status = 'RUNNING', lease_until = ?, lease_owner = ? WHERE id = ? "
-                            "AND (status <> 'RUNNING' OR lease_until < ?)",
-                            (_stamp(now_real + timedelta(seconds=cfg['lease_seconds'])), owner, job_id, _stamp(now_real))).rowcount != 1:
+    stamp = _stamp(now_real)
+    with control._tx(conn_ctl):
+        job = _job(conn_ctl, job_id)
+        if settings(conn_ctl)['kill_switch']:
+            return 'KILLED'
+        busy = job['status'] == 'RUNNING' and (job['lease_until'] or '') >= stamp
+        if busy:
             return 'BUSY'
-        if conn_ctl.execute("SELECT 1 FROM job_runs WHERE run_key = ? AND outcome = 'OK'", (run_key,)).fetchone():
-            conn_ctl.execute("UPDATE jobs SET status = 'IDLE', lease_until = NULL, lease_owner = NULL, next_run_at = ? WHERE id = ?",
-                             (_advance(job, now_real), job_id))
-            return 'SKIPPED'  # idempotency: this slot already ran (crash after the run, before the job update)
-        cur = conn_ctl.execute("INSERT INTO job_runs (job_id, run_key, trigger, started_at, outcome) VALUES (?, ?, ?, ?, 'RUNNING') "
-                               'ON CONFLICT (run_key) DO NOTHING', (job_id, run_key, trigger, _stamp(now_real)))
-        if cur.rowcount != 1:  # the same run key already exists (not OK): never execute it twice
-            conn_ctl.execute("UPDATE jobs SET status = 'IDLE', lease_until = NULL, lease_owner = NULL, attempts = attempts + 1 WHERE id = ?", (job_id,))
-            return 'SKIPPED'
-        run_id = cur.lastrowid
+        if trigger == 'SCHEDULE' and not (job['enabled'] and job['status'] == 'IDLE' and job['next_run_at'] and job['next_run_at'] <= stamp):
+            return 'NOT_DUE'  # disabled, failed or rescheduled meanwhile
+        fence = job['fence'] + 1
+        conn_ctl.execute("UPDATE jobs SET status = 'RUNNING', lease_until = ?, lease_owner = ?, fence = ? WHERE id = ? AND fence = ?",
+                         (_stamp(now_real + timedelta(seconds=cfg['lease_seconds'])), owner, fence, job_id, job['fence']))
+        slot = job['next_run_at'] if trigger == 'SCHEDULE' else f'manual:{stamp}'
+        execution_key = f"{job['job_key']}:{slot}"
+        if conn_ctl.execute("SELECT 1 FROM job_runs WHERE execution_key = ? AND outcome IN ('OK', 'PARTIAL')", (execution_key,)).fetchone():
+            conn_ctl.execute("UPDATE jobs SET status = 'IDLE', lease_until = NULL, lease_owner = NULL, attempts = 0, next_run_at = ? "
+                             'WHERE id = ? AND fence = ?', (_advance(job, now_real) if trigger == 'SCHEDULE' else job['next_run_at'], job_id, fence))
+            return 'SKIPPED'  # this logical execution already completed (crash after the effects, before the job update)
+        attempt = conn_ctl.execute('SELECT count(*) FROM job_runs WHERE execution_key = ?', (execution_key,)).fetchone()[0] + 1
+        run_id = conn_ctl.execute("INSERT INTO job_runs (job_id, execution_key, attempt, run_key, fence, worker, trigger, started_at, outcome) "
+                                  "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'RUNNING')",
+                                  (job_id, execution_key, attempt, f'{execution_key}#{attempt}', fence, owner, trigger, stamp)).lastrowid
         if actor:
             control.audit(conn_ctl, actor, 'SCHEDULER_JOB_RUN_NOW', project_id=job['project_id'], target=job['job_key'])
-    started = time.monotonic()
+    ctx = RunContext(conn_ctl, job, fence, owner, run_id, execution_key, now_real, cfg['lease_seconds'])
     try:
-        result = HANDLERS[job['job_type']](conn_ctl, conn_data, root, job, now_business, run_id)
-        outcome = 'TIMEOUT' if time.monotonic() - started > job['timeout_s'] else 'OK'
-        error = 'przekroczony limit czasu' if outcome == 'TIMEOUT' else ''
+        ctx.check()
+        result = HANDLERS[job['job_type']](conn_ctl, conn_data, root, job, now_business, ctx)
+        units, failed = result.get('units', 0), result.get('failed', 0)
+        outcome = 'FAILED' if units and failed == units else 'PARTIAL' if failed else 'OK'
+        error = f'nieudane jednostki: {failed}/{units}' if failed else ''
+    except StaleWorker as exc:
+        _finish_stale(conn_ctl, run_id, now_real, str(exc))
+        return 'STALE'
+    except JobCancelled as exc:
+        result, outcome, error = {}, 'TIMEOUT' if 'limit' in str(exc) else 'CANCELLED', str(exc)
     except Exception as exc:  # recorded, retried with backoff
         result, outcome = {}, 'FAILED'
         error = type(exc).__name__ + (f': {exc}' if isinstance(exc, (SchedulerError, approvals.ApprovalError, store.StoreError)) else '')
+    return _finish(conn_ctl, job, fence, run_id, trigger, outcome, result, error, now_real)
+
+
+def _finish_stale(conn_ctl, run_id: int, now_real: datetime, error: str) -> None:
+    with control._tx(conn_ctl):
+        conn_ctl.execute("UPDATE job_runs SET outcome = 'STALE', finished_at = ?, error = ? WHERE id = ? AND outcome = 'RUNNING'",
+                         (_stamp(now_real), error[:300], run_id))
+
+
+def _finish(conn_ctl, job: dict, fence: int, run_id: int, trigger: str, outcome: str, result: dict, error: str, now_real: datetime) -> str:
     stamp = _stamp(now_real)
     with control._tx(conn_ctl):
-        conn_ctl.execute('UPDATE job_runs SET outcome = ?, finished_at = ?, result_json = ?, error = ? WHERE id = ?',
-                         (outcome, stamp, json.dumps(result, ensure_ascii=False, default=str), error[:300], run_id))
-        if outcome == 'OK':
-            conn_ctl.execute("UPDATE jobs SET status = ?, attempts = 0, last_result = ?, last_error = '', last_run_at = ?, lease_until = NULL, "
-                             'lease_owner = NULL, next_run_at = ? WHERE id = ?',
-                             ('IDLE', _summary(result), stamp, _advance(job, now_real) if trigger == 'SCHEDULE' else job['next_run_at'], job_id))
+        ok = outcome in ('OK', 'PARTIAL')
+        if ok:
+            changed = conn_ctl.execute("UPDATE jobs SET status = 'IDLE', attempts = 0, last_result = ?, last_error = ?, last_run_at = ?, "
+                                       'lease_until = NULL, lease_owner = NULL, next_run_at = ? WHERE id = ? AND fence = ?',
+                                       (_summary(result), error[:300], stamp, _advance(job, now_real) if trigger == 'SCHEDULE' else job['next_run_at'],
+                                        job['id'], fence)).rowcount
         else:
             attempts = job['attempts'] + 1
             exhausted = attempts >= job['max_attempts']
             retry = None if exhausted else _stamp(now_real + timedelta(minutes=min(2 ** attempts, MAX_BACKOFF_MINUTES)))
-            conn_ctl.execute('UPDATE jobs SET status = ?, attempts = ?, last_error = ?, last_run_at = ?, lease_until = NULL, lease_owner = NULL, '
-                             'next_run_at = ? WHERE id = ?', ('FAILED' if exhausted else 'IDLE', attempts, error[:300], stamp, retry, job_id))
+            changed = conn_ctl.execute('UPDATE jobs SET status = ?, attempts = ?, last_error = ?, last_run_at = ?, lease_until = NULL, '
+                                       'lease_owner = NULL, next_run_at = ? WHERE id = ? AND fence = ?',
+                                       ('FAILED' if exhausted else 'IDLE', attempts, error[:300], stamp, retry, job['id'], fence)).rowcount
+        if changed != 1:  # fencing: a newer worker owns the job; never overwrite its state
+            conn_ctl.execute("UPDATE job_runs SET outcome = 'STALE', finished_at = ?, error = 'zapis odrzucony (nieaktualny token)' WHERE id = ?",
+                             (stamp, run_id))
+            return 'STALE'
+        conn_ctl.execute('UPDATE job_runs SET outcome = ?, finished_at = ?, result_json = ?, error = ? WHERE id = ?',
+                         (outcome, stamp, json.dumps(result, ensure_ascii=False, default=str), error[:300], run_id))
     return outcome
 
 
@@ -261,73 +334,89 @@ def _summary(result: dict) -> str:
     return ', '.join(f'{k}: {v}' for k, v in result.items() if not isinstance(v, (dict, list)))[:300]
 
 
-# --- handlers: internal functions only ------------------------------------------------------------------------------
+# --- handlers: internal functions only; ctx.check() between units ----------------------------------------------------
 
 def _entries(conn_ctl, job: dict) -> list[dict]:
     return [e for e in control.registry(conn_ctl) if job['project_id'] in (None, e['project_id'])]
 
 
-def _source_refresh(conn_ctl, conn_data, root, job, now, run_id) -> dict:
+def _source_refresh(conn_ctl, conn_data, root, job, now, ctx) -> dict:
     as_of = reports.warsaw(now).date()
-    out = {'projects': 0, 'outcomes': []}
+    out = {'units': 0, 'failed': 0, 'outcomes': []}
     for entry in _entries(conn_ctl, job):
         pid = entry['project_id']
-        out['outcomes'].append(f"{pid}: {store.ingest_project(conn_data, root, pid, as_of, now)['outcome']}")
+        ctx.check()
+        r = store.ingest_project(conn_data, root, pid, as_of, now)
+        out['units'] += 1
+        out['failed'] += r['outcome'] == 'FAILED'
+        out['outcomes'].append(f"{pid}: {r['outcome']}{' (' + r['error_code'] + ')' if r.get('error_code') else ''}")
         for src in control.sources(conn_ctl, pid):
             if not src['is_primary'] and src['active'] and src['path'] and src['config']:
-                out['outcomes'].append(f"{src['source_id']}: {connect.ingest(conn_data, root, src, as_of, now, entry.get('workflow'), entry)['outcome']}")
+                ctx.check()
+                r = connect.ingest(conn_data, root, src, as_of, now, entry.get('workflow'), entry)
+                out['units'] += 1
+                out['failed'] += r['outcome'] == 'FAILED'
+                out['outcomes'].append(f"{src['source_id']}: {r['outcome']}{' (' + r['error_code'] + ')' if r.get('error_code') else ''}")
         connect.detect_consolidated(conn_data, entry, now)
         maintenance.run_once(conn_ctl, conn_data, now, {pid})
-        out['projects'] += 1
     return out
 
 
-def _approval_maintenance(conn_ctl, conn_data, root, job, now, run_id) -> dict:
+def _approval_maintenance(conn_ctl, conn_data, root, job, now, ctx) -> dict:
+    ctx.check()
     r = maintenance.run_once(conn_ctl, conn_data, now, {job['project_id']} if job['project_id'] else None)
     return {k: v for k, v in r.items() if k != 'projects'}
 
 
-def _automation(conn_ctl, conn_data, root, job, now, run_id) -> dict:
+def _automation(conn_ctl, conn_data, root, job, now, ctx) -> dict:
+    ctx.check()
     r = automation_runtime.process(conn_ctl, conn_data, now, {job['project_id']} if job['project_id'] else None)
     return {k: v for k, v in r.items() if k != 'projects'}
 
 
-def _save_report(conn_ctl, run_id, pid, rtype, role, content, now) -> None:
-    conn_ctl.execute('INSERT INTO generated_reports (job_run_id, project_id, report_type, role, generated_at, content_json) VALUES (?, ?, ?, ?, ?, ?)',
-                     (run_id, pid, rtype, role, _stamp(now), json.dumps(content, ensure_ascii=False, default=str)))
+def _save_report(conn_ctl, ctx, pid, rtype, role, content, now) -> bool:
+    """Idempotent per logical execution: a retry after a crash never stores the same report twice."""
+    return conn_ctl.execute('INSERT INTO generated_reports (job_run_id, execution_key, project_id, report_type, role, generated_at, content_json) '
+                            'VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING',
+                            (ctx.run_id, ctx.execution_key, pid, rtype, role, _stamp(now), json.dumps(content, ensure_ascii=False, default=str))
+                            ).rowcount == 1
 
 
-def _daily(conn_ctl, conn_data, root, job, now, run_id) -> dict:
+def _daily(conn_ctl, conn_data, root, job, now, ctx) -> dict:
     made = 0
     for entry in _entries(conn_ctl, job):
         pid = entry['project_id']
         if job['params'].get('audience') == 'staff':
-            roles = sorted({r for r in (entry.get('workflow') or {}).get('departments', {}).values() if r != 'PROJECT_MANAGER'})
-            targets = [('department', r) for r in roles]
+            targets = [('department', r) for r in sorted({r for r in (entry.get('workflow') or {}).get('departments', {}).values() if r != 'PROJECT_MANAGER'})]
         else:
             targets = [('daily', None)]
         for rtype, role in targets:
-            _save_report(conn_ctl, run_id, pid, rtype, role, reports.build(conn_data, root, pid, rtype, now, role=role), now)
-            made += 1
+            ctx.check()
+            made += _save_report(conn_ctl, ctx, pid, rtype, role, reports.build(conn_data, root, pid, rtype, now, role=role), now)
     return {'reports': made}
 
 
-def _weekly(conn_ctl, conn_data, root, job, now, run_id) -> dict:
+def _weekly(conn_ctl, conn_data, root, job, now, ctx) -> dict:
     made = 0
     for entry in _entries(conn_ctl, job):
-        _save_report(conn_ctl, run_id, entry['project_id'], 'weekly', None, reports.build(conn_data, root, entry['project_id'], 'weekly', now), now)
-        made += 1
+        ctx.check()
+        made += _save_report(conn_ctl, ctx, entry['project_id'], 'weekly', None, reports.build(conn_data, root, entry['project_id'], 'weekly', now), now)
     return {'reports': made}
 
 
-def _reminders(conn_ctl, conn_data, root, job, now, run_id) -> dict:
-    soon = _stamp(now + timedelta(hours=24))
-    expiring = conn_ctl.execute("SELECT count(*) FROM approval_cases WHERE state = 'PENDING_REVIEW' AND expires_at <= ?", (soon,)).fetchone()[0]
-    proposals = conn_ctl.execute("SELECT count(*) FROM approval_cases WHERE case_type = 'REMINDER_PROPOSAL' AND state = 'APPROVED'").fetchone()[0]
-    return {'expiring_within_24h': expiring, 'approved_reminder_proposals': proposals, 'sent': 0}
+def _reminders(conn_ctl, conn_data, root, job, now, ctx) -> dict:
+    from . import reminders
+    out = {'created': 0, 'muted': 0, 'sent': 0}
+    for entry in _entries(conn_ctl, job):
+        ctx.check()
+        r = reminders.run(conn_ctl, conn_data, entry, now)
+        out['created'] += r['created']
+        out['muted'] += r['muted']
+    return out
 
 
-def _recovery(conn_ctl, conn_data, root, job, now, run_id) -> dict:
+def _recovery(conn_ctl, conn_data, root, job, now, ctx) -> dict:
+    ctx.check()
     return {'imports': connect.recover_imports(conn_data, conn_ctl), 'effects': approvals.recover_effects(conn_ctl, conn_data, now)}
 
 
