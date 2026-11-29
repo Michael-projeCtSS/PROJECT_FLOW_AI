@@ -1,5 +1,17 @@
 # Raport weryfikacyjny
 
+## 2026-11-29 — Release baseline v0.1.0-alpha (`release/v0.1.0-alpha`)
+
+| Kontrola | Wynik |
+|---|---|
+| Kompletność stosu | wszystkie gałęzie otwartych PR (#1–#19) są przodkami kandydata (`git merge-base --is-ancestor`) |
+| Sekrety | brak wzorców kluczy (OpenAI/AWS/GitHub/Slack/Google, klucze prywatne) w śledzonych plikach (`git grep`) |
+| `.gitignore` | ignorowane: `runtime/`, `*.sqlite`, `.env`, `private/`, `logs/`, `.venv/`, `.claude/settings.local.json`; brak śledzonych baz i plików poświadczeń |
+| Czysta instalacja | nowy klon + nowy venv Python 3.12.10 + `pip install --require-hashes -r requirements.lock.txt` + `pip check` → OK; zainstalowane 28/28 pakietów, wersje identyczne z lockiem, brak braków i nadmiarowych pakietów |
+| Uruchomienie | `python -m project_flow.web --demo` z czystego klonu w głębokim katalogu: **wykryty błąd** — nazwy kopii przesłanych plików (pełny SHA-256) przekraczały limit 260 znaków ścieżki Windows; poprawka (prefiks 32 znaków + weryfikacja pełnego SHA-256 przy odczycie, test manipulacji) w PR #19; po poprawce `/login` 200, `/` 303, zasoby 200 |
+| Regresja | czysty klon `99ce9c5` (tip kandydata, z poprawką): `python -X warn_default_encoding -m pytest -q` → **403 passed** (2 min 25 s) |
+| Migracje | `tests/test_migrations.py` — każda historyczna wersja obu baz → bieżąca (dane v10, kontrola v12) |
+
 ## 2026-11-29 — Sprint 08 / ETAP A
 
 | ID | Test | Wynik |
