@@ -8,3 +8,9 @@ jinja2>=3.1
 uvicorn>=0.32
 # test client for the web application (starlette.testclient)
 httpx>=0.27
+# Sprint 08 / ETAP C: official AI provider client libraries (used only when an administrator enables an external
+# provider; default mode is deterministic and offline). API keys: environment variables or Windows Credential Manager
+# (read-only, project_flow/secret_store.py), never in the repo, SQLite, logs or HTML
+anthropic>=2.14,<3
+openai>=3.60,<4
+ollama>=0.6,<1

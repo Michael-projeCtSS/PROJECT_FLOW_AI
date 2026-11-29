@@ -126,8 +126,8 @@ def test_assistant_page_dashboard_panel_and_ai_settings(dws):
     login(admin, 'admin')
     page = admin.get('/admin/ai').text
     token = re.search(r'name="csrf" value="([^"]+)"', page).group(1)
-    assert 'brak połączenia z modelem LLM' in page
+    assert re.search(r'id="ai-state">([^<]+)<', page).group(1) == 'tryb lokalny (bez modelu językowego)'  # ETAP C: honest state
     r = admin.post('/admin/ai', data={'csrf': token, 'provider': 'deterministic', 'model': 'sk-secret-123', 'timeout_s': '20',
                                       'context_limit': '60', 'monthly_budget': '0'}, follow_redirects=True)
-    assert 'nie może zawierać sekretów' in r.text
+    assert 'bez sekretów' in r.text
     assert admin.get('/p/DEMO-D/assistant').status_code == 403

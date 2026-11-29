@@ -1,5 +1,20 @@
 # Raport weryfikacyjny
 
+## 2026-11-29 — Sprint 08 / ETAP C: dostawcy AI (`feature/ai-providers`)
+
+| Obszar | Test | Wynik |
+|---|---|---|
+| Kontrakt | trzy adaptery przez mock transport: kształt żądania (schemat JSON, limity, `store=false`, `fallbacks`, `num_ctx`), tokeny, ID żądania, test połączenia bez generowania | PASS |
+| Błędy | 401/403/404/429/500/400 → stałe kody, `retry-after`; timeout, brak połączenia, odmowa, obcięcie, niepoprawny JSON | PASS |
+| SSRF | stałe adresy chmury; Ollama tylko pętla zwrotna z portem; odrzucone metadane chmury, sieć prywatna, nazwy, https, dane logowania, ścieżki, zapytania, zapis szesnastkowy | PASS |
+| Sekrety | tylko `PROJECT_FLOW_AI_*_API_KEY` lub Menedżer poświadczeń; zmienne SDK ignorowane; brak klucza w obu bazach, logach i HTML | PASS |
+| Stany | domyślnie wyłączone; nieskonfigurowana → wyłączona → gotowa do testu → połączona; zmiana modelu wymaga testu; 401 → brak uprawnień; 503 → błąd | PASS |
+| Asystent | odpowiedź z dowodami dla trzech dostawców; ≤ limit rekordów; brak rekordów innego projektu i pól kosztów/kontaktów; rejestr bez treści | PASS |
+| Bezpieczeństwo AI | prompt injection: brak wysyłki, spraw, obcych linków i zmiany roli; niepoprawne odpowiedzi modelu → oznaczony tryb awaryjny; szkic do klienta nigdy z modelu | PASS |
+| Limity | budżet 0 i przekroczony, kontekst, limit użytkownika, ponowienie po 429, długi `retry-after`, odwołany klucz, zmienne nadpisujące SDK | PASS |
+| UI | `/admin/ai` tylko administrator, CSRF, walidacja adresów, stan „połączona” po teście; desktop + 375×812 bez przewijania poziomego | PASS |
+| Regresja | `python -X warn_default_encoding -m pytest -q` | **444 passed** |
+
 ## 2026-11-29 — Release baseline v0.1.0-alpha (`release/v0.1.0-alpha`)
 
 | Kontrola | Wynik |
