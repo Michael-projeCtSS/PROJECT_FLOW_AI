@@ -1,5 +1,18 @@
 # Raport weryfikacyjny
 
+## 2026-11-29 — Sprint 08 / ETAP A
+
+| ID | Test | Wynik |
+|---|---|---|
+| S01–S02 | `test_lease_is_renewed_and_a_taken_over_worker_cannot_write`, `test_concurrent_manual_and_scheduled_runs_execute_once`, `test_kill_switch_and_disabled_state_are_checked_before_and_during_execution`, `test_timeout_and_cap_per_tick` | dzierżawa odnawiana; przejęty worker → STALE bez nadpisania; równoległe ręczne + automatyczne → jedno wykonanie (BUSY); wyłączone → NOT_DUE; kill switch w trakcie → CANCELLED, przed → KILLED; długie zadanie anulowane kooperacyjnie (TIMEOUT) |
+| S03 | `test_crash_after_effects_retries_the_same_execution_without_duplicates`, `test_partial_and_failed_source_refresh_are_distinguished` | awaria między skutkiem a zapisem → restart → ta sama `execution_key`, próba 2, jeden raport; PARTIAL vs FAILED |
+| S04 | `test_history_is_reauthorised_retained_and_deletable` | zmiana roli ukrywa odpowiedzi; cofnięcie dostępu → brak historii; retencja; usunięcie własnej historii |
+| S05–S07 | `test_unassigned_mail_needs_mail_triage`, `test_reassignment_invalidates_the_draft_and_concurrent_actions_are_safe`, `test_revoked_user_loses_mail_access` | MAIL_TRIAGE; ponowne przypisanie unieważnia zatwierdzony szkic; nieaktualna wersja przypisania odrzucona; równoległe szkice → jedna sprawa |
+| S08 | `test_output_contract_rejects_unsupported_claims_records_and_actions` | twierdzenie bez dowodu, rekord spoza kontekstu, nieznany dowód, zły format, zewnętrzny URL i akcje spoza listy odrzucone |
+| S09 | `test_reminders_stages_dedup_mute_and_no_sending`, `test_reminder_check_job_runs_through_the_scheduler` | etapy (termin, po terminie, eskalacja, sprawa czekająca), deduplikacja, wyciszenie z audytem, brak wysyłki |
+
+Wynik: **402 passed**. Uzasadnione zmiany asercji opisane w `STATUS.md` (dziennik).
+
 ## 2026-11-29 — Sprint 07 / lokalny scheduler, migracje, launcher
 
 Testy (`tests/test_scheduler.py`, 8): harmonogramy dzienny/tygodniowy/interwałowy/jednorazowy i zmiana czasu (07:00 Warszawa = 06:00 UTC przed 29.03 i 05:00 UTC po; 25.10 z powrotem 06:00 UTC); zadania domyślne wyłączone, kill switch blokuje cykl; dzierżawa (BUSY), odzyskanie porzuconego przebiegu po restarcie (ABANDONED), backoff 2 min, wyczerpanie prób (stan FAILED) i wznowienie, idempotencja terminu (SKIPPED); limit czasu (TIMEOUT) i limit zadań na cykl; panel administratora (403 dla kierownika, CSRF, audyt „Uruchom teraz” i wznowienia); brak modułów poleceń i sieci; demo C5 (10 kroków, restart bez duplikatów); start aplikacji z pętlą w tle. `tests/test_migrations.py` (18): każda wersja historyczna obu baz → bieżąca. Launcher Windows zweryfikowany ręcznie (wykryty i poprawiony błąd startu pętli).

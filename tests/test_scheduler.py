@@ -57,10 +57,11 @@ def test_lease_idempotency_backoff_and_recovery(ws, monkeypatch):
     scheduler.set_enabled(ctl, admin, jid, True, T)
     ctl.execute("UPDATE jobs SET status = 'RUNNING', lease_until = ? WHERE id = ?", (scheduler._stamp(T + timedelta(minutes=5)), jid))
     assert scheduler.run_job(ctl, data, ws['root'], jid, 'MANUAL', now_real=T, now_business=T) == 'BUSY'  # no concurrent execution
-    ctl.execute("INSERT INTO job_runs (job_id, run_key, trigger, started_at, outcome) VALUES (?, 'x', 'SCHEDULE', ?, 'RUNNING')", (jid, scheduler._stamp(T)))
+    ctl.execute("INSERT INTO job_runs (job_id, execution_key, run_key, trigger, started_at, outcome) VALUES (?, 'x', 'x#1', 'SCHEDULE', ?, 'RUNNING')",
+                (jid, scheduler._stamp(T)))
     later = T + timedelta(minutes=30)
     assert scheduler.recover_abandoned(ctl, later) == 1  # restart: the lease expired
-    assert ctl.execute("SELECT outcome FROM job_runs WHERE run_key = 'x'").fetchone()[0] == 'ABANDONED'
+    assert ctl.execute("SELECT outcome FROM job_runs WHERE run_key = 'x#1'").fetchone()[0] == 'ABANDONED'
     ctl.execute('UPDATE jobs SET attempts = 0, next_run_at = ? WHERE id = ?', (scheduler._stamp(later), jid))
     monkeypatch.setitem(scheduler.HANDLERS, 'IMPORT_RECOVERY', lambda *a: (_ for _ in ()).throw(RuntimeError('boom')))
     assert scheduler.tick(ctl, data, ws['root'], now_real=later, now_business=T)['ran'] == ['FAILED']
@@ -87,10 +88,15 @@ def test_timeout_and_cap_per_tick(ws, monkeypatch):
     for key in ('IMPORT_RECOVERY', 'REMINDER_CHECK'):
         scheduler.set_enabled(ctl, admin, job_id(ctl, key), True, T)
     ctl.execute('UPDATE jobs SET timeout_s = 1, next_run_at = ? WHERE enabled = 1', (scheduler._stamp(T),))
-    clock = iter([0.0, 5.0])
-    monkeypatch.setattr(scheduler.time, 'monotonic', lambda: next(clock))
+
+    def long_running(conn_ctl, conn_data, root, job, now, ctx):  # a handler that keeps working unit by unit
+        while True:
+            scheduler.time.sleep(0.2)
+            ctx.check()  # cooperative cancellation point
+    for job_type in ('IMPORT_RECOVERY', 'REMINDER_CHECK'):
+        monkeypatch.setitem(scheduler.HANDLERS, job_type, long_running)
     report = scheduler.tick(ctl, data, ws['root'], now_real=T, now_business=T)
-    assert report['ran'] == ['TIMEOUT']  # max_jobs_per_tick = 1 and the run exceeded its time limit
+    assert report['ran'] == ['TIMEOUT']  # max_jobs_per_tick = 1; the run was cancelled at its next check after the limit
 
 
 def test_scheduler_ui_requires_admin_csrf_and_is_audited(ws):
@@ -105,6 +111,9 @@ def test_scheduler_ui_requires_admin_csrf_and_is_audited(ws):
     ctl, _ = dbs(ws)
     jid = job_id(ctl, 'REMINDER_CHECK')
     assert admin.post(f'/admin/scheduler/jobs/{jid}/run', data={'csrf': 'forged'}).status_code == 403
+    r = admin.post(f'/admin/scheduler/jobs/{jid}/run', data={'csrf': token})
+    assert 'run-KILLED' in r.headers['location']  # Sprint 08 / S01: the kill switch stops every execution
+    admin.post('/admin/scheduler/settings', data={'csrf': token, 'kill_switch': '0', 'max_jobs': '20'})
     r = admin.post(f'/admin/scheduler/jobs/{jid}/run', data={'csrf': token})
     assert r.status_code == 303 and 'run-OK' in r.headers['location']
     admin.post(f'/admin/scheduler/jobs/{jid}/toggle', data={'csrf': token, 'enabled': '1'})

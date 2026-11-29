@@ -347,7 +347,24 @@ CREATE TABLE automation_runs (
 ) STRICT;
 """ + _append_only('automation_runs')
 
-MIGRATIONS: tuple[str, ...] = (SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9)
+# v10 (Sprint 08 / S09): internal reminders and escalations — planned only (no sending), one per stage (dedup key).
+SCHEMA_V10 = """
+CREATE TABLE reminders (
+  id INTEGER PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(project_id),
+  kind TEXT NOT NULL CHECK (kind IN ('TASK_DUE_SOON', 'TASK_OVERDUE', 'TASK_ESCALATION', 'HANDOFF_WAITING', 'HANDOFF_ESCALATION',
+                                     'APPROVAL_PENDING', 'APPROVAL_ESCALATION')),
+  entity_kind TEXT NOT NULL,
+  entity_key TEXT NOT NULL,
+  recipient_role TEXT NOT NULL,
+  detail_json TEXT NOT NULL CHECK (json_valid(detail_json)),
+  dedup_key TEXT NOT NULL UNIQUE,
+  status TEXT NOT NULL DEFAULT 'PLANNED' CHECK (status = 'PLANNED'),
+  created_at TEXT NOT NULL
+) STRICT;
+""" + _append_only('reminders')
+
+MIGRATIONS: tuple[str, ...] = (SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9, SCHEMA_V10)
 HANDOFF_BINDING = ('source_task_id', 'doc_id', 'revision', 'from_department', 'to_department')
 CONSOLIDATED_KINDS = ('Readiness', 'HandoffState')
 CONSOLIDATED_EVENTS = frozenset({'TASK_READINESS_CHANGED', 'HANDOFF_READY', 'HANDOFF_ACCEPTED', 'HANDOFF_REJECTED',

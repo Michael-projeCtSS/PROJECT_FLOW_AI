@@ -1,0 +1,10 @@
+{% extends 'base.html' %}{% from '_ui.html' import icon, empty, page_head, source_banner %}
+{% block title %}Przypomnienia · {{ access.project_id }}{% endblock %}
+{% block content %}
+{{ page_head('Przypomnienia', (), 'Przypomnienia i eskalacje wewnętrzne dla Twojej roli (zaplanowane — bez wysyłki). Wyciszenie dotyczy jednego rekordu i jest zapisywane w audycie.') }}
+{{ source_banner(source) }}
+<div class="card">{% if items %}<ul class="list">{% for r in items %}<li><div class="grow"><div class="title">{{ kinds[r.kind] }} · {{ r.entity_kind }} {{ r.entity_key }}</div>
+  <div class="sub">{{ r.created_at }}{% for k, v in r.detail.items() %} · {{ k }}: {{ v }}{% endfor %}</div></div>
+  <form method="post" action="/p/{{ access.project_id }}/reminders/mute"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="entity_kind" value="{{ r.entity_kind }}"><input type="hidden" name="entity_key" value="{{ r.entity_key }}"><input type="hidden" name="hours" value="24"><button class="btn" type="submit">Wycisz na 24 h</button></form></li>{% endfor %}</ul>
+{% else %}{{ empty('Brak przypomnień', 'Przypomnienia tworzy zadanie harmonogramu „Kontrola przypomnień”.', 'clock') }}{% endif %}</div>
+{% endblock %}

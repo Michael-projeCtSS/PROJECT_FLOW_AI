@@ -45,6 +45,7 @@ def test_assignment_is_deterministic_and_respects_sender_authorisation(ws):
 def test_manual_assignment_needs_manager_role_and_authorised_sender(ws):
     ctl, _ = dbs(ws)
     pm = user(ctl, 'kierownik')
+    mailcenter.set_triage(ctl, user(ctl, 'admin'), pm['id'], True, NOW)  # Sprint 08 / S05: unassigned mail needs MAIL_TRIAGE
     mailcenter.assign(ctl, pm, 'SYN-004', 'DEMO-A', NOW)
     assert msg(ctl, 'SYN-004')['project_id'] == 'DEMO-A'
     with pytest.raises(mailcenter.MailError, match='nieautoryzowany|nie jest autoryzowany'):
@@ -82,6 +83,7 @@ def test_revoked_sender_authorisation_invalidates_the_approval(ws):
 
 def test_unassigned_message_has_no_draft_and_other_projects_stay_isolated(ws):
     ctl, data = dbs(ws)
+    mailcenter.set_triage(ctl, user(ctl, 'admin'), user(ctl, 'kierownik')['id'], True, NOW)  # S05: triage sees unassigned mail
     with pytest.raises(mailcenter.MailError, match='przypisz'):
         mailcenter.draft(data, ctl, user(ctl, 'kierownik'), 'SYN-003', NOW)
     auth.create_user(ctl, 'kierownik-c', 'Kierownik C', PASSWORD, 'USER', {'DEMO-C': 'PROJECT_MANAGER'})

@@ -197,7 +197,8 @@ def test_commit_records_snapshot_once_and_token_is_single_use(env):
     p = connect.preview(env['data'], env['ctl'], src, docs_file(), DOC_CFG, NOW, actor=ADMIN)
     result = connect.commit(env['data'], env['ctl'], env['root'], src, p['token'], docs_file(), ADMIN, AS_OF, NOW, None)
     assert result['outcome'] == 'NEW'
-    assert (env['root'] / 'projects' / PID / 'uploads' / f"{p['sha256']}.xlsx").read_bytes() == docs_file()
+    assert connect.upload_path(env['root'], PID, p['sha256']).read_bytes() == docs_file()
+    assert len(connect.upload_path(env['root'], PID, p['sha256']).stem) == 32  # short name: Windows MAX_PATH
     with pytest.raises(connect.ConnectError, match='użyty'):
         connect.commit(env['data'], env['ctl'], env['root'], src, p['token'], docs_file(), ADMIN, AS_OF, NOW, None)
     saved = connect.source(env['ctl'], src['source_id'])
@@ -349,3 +350,10 @@ def test_mapping_templates_are_versioned_and_audited(env):
         connect.save_template(env['ctl'], USER, 'X', 'Documents', DOC_CFG)
     actions = [r[0] for r in env['ctl'].execute('SELECT action FROM audit_log')]
     assert actions.count('MAPPING_TEMPLATE_SAVED') == 2 and actions.count('SOURCE_CREATED') == 3
+
+
+def test_tampered_upload_copy_is_rejected(env):
+    sha = connect.store_upload(env['root'], PID, docs_file())
+    connect.upload_path(env['root'], PID, sha).write_bytes(docs_file('X'))
+    with pytest.raises(connect.ConnectError, match='sumą kontrolną'):
+        connect.read_upload(env['root'], PID, sha)

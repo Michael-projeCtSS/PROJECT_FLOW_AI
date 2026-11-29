@@ -10,7 +10,7 @@ Projekt syntetyczny, bez danych firmowych i prawdziwych osób. Powiadomienia maj
 
 ## 3. Scheduler wykrywa zmianę (odświeżanie co 5 min)
 - **ran**: ["OK", "OK"]
-- **refresh**: "{\"projects\": 1, \"outcomes\": [\"DEMO-D: NEW\", \"DEMO-D:documents: UNCHANGED\", \"DEMO-D:equipment: UNCHANGED\", \"DEMO-D:io-list: UNCHANGED\", \"DEMO-D:materials: UNCHANGED\"]}"
+- **refresh**: "{\"units\": 5, \"failed\": 0, \"outcomes\": [\"DEMO-D: NEW\", \"DEMO-D:documents: UNCHANGED\", \"DEMO-D:equipment: UNCHANGED\", \"DEMO-D:io-list: UNCHANGED\", \"DEMO-D:materials: UNCHANGED\"]}"
 
 ## 4. Powstaje zdarzenie
 - **events**: ["TASK_STATUS_CHANGED D-EL-01", "HANDOFF_READY H-D1"]

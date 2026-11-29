@@ -36,7 +36,7 @@ SESSION_COOKIE, LOGIN_COOKIE = 'pf_session', 'pf_login_csrf'
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; "
        "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'")
 NAV = (('dashboard', 'Pulpit', 'home'), ('project', 'Projekt', 'folder'), ('my-tasks', 'Moje zadania', 'check'),
-       ('flow', 'Przepływ informacji', 'flow'), ('documents', 'Dokumentacja', 'file'), ('cards', 'Karty urządzeń', 'package'), ('assistant', 'Asystent projektu', 'spark'),
+       ('flow', 'Przepływ informacji', 'flow'), ('documents', 'Dokumentacja', 'file'), ('cards', 'Karty urządzeń', 'package'), ('assistant', 'Asystent projektu', 'spark'), ('reminders', 'Przypomnienia', 'clock'),
        ('notifications', 'Powiadomienia', 'bell'), ('reports', 'Raporty', 'chart'), ('history', 'Historia', 'clock'))
 WEEKDAYS = ('poniedziałek', 'wtorek', 'środa', 'czwartek', 'piątek', 'sobota', 'niedziela')
 MONTHS = ('stycznia', 'lutego', 'marca', 'kwietnia', 'maja', 'czerwca', 'lipca', 'sierpnia', 'września',

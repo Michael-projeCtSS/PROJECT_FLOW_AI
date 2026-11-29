@@ -91,8 +91,10 @@ def test_validation_rejects_evidence_outside_the_context(dws):
     bad = copilot.Answer('x', 'x', ['fakt'], ['E999'], [{'type': 'SEND_EMAIL'}])
     with pytest.raises(ValueError, match='EVIDENCE_NOT_IN_CONTEXT'):
         copilot.validate(bad, ctx)
-    ok = copilot.validate(copilot.Answer('x', 'x', [], [], [{'type': 'SEND_EMAIL'}, {'type': 'OPEN_VIEW'}]), ctx)
-    assert ok.actions == [{'type': 'OPEN_VIEW'}]  # the assistant cannot send or execute
+    ok = copilot.validate(copilot.Answer('x', 'x', [], [], [{'type': 'SEND_EMAIL'}, {'type': 'OPEN_VIEW'},
+                                                         {'type': 'OPEN_VIEW', 'href': '/p/DEMO-D/reports'}]), ctx)
+    # the assistant cannot send or execute; Sprint 08 / S08: an action needs valid parameters (internal view of this project)
+    assert ok.actions == [{'type': 'OPEN_VIEW', 'href': '/p/DEMO-D/reports', 'label': ''}]
 
 
 def test_client_reply_is_a_draft_from_public_facts_for_approval_only(dws):
