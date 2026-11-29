@@ -341,3 +341,6 @@ textarea.input { height: auto; padding: 8px 10px; }
 .pf-pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .pf-chat { border-top: 1px solid var(--border); padding-top: 10px; }
 .pf-chat-a { margin-left: 12px; padding-left: 12px; border-left: 3px solid var(--accent-soft); }
+/* Sprint 08 / ETAP G: Integration Center */
+.pf-ic-details { margin: 0 0 12px; padding-left: 18px; }
+.pf-ic-details li { margin: 2px 0; overflow-wrap: anywhere; }

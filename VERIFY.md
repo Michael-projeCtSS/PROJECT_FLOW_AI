@@ -1,5 +1,17 @@
 # Raport weryfikacyjny
 
+## 2026-11-29 — Sprint 08 kontynuacja / ETAP B-G: Integration Center (`feature/integration-center`)
+
+| Obszar | Test | Wynik |
+|---|---|---|
+| Dostęp | 403 dla kierownika projektu; administrator — 10 sekcji w stałej kolejności | PASS |
+| Stany świeżej instalacji | AI tryb lokalny, SharePoint i foldery nieskonfigurowane, poczta wyłączona, harmonogram i automatyzacje wstrzymane, kopie niedostępne w DEMO; żadnej „połączonej” | PASS |
+| Stany po konfiguracji | AI po teście → połączona; zmiana modelu → gotowa do testu; token Graph → poświadczenia poprawne; poczta syntetyczna → syntetyczna | PASS |
+| Błąd źródła | usunięty plik źródła → Excel „błąd”, wiersz źródła w tabeli | PASS |
+| Akcje | każdy oferowany odnośnik → 200 dla administratora; Centrum korespondencji bez uprawnień → oznaczone jako niedostępne z powodem | PASS |
+| Wizualnie | 1366×900 i 375×812 bez przewijania poziomego | PASS |
+| Regresja | `python -X warn_default_encoding -m pytest -q` | **526 passed, 5 skipped** |
+
 ## 2026-11-29 — Sprint 08 kontynuacja / ETAP B-F: ProjectFlow Operations (`feature/operations`)
 
 | Obszar | Test | Wynik |
