@@ -334,7 +334,43 @@ CREATE TABLE graph_settings (
 ) STRICT;
 INSERT INTO graph_settings (id) VALUES (1);
 """
-MIGRATIONS = (SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9, SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14)  # v1 = SCHEMA (created with IF NOT EXISTS, also covers pre-versioned P04 databases)
+# v15 (Sprint 08 continuation / L01–L03, L08): atomic AI budget reservations, hourly limits, optional tariff and cost
+# limit, secret fingerprints for rotation detection (HMAC with a random salt — never the secret), project AI data policy,
+# a separate permission to forward data to an external AI provider, data classes in the call log.
+SCHEMA_V15 = """
+CREATE TABLE user_permissions_v15 (
+  user_id INTEGER NOT NULL REFERENCES users(id), permission TEXT NOT NULL CHECK (permission IN ('MAIL_TRIAGE', 'AI_EXTERNAL')),
+  granted_at TEXT NOT NULL, granted_by TEXT NOT NULL, PRIMARY KEY (user_id, permission)
+) STRICT;
+INSERT INTO user_permissions_v15 SELECT user_id, permission, granted_at, granted_by FROM user_permissions;
+DROP TABLE user_permissions;
+ALTER TABLE user_permissions_v15 RENAME TO user_permissions;
+CREATE TABLE project_ai_policy (
+  project_id TEXT PRIMARY KEY REFERENCES projects(project_id),
+  external_max_class TEXT NOT NULL DEFAULT 'NONE' CHECK (external_max_class IN ('NONE', 'PUBLIC', 'INTERNAL', 'CONFIDENTIAL')),
+  local_max_class TEXT NOT NULL DEFAULT 'INTERNAL' CHECK (local_max_class IN ('NONE', 'PUBLIC', 'INTERNAL', 'CONFIDENTIAL')),
+  updated_at TEXT NOT NULL, updated_by TEXT NOT NULL
+) STRICT;
+CREATE TABLE ai_reservations (
+  id INTEGER PRIMARY KEY, created_at TEXT NOT NULL, expires_at TEXT NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL,
+  user_id INTEGER, project_id TEXT, purpose TEXT NOT NULL, external INTEGER NOT NULL CHECK (external IN (0, 1)),
+  reserved_tokens INTEGER NOT NULL, reserved_cost INTEGER NOT NULL DEFAULT 0,
+  state TEXT NOT NULL CHECK (state IN ('RESERVED', 'SETTLED', 'RELEASED', 'UNKNOWN')),
+  used_tokens INTEGER NOT NULL DEFAULT 0, used_cost INTEGER NOT NULL DEFAULT 0, attempts INTEGER NOT NULL DEFAULT 0,
+  settled_at TEXT NOT NULL DEFAULT ''
+) STRICT;
+CREATE INDEX ai_reservations_created ON ai_reservations(created_at);
+ALTER TABLE ai_settings ADD COLUMN user_calls_per_hour INTEGER NOT NULL DEFAULT 30;
+ALTER TABLE ai_settings ADD COLUMN global_calls_per_hour INTEGER NOT NULL DEFAULT 120;
+ALTER TABLE ai_settings ADD COLUMN price_in_nano INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE ai_settings ADD COLUMN price_out_nano INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE ai_settings ADD COLUMN cost_currency TEXT NOT NULL DEFAULT '';
+ALTER TABLE ai_settings ADD COLUMN cost_limit_nano INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE ai_settings ADD COLUMN secret_fingerprint TEXT NOT NULL DEFAULT '';
+ALTER TABLE ai_calls ADD COLUMN data_classes TEXT NOT NULL DEFAULT '';
+ALTER TABLE graph_settings ADD COLUMN secret_fingerprint TEXT NOT NULL DEFAULT '';
+"""
+MIGRATIONS = (SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9, SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15)  # v1 = SCHEMA (created with IF NOT EXISTS, also covers pre-versioned P04 databases)
 
 
 def connect(path: Path) -> sqlite3.Connection:

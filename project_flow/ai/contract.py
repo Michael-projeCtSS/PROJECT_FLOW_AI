@@ -44,6 +44,10 @@ ERRORS = {
     'CONTEXT_TOO_LARGE': 'Kontekst przekracza skonfigurowany limit tokenów.',
     'BUDGET_EXCEEDED': 'Wyczerpany miesięczny budżet tokenów.',
     'USER_RATE_LIMIT': 'Przekroczony limit zapytań użytkownika do modelu (na godzinę).',
+    'GLOBAL_RATE_LIMIT': 'Przekroczony globalny limit zapytań do modeli (na godzinę).',
+    'TARIFF_MISSING': 'Ustawiono limit kosztów, ale nie skonfigurowano taryfy modelu.',
+    'COST_LIMIT_EXCEEDED': 'Przekroczony miesięczny limit kosztów (szacunek według skonfigurowanej taryfy).',
+    'DATA_POLICY': 'Polityka danych projektu nie pozwala przekazać tych danych do modelu.',
     'LIBRARY_MISSING': 'Brak oficjalnej biblioteki dostawcy w środowisku.',
 }
 RETRYABLE = frozenset({'RATE_LIMIT', 'TIMEOUT', 'CONNECTION', 'PROVIDER_ERROR'})
