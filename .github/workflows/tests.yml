@@ -48,3 +48,7 @@ jobs:
         run: |
           python -m project_flow.demo_d --report docs/examples/DEMO-D-scenariusz.md
           git diff --exit-code -- docs/examples/DEMO-D-scenariusz.md
+      - name: Sprint 06/07 DEMO-D end-to-end scenario (16 steps, nothing sent) is reproducible
+        run: |
+          python -m project_flow.demo_e2e --report docs/examples/DEMO-D-end-to-end.md
+          git diff --exit-code -- docs/examples/DEMO-D-end-to-end.md

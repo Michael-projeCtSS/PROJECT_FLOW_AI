@@ -386,6 +386,25 @@ def create_project(conn: sqlite3.Connection, actor: dict, root: Path, form: dict
     return pid
 
 
+EMAIL = re.compile(r'[^@\s]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,24}')
+
+
+def set_authorized_senders(conn: sqlite3.Connection, actor: dict, project_id: str, senders: list[str]) -> None:
+    """External addresses allowed to ask about the project (Mail Center assignment, client replies). Audited."""
+    require_admin(actor)
+    clean = sorted({s.strip().lower() for s in senders if s.strip()})
+    if len(clean) > 50 or any(not EMAIL.fullmatch(s) for s in clean):
+        raise ControlError('Podaj poprawne adresy e-mail nadawców (maks. 50).')
+    row = conn.execute('SELECT senders_json FROM projects WHERE project_id = ?', (project_id,)).fetchone()
+    if row is None:
+        raise ControlError('Nie znaleziono projektu.')
+    with _tx(conn, actor):
+        conn.execute('UPDATE projects SET senders_json = ?, version = version + 1, updated_at = ? WHERE project_id = ?',
+                     (json.dumps(clean), _now(), project_id))
+        audit(conn, actor, 'PROJECT_SENDERS_CHANGED', project_id=project_id, target=project_id, old={'senders': json.loads(row[0])},
+              new={'senders': clean})
+
+
 TRANSITIONS = {'PLANNED': ('ACTIVE', 'ON_HOLD', 'ARCHIVED'), 'ACTIVE': ('ON_HOLD', 'COMPLETED', 'ARCHIVED'),
                'ON_HOLD': ('ACTIVE', 'COMPLETED', 'ARCHIVED'), 'COMPLETED': ('ACTIVE', 'ARCHIVED'), 'ARCHIVED': ()}
 
