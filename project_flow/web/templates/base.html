@@ -29,6 +29,7 @@
       <div class="nav-label">Organizacja</div>
       {% if user and 'PROJECT_MANAGER' in user.projects.values() %}<a href="/organization" {% if active == 'organization' %}aria-current="page"{% endif %} title="Pulpit organizacji">{{ icon('home') }}<span class="label">Pulpit organizacji</span></a>{% endif %}
       {% if user and user.system_role != 'ADMIN' and 'PROJECT_MANAGER' in user.projects.values() %}<a href="/admin/automation/simulate" {% if active == 'simulator' %}aria-current="page"{% endif %} title="Symulator reguł automatyzacji">{{ icon('chart') }}<span class="label">Symulator reguł</span></a>{% endif %}
+      {% if user and 'PROJECT_MANAGER' in user.projects.values() %}<a href="/mail-center" {% if active == 'mail' %}aria-current="page"{% endif %} title="Centrum korespondencji (wiadomości syntetyczne)">{{ icon('mail') }}<span class="label">Centrum korespondencji</span></a>{% endif %}
       <a href="/approvals" {% if active == 'approvals' %}aria-current="page"{% endif %} title="Zatwierdzenia — sprawy wymagające decyzji">{{ icon('shield') }}<span class="label">Zatwierdzenia</span></a>
       <a href="/projects" {% if active == 'projects' %}aria-current="page"{% endif %} title="Projekty">{{ icon('grid') }}<span class="label">Projekty</span></a>
       {% if user and user.system_role == 'ADMIN' %}
@@ -45,7 +46,6 @@
       {% endif %}
       <a href="/settings" {% if active == 'settings' %}aria-current="page"{% endif %} title="Ustawienia">{{ icon('settings') }}<span class="label">Ustawienia</span></a>
       <div class="nav-label">Wkrótce</div>
-      <a class="soon" href="/mail-center" {% if active == 'mail' %}aria-current="page"{% endif %} title="Centrum korespondencji — etap P06–P08">{{ icon('mail') }}<span class="label">Centrum korespondencji</span><span class="soon-tag">P06</span></a>
     </nav>
     <div class="sidebar-foot">
       <button class="collapse-btn" type="button" data-action="collapse" aria-expanded="true" title="Zwiń lub rozwiń menu">{{ icon('panel') }}<span class="label">Zwiń menu</span></button>

@@ -96,8 +96,10 @@ def test_all_views_render_for_assigned_users(as_user, username):
     for view in VIEWS:
         r = client.get(f'/p/DEMO-C/{view}')
         assert r.status_code == 200 and 'ProjectFlow AI' in r.text, (username, view)
-    for url in ('/projects', '/settings', '/mail-center', '/approvals', '/search?q=C-AU'):
+    for url in ('/projects', '/settings', '/approvals', '/search?q=C-AU'):
         assert client.get(url).status_code == 200, url
+    # Sprint 07: the Mail Center is a real (synthetic) correspondence view, open only to project managers
+    assert client.get('/mail-center').status_code == (200 if username == 'kierownik' else 403)
 
 
 def test_role_based_dashboards(as_user):

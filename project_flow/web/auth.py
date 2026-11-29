@@ -192,7 +192,25 @@ CREATE TABLE ai_settings (
 ) STRICT;
 INSERT INTO ai_settings (id) VALUES (1);
 """
-MIGRATIONS = (SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9)  # v1 = SCHEMA (created with IF NOT EXISTS, also covers pre-versioned P04 databases)
+# v10 (Sprint 07 / Mail Center Preview): synthetic messages only (schema-enforced) and an append-only history.
+SCHEMA_V10 = """
+CREATE TABLE mail_messages (
+  id INTEGER PRIMARY KEY, message_key TEXT NOT NULL UNIQUE CHECK (message_key LIKE 'SYN-%'), sender TEXT NOT NULL, subject TEXT NOT NULL,
+  body TEXT NOT NULL, language TEXT NOT NULL CHECK (language IN ('pl', 'en')), received_at TEXT NOT NULL,
+  synthetic INTEGER NOT NULL CHECK (synthetic = 1), project_id TEXT REFERENCES projects(project_id),
+  assignment TEXT NOT NULL CHECK (assignment IN ('AUTO', 'MANUAL', 'AMBIGUOUS', 'UNKNOWN_SENDER', 'UNAUTHORIZED_SENDER')),
+  candidates_json TEXT NOT NULL CHECK (json_valid(candidates_json)),
+  classification TEXT NOT NULL CHECK (classification IN ('STATUS_REQUEST', 'DOCUMENT_REQUEST', 'DELIVERY_QUESTION', 'OTHER')),
+  case_key TEXT
+) STRICT;
+CREATE TABLE mail_events (
+  id INTEGER PRIMARY KEY, message_key TEXT NOT NULL REFERENCES mail_messages(message_key), action TEXT NOT NULL,
+  actor TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '', at TEXT NOT NULL
+) STRICT;
+CREATE TRIGGER mail_events_no_update BEFORE UPDATE ON mail_events BEGIN SELECT RAISE(ABORT, 'APPEND_ONLY'); END;
+CREATE TRIGGER mail_events_no_delete BEFORE DELETE ON mail_events BEGIN SELECT RAISE(ABORT, 'APPEND_ONLY'); END;
+"""
+MIGRATIONS = (SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9, SCHEMA_V10)  # v1 = SCHEMA (created with IF NOT EXISTS, also covers pre-versioned P04 databases)
 
 
 def connect(path: Path) -> sqlite3.Connection:

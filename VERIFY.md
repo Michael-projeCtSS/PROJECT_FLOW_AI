@@ -1,5 +1,11 @@
 # Raport weryfikacyjny
 
+## 2026-11-29 — Sprint 07 / Mail Center Preview
+
+Testy (`tests/test_mailcenter.py`, 6): reguły przypisania (AUTO po kodzie i po nadawcy, UNAUTHORIZED_SENDER, AMBIGUOUS), klasyfikacja, idempotentne wczytanie, odmowa wiadomości niesyntetycznej (także na poziomie schematu); ręczne przypisanie tylko przez kierownika i dla autoryzowanego nadawcy (odmowa w historii); szkic wyłącznie z faktów publicznych mimo próby wstrzyknięcia w treści, odbiorca = nadawca, brak wysyłki; cofnięcie autoryzacji nadawcy unieważnia zatwierdzenie; izolacja projektów; widoki i brak modułów pocztowych/sieciowych. Uzasadniona zmiana: `test_all_views_render_for_assigned_users` — Centrum korespondencji 403 dla ról innych niż kierownik.
+
+Wynik: **358 passed**.
+
 ## 2026-11-29 — Sprint 07 / P06 Copilot Foundation
 
 Testy (`tests/test_copilot.py`, 14): blokady montażu z dowodami i pochodzeniem (materiał z `DEMO-D:materials`, snapshot); 7 intencji deterministycznych; nieznane pytanie — komunikat o ograniczeniach; ACL (zakupy bez I/O i urządzeń, brak kontekstu bez roli w projekcie, administrator techniczny bez kontekstu); tekst „poleceń” w komórce Excela nie zmienia akcji ani uprawnień (brak nowych wpisów dostępu w audycie); walidacja odrzuca dowód spoza kontekstu i akcję wysyłki; szkic odpowiedzi tylko z faktów publicznych jako sprawa `CLIENT_REPLY` (DEMO-C bez faktów publicznych → odmowa), pracownik nie przygotowuje szkicu; strona asystenta, panel pulpitu, konfiguracja AI odrzuca sekret w polu modelu.
