@@ -1,0 +1,67 @@
+/* ProjectFlow AI / Workspace 03 — Michał Gomółka. Local, CSP-safe. */
+:root { --content-max: 1800px; --r-lg: 12px; --pf-line: #4263eb; }
+[data-theme="dark"] { --canvas:#101620; --surface:#18212f; --surface-2:#141c29; --border:#2c394c; --text-3:#a2b2c8; }
+.content { padding-top: 20px; }
+.refresh-hero { padding: 15px 22px; margin-bottom: 14px; border-left: 3px solid var(--accent); }
+.refresh-hero::after { width:35%; opacity:.22; }
+[data-theme="dark"] .refresh-hero::after { opacity:.23; }
+.refresh-hero h1 { font-size:clamp(22px,2vw,28px); }
+.refresh-hero .refresh-intro { margin:4px 0 6px; }
+.refresh-section { margin:14px 0 9px; }
+.kpis { gap:10px; margin-bottom:14px; grid-template-columns:repeat(auto-fit,minmax(145px,1fr)); }
+.kpi { position:relative; display:grid; grid-template-columns:32px minmax(0,1fr); gap:4px 10px; padding:12px; align-items:center; }
+.refresh-kpi-top { display:contents; }
+.refresh-kpi-top .tone-dot { position:absolute; top:13px; right:12px; }
+.refresh-kpi-icon { width:30px; height:30px; }
+.kpi-label { min-height:0; padding-right:8px; font-size:12px; }
+.kpi-value { grid-column:2; font-size:28px; }
+.kpi-note { grid-column:1/-1; font-size:11px; padding-top:4px; border-top:1px solid var(--border); }
+.refresh-flow-preview { margin-top:16px; margin-bottom:14px; }
+.refresh-dashboard-grid { align-items:start; }
+.pf-analytics { display:grid; gap:14px; grid-template-columns:repeat(2,minmax(0,1fr)); padding:15px 18px; }
+.pf-analytics h3 { margin-bottom:8px; }
+.pf-meter-row { display:grid; grid-template-columns:minmax(0,1fr) 2ch; gap:3px 10px; margin:9px 0; align-items:center; font-size:12px; }
+.pf-meter-row strong { text-align:right; }
+.pf-meter-row progress { grid-column:1/-1; appearance:none; height:7px; width:100%; border:0; border-radius:4px; overflow:hidden; background:var(--neutral-bg); color:var(--accent); }
+.pf-meter-row progress::-webkit-progress-bar { background:var(--neutral-bg); border-radius:4px; }
+.pf-meter-row progress::-webkit-progress-value { background:currentColor; border-radius:4px; }
+.pf-meter-row progress::-moz-progress-bar { background:currentColor; border-radius:4px; }
+.pf-meter-row progress.ok { color:var(--ok); }.pf-meter-row progress.warn { color:var(--warn); }.pf-meter-row progress.danger { color:var(--danger); }
+.pf-subtle { font-size:12px; color:var(--text-3); }
+.pf-workspace-tabs { display:flex; gap:6px; margin:0 0 12px; flex-wrap:wrap; }
+.pf-workspace-tabs button[aria-pressed="true"] { background:var(--accent-soft); border-color:var(--accent); color:var(--accent-text); }
+.pf-kanban { display:grid; grid-template-columns:repeat(4,minmax(190px,1fr)); gap:12px; overflow-x:auto; padding-bottom:8px; }
+.pf-lane { background:var(--surface-2); border:1px solid var(--border); border-radius:12px; padding:10px; min-width:0; }
+.pf-lane-head { display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; gap:6px; }
+.pf-task-card { display:block; width:100%; background:var(--surface); color:var(--text); border:1px solid var(--border); border-radius:9px; padding:12px; margin:8px 0; text-align:left; font:inherit; cursor:pointer; }
+.pf-task-card:hover { border-color:var(--accent); background:var(--surface-hover); }
+.pf-task-card strong { display:block; overflow-wrap:anywhere; margin:5px 0; }
+.pf-task-meta { display:flex; gap:6px; align-items:center; flex-wrap:wrap; font-size:12px; color:var(--text-3); }
+.pf-date-group { display:grid; grid-template-columns:130px minmax(0,1fr); gap:12px; padding:15px 18px; border-bottom:1px solid var(--border); }
+.pf-date-group:last-child { border-bottom:0; }.pf-date-group h3 { font-size:14px; }
+.pf-date-tasks { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:8px; }
+.pf-date-tasks .pf-task-card { margin:0; }
+.pf-admin-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; margin:0 0 18px; }
+.pf-admin-tile { display:flex; gap:12px; padding:14px; color:var(--text); text-decoration:none!important; }
+.pf-admin-tile h3 { margin-bottom:4px; }.pf-admin-tile p { color:var(--text-3); font-size:12px; }
+a.pf-admin-tile:hover { border-color:var(--accent); background:var(--surface-hover); }
+.pf-admin-tile .badge { margin-top:8px; }
+.pf-doc-filter { margin-bottom:14px; }.pf-doc-count { margin-left:auto; }
+.pf-flow-toolbar { display:flex; align-items:center; gap:7px; flex-wrap:wrap; padding:9px 14px; border-bottom:1px solid var(--border); }
+.pf-flow-toolbar .pf-subtle { margin-left:auto; }
+.flow-canvas { overflow:auto; min-height:180px; background-color:var(--surface-2); background-image:radial-gradient(var(--border-strong) .7px,transparent .7px); background-size:18px 18px; border:1px solid var(--border); border-radius:10px; }
+.flow-canvas svg { display:block; width:auto; max-width:none; height:auto; }
+.flow-canvas svg.pf-fit { width:100%; }
+.flow-node rect:first-of-type { rx:9px; }.flow-node text { font-size:14px; }.flow-node .meta { font-size:11px; }
+.flow-node .initials { fill:white; font-size:12px; }
+.flow-node .pf-node-name { font-weight:650; }
+.flow-edge { stroke-width:1.7; }.flow-edge.dep { stroke-dasharray:5 4; }
+.pf-empty-brand { width:76px; height:58px; object-fit:contain; margin-bottom:2px; }
+.auth-brand .brand-text strong { color:white; }.auth-brand .refresh-auth-art { max-width:520px; }
+.pf-credit { letter-spacing:.01em; }
+[hidden] { display:none!important; }
+@media(max-width:1180px){.pf-admin-grid{grid-template-columns:repeat(2,minmax(0,1fr));}}
+@media(max-width:720px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr));}.pf-analytics,.pf-admin-grid,.pf-date-group{grid-template-columns:1fr;}.pf-date-tasks{grid-template-columns:1fr;}.pf-flow-toolbar .pf-subtle{margin-left:0;}.refresh-hero{padding:15px;}.pf-kanban{grid-template-columns:repeat(4,220px);}.kpi-label{font-size:11px;}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;transition:none!important;animation:none!important;}}
+.pf-flow-hidden { display:none; }
+.flow-node rect.tone-0 {fill:#4263eb}.flow-node rect.tone-1 {fill:#19a88a}.flow-node rect.tone-2 {fill:#7048e8}.flow-node rect.tone-3 {fill:#d9480f}.flow-node rect.tone-4 {fill:#1c7ed6}.flow-node rect.tone-5 {fill:#c2255c}.flow-node rect.tone-6 {fill:#2b8a3e}.flow-node rect.tone-7 {fill:#5c677d}

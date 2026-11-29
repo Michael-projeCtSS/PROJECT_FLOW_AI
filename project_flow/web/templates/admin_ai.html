@@ -1,0 +1,18 @@
+{% extends 'base.html' %}{% from '_ui.html' import icon, page_head %}
+{% block title %}Asystent AI — konfiguracja{% endblock %}
+{% block content %}
+{{ page_head('Asystent AI — konfiguracja', (('Administracja', '/admin'), ('Asystent AI', '')), 'Lokalna konfiguracja dostawcy. Klucze API nie są zapisywane w aplikacji ani w repozytorium; płatne połączenia są wyłączone.') }}
+{% if saved %}<div class="banner info" role="status">{{ icon('check') }}<div><strong>Zapisano konfigurację.</strong></div></div>{% endif %}
+{% if error %}<div class="banner danger" role="alert">{{ icon('alert') }}<div><strong>{{ error }}</strong></div></div>{% endif %}
+<div class="banner warn" role="note">{{ icon('info') }}<div><strong>Status połączenia: brak połączenia z modelem LLM (tryb lokalny)</strong><p>Integracja z rzeczywistym API nie jest gotowa ani aktywna. Wybór „Zewnętrzny model LLM” nie uruchamia żadnych połączeń — odpowiada lokalny asystent regułowy.</p></div></div>
+<form class="card" method="post" action="/admin/ai"><div class="card-body grid grid-2">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <div class="field"><label for="ai-provider">Dostawca</label><select class="input" id="ai-provider" name="provider">{% for name, p in providers.items() %}<option value="{{ name }}" {% if settings.provider == name %}selected{% endif %}>{{ p.label }}</option>{% endfor %}</select></div>
+  <div class="field"><label for="ai-model">Model (nazwa, bez kluczy)</label><input class="input" id="ai-model" name="model" value="{{ settings.model }}" maxlength="80"></div>
+  <div class="field"><label>Tryb</label><input class="input" value="{{ settings.mode }} — lokalny, bez sieci" disabled></div>
+  <div class="field"><label for="ai-timeout">Limit czasu (s)</label><input class="input" id="ai-timeout" name="timeout_s" type="number" min="1" max="120" value="{{ settings.timeout_s }}"></div>
+  <div class="field"><label for="ai-limit">Limit kontekstu (pozycje)</label><input class="input" id="ai-limit" name="context_limit" type="number" min="10" max="500" value="{{ settings.context_limit }}"></div>
+  <div class="field"><label for="ai-budget">Budżet miesięczny (PLN, przyszły dostawca)</label><input class="input" id="ai-budget" name="monthly_budget" type="number" min="0" max="100000" value="{{ settings.monthly_budget }}"></div>
+  <div class="actions span-3"><button class="btn btn-primary" type="submit">Zapisz</button><span class="faint">Ostatnia zmiana: {{ settings.updated_at or '—' }} {{ settings.updated_by }}</span></div>
+</div></form>
+{% endblock %}

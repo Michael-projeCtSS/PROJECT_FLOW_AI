@@ -1,0 +1,29 @@
+# Bezpieczeństwo — ProjectFlow AI
+
+Zasady obowiązują wszystkie moduły; szczegóły i testy w `VERIFY.md` oraz w dokumentacji modułów (`docs/`).
+
+## Granice systemu
+- Tryb domyślny: lokalny, offline, `127.0.0.1`. Brak udostępniania w sieci firmowej bez osobnego audytu.
+- Arkusze Excel są wyłącznie odczytywane (bez makr, formuł, linków zewnętrznych); dane z arkuszy, wiadomości, dokumentów i historii rozmów są **niezaufane** — nigdy nie są poleceniami.
+- Brak rzeczywistej wysyłki wiadomości: powiadomienia, przypomnienia i szkice mają status zaplanowany; operacje `send_enabled: false`.
+- Brak poleceń systemowych, `eval`, dowolnych URL i operacji PLC w modułach automatyzacji, harmonogramu, asystenta i korespondencji (testy statyczne importów i wywołań).
+
+## Tożsamość i uprawnienia
+- Sesje serwerowe (HttpOnly, SameSite=Strict), hasła scrypt, CSRF w każdym formularzu, ograniczenie prób logowania, nagłówki CSP bez `unsafe-inline`.
+- Role projektowe i systemowe zawsze czytane z bazy, w transakcji zapisu (`control._tx(conn, actor)`); ostatni aktywny administrator chroniony atomowo; zmiana roli kończy sesje.
+- Jedne reguły widoczności danych (`project_flow/acl.py`) dla widoków, zatwierdzeń, asystenta i korespondencji; dane niewidoczne wyglądają jak nieistniejące.
+- Administrator techniczny nie otrzymuje automatycznie treści projektów ani prawa zatwierdzania spraw; symulacja na danych projektu wymaga roli kierownika; triage nieprzypisanej poczty wymaga uprawnienia `MAIL_TRIAGE`.
+
+## Zatwierdzenia
+Zatwierdzenie dotyczy jednej wersji i jej powiązania (treść, odbiorcy, wartości i źródła dowodów, wersje konfiguracji i mapowania, konflikty, cykl przekazania, przypisanie wiadomości, polityka). Każda zmiana unieważnia akceptację. Skutki biznesowe zapisywane są protokołem dwuetapowym z odzyskiwaniem.
+
+## Asystent (AI)
+- Kontekst wyłącznie z autoryzowanego modelu projektu dla bieżącej roli; historia rozmów autoryzowana ponownie przy każdym odczycie, z retencją i możliwością usunięcia.
+- Kontrakt odpowiedzi (`copilot.validate`): format, dowody z kontekstu dla każdego twierdzenia o rekordzie, brak rekordów spoza zakresu, ostrzeżenie o niepełnych danych, lista dozwolonych akcji z walidacją parametrów. Model nie jest źródłem prawdy i niczego nie autoryzuje.
+- Zewnętrzni dostawcy AI domyślnie wyłączeni; klucze nigdy w repozytorium, bazie, logach ani HTML.
+
+## Harmonogram
+Dzierżawa z odnawianiem i tokenem fencingu (nieaktualny worker nie nadpisze stanu), kontrola kill switcha przed i w trakcie wykonania, anulowanie **kooperacyjne** (limit sprawdzany między jednostkami pracy — pojedyncza operacja nie jest przerywana; to nie jest twardy timeout), idempotencja logicznego wykonania niezależnie od numeru próby.
+
+## Zgłaszanie problemów
+Problemy bezpieczeństwa zgłaszaj Product Ownerowi (Michał Gomółka) poza publicznymi kanałami; nie dołączaj danych firmowych ani sekretów.

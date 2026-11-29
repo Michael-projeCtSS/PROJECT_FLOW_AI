@@ -1,0 +1,59 @@
+{% extends 'base.html' %}{% from '_ui.html' import icon, empty, page_head, badge, source_banner %}
+{% block title %}Raporty{% endblock %}
+{% block content %}
+{% set base = '/p/' ~ access.project_id ~ '/reports' %}
+{% call page_head('Raporty', ((access.project_id, '/p/' ~ access.project_id ~ '/dashboard'), ('Raporty', '')),
+                  report.title ~ ' · ' ~ report.report_date_local ~ ' (' ~ report.timezone ~ ')') %}
+  <a class="btn" href="{{ base }}?type={{ rtype }}{% if report.role %}&role={{ report.role }}{% endif %}&format=md">{{ icon('download', 'i-sm') }}Markdown</a>
+  <a class="btn" href="{{ base }}?type={{ rtype }}{% if report.role %}&role={{ report.role }}{% endif %}&format=json">{{ icon('download', 'i-sm') }}JSON</a>
+{% endcall %}
+<nav class="tabs" aria-label="Rodzaj raportu">
+  {% if access.is_pm %}
+  <a href="{{ base }}?type=daily" {% if rtype == 'daily' %}aria-current="page"{% endif %}>Dzienny</a>
+  <a href="{{ base }}?type=weekly" {% if rtype == 'weekly' %}aria-current="page"{% endif %}>Tygodniowy</a>
+  <a href="{{ base }}?type=analytics" {% if rtype == 'analytics' %}aria-current="page"{% endif %}>Analityka</a>
+  <a href="{{ base }}?type=department&role={{ roles[0] if roles else '' }}" {% if rtype == 'department' %}aria-current="page"{% endif %}>Działowy</a>
+  <a href="{{ base }}?type=external" {% if rtype == 'external' %}aria-current="page"{% endif %}>Zewnętrzny (podgląd)</a>
+  {% else %}
+  <a href="{{ base }}?type=department" aria-current="page">Raport działu — {{ access.role|label }}</a>
+  {% endif %}
+</nav>
+{% if access.is_pm and rtype == 'department' %}
+<form class="toolbar card u-rounded u-mb16" action="{{ base }}">
+  <input type="hidden" name="type" value="department">
+  <label class="faint" for="report-role">Dział</label>
+  <select class="input" id="report-role" name="role" data-autosubmit>{% for r in roles %}<option value="{{ r }}" {% if report.role == r %}selected{% endif %}>{{ r|label }}</option>{% endfor %}</select>
+  <noscript><button class="btn" type="submit">Pokaż</button></noscript>
+</form>
+{% endif %}
+{% if rtype == 'external' %}
+<div class="banner info">{{ icon('shield') }}<div><strong>Podgląd raportu dla klienta</strong><p>Tylko zatwierdzone i aktualne informacje publiczne. Bez identyfikatorów wewnętrznych i lokalizatorów. Wymaga przeglądu przed jakimkolwiek przekazaniem.</p></div></div>
+<section class="card">
+  {% if report.status != 'AVAILABLE' %}{{ empty('Brak aktualnych zatwierdzonych informacji', 'Dane nie zostały zwalidowane na dzień raportu.', 'alert') }}
+  {% else %}<ul class="list">{% for f in report.facts %}<li><div class="grow"><div class="title">{{ f.summary }}</div><div class="sub">{% if f.approved_due_date %}Zatwierdzony termin: {{ f.approved_due_date }}{% endif %}</div></div>{{ badge(f.status) }}</li>{% endfor %}</ul>{% endif %}
+</section>
+{% else %}
+{{ source_banner(source) }}
+{% set messages = {'SOURCE_UNAVAILABLE': 'Źródło danych niedostępne', 'SOURCE_STALE': 'Dane źródłowe nieaktualne dla daty raportu', 'SOURCE_NOT_INGESTED': 'Źródło nie zostało wczytane', 'NO_DATA': 'Brak wiarygodnych danych', 'EMPTY': 'Brak pozycji'} %}
+<div class="grid grid-2">
+{% for name, value in report.sections.items() %}
+  {% set status = report.section_status[name] %}
+  <section class="card {{ 'span-2' if value is iterable and value is not string and value is not mapping and value|length > 0 and (value[0] is mapping and value[0]|length > 5) }}">
+    <div class="card-head"><h2>{{ {'overdue': 'Zadania opóźnione', 'due_today': 'Termin dzisiaj', 'no_due_date': 'Bez terminu', 'blocked': 'Zablokowane', 'at_risk_dependencies': 'Zagrożone zależności', 'unconfirmed_handoffs': 'Niepotwierdzone przekazania', 'new_document_revisions': 'Nowe rewizje dokumentacji', 'material_shortages': 'Braki materiałowe', 'decisions_required': 'Decyzje do podjęcia', 'tasks_to_do': 'Zadania do wykonania', 'news_from_other_departments': 'Nowe informacje od innych działów', 'pending_handoffs_to_accept': 'Przekazania do potwierdzenia', 'awaited_by_others': 'Na co czekają inne działy', 'startable': 'Możliwe do rozpoczęcia', 'blocked_or_waiting': 'Zablokowane lub oczekujące', 'schedule_and_responsibility_changes': 'Zmiany terminów i odpowiedzialności', 'completed_tasks': 'Zakończone zadania', 'new_tasks': 'Nowe zadania', 'project_changes': 'Zmiany projektowe', 'main_issues': 'Najważniejsze problemy', 'open_decisions': 'Otwarte decyzje', 'next_week_risks': 'Zagrożenia kolejnego tygodnia', 'handoff_delays': 'Opóźnienia przekazań', 'handoff_time_to_accept_days': 'Czas od przekazania do akceptacji [dni]', 'unconfirmed_handoffs_count': 'Niepotwierdzone przekazania', 'rejected_handoffs': 'Odrzucone przekazania', 'open_blocks': 'Otwarte blokady', 'block_durations': 'Czas trwania blokad [h]', 'changes_per_department': 'Zmiany wg działów (7 dni)', 'wait_time_between_departments': 'Oczekiwanie między działami [dni]'}.get(name, name) }}</h2>
+      {% if value is iterable and value is not string and value is not mapping %}<span class="faint">{{ value|length }}</span>{% endif %}</div>
+    {% if value is none or status in ('NO_DATA', 'EMPTY') %}
+      {{ empty(messages.get(status, 'Źródło danych niedostępne'), '', 'check' if status == 'EMPTY' else 'info') }}
+    {% elif value is mapping %}
+      <div class="card-body"><dl class="kv kv-auto">{% for k, v in value.items() %}<dt class="faint">{{ column(k) }}</dt><dd class="u-m0">{% if v is mapping %}{% for kk, vv in v.items() %}{{ column(kk) }}: {{ vv if vv is not iterable or vv is string else (vv|join(', ') or '—') }}{% if not loop.last %} · {% endif %}{% endfor %}{% elif v is iterable and v is not string %}{{ v|join(', ') if v and v[0] is not mapping else v|length }}{% else %}{{ v }}{% endif %}</dd>{% endfor %}</dl></div>
+    {% elif value is iterable and value is not string %}
+      {% set cols = (value[0].keys()|list)[:6] if value[0] is mapping else [] %}
+      <div class="table-wrap"><table class="table"><thead><tr>{% for c in cols %}<th>{{ column(c) }}</th>{% endfor %}</tr></thead>
+        <tbody>{% for item in value %}<tr>{% for c in cols %}{% set v = item[c] %}<td>{% if c in ('status', 'readiness', 'date_class') %}{{ badge(v, 'readiness' if c == 'readiness' else '') }}{% elif v is iterable and v is not string %}{{ v|join(', ') }}{% elif v is none or v == '' %}<span class="faint">—</span>{% elif v is sameas true %}tak{% elif v is sameas false %}nie{% else %}{{ v|label }}{% endif %}</td>{% endfor %}</tr>{% endfor %}</tbody></table></div>
+    {% else %}
+      <div class="card-body"><span class="kpi-value">{{ value }}</span></div>
+    {% endif %}
+  </section>
+{% endfor %}
+</div>
+{% endif %}
+{% endblock %}

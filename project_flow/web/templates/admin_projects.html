@@ -1,0 +1,17 @@
+{% extends 'base.html' %}{% from '_ui.html' import icon, badge, empty, page_head %}
+{% block title %}Zarządzanie projektami{% endblock %}
+{% block content %}
+{% call page_head('Zarządzanie projektami', (('Administracja', '/admin'), ('Projekty', '')), 'Metadane administracyjne projektów. Dane zadań pochodzą wyłącznie z arkuszy źródłowych. Archiwizacja zamiast usuwania.') %}
+  <a class="btn btn-primary" href="/admin/projects/new">{{ icon('folder', 'i-sm') }}Nowy projekt</a>
+{% endcall %}
+<div class="card" data-table>
+  <div class="toolbar"><input class="input grow" type="search" data-filter="text" placeholder="Filtruj projekty…" aria-label="Filtruj projekty">
+    <select class="input" data-filter="status" aria-label="Status"><option value="">Każdy status</option>{% for s in ('PLANNED', 'ACTIVE', 'ON_HOLD', 'COMPLETED', 'ARCHIVED') %}<option value="{{ s }}">{{ s }}</option>{% endfor %}</select></div>
+  <div class="table-wrap"><table class="table"><thead><tr><th data-sort>Projekt</th><th data-sort>Status</th><th>Kierownik</th><th>Działy</th><th>Źródła</th><th>Wersja</th><th></th></tr></thead>
+    <tbody>{% for p in projects %}<tr data-status="{{ p.status }}"><td><div class="cell-title"><strong>{{ p.project_id }}</strong><span>{{ p.name }}</span></div></td>
+      <td><span class="badge {{ 'ok' if p.status == 'ACTIVE' else 'warn' if p.status in ('PLANNED', 'ON_HOLD') else 'neutral' }}">{{ p.status }}</span></td>
+      <td>{{ p.manager or '—' }}</td><td class="faint">{{ p.departments|join(', ') or '—' }}</td><td>{{ p.sources|length }}</td><td>v{{ p.version }}</td>
+      <td class="u-right"><a class="btn" href="/admin/projects/{{ p.project_id }}">Szczegóły</a></td></tr>{% endfor %}</tbody></table>
+    <div data-empty {% if projects %}hidden{% endif %}>{{ empty('Brak projektów', 'Utwórz pierwszy projekt kreatorem.', 'folder') }}</div></div>
+</div>
+{% endblock %}

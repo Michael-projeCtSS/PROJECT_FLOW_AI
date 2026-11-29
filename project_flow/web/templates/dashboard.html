@@ -1,0 +1,116 @@
+{% extends 'base.html' %}{% from '_ui.html' import icon, badge, dept, kpi, empty, source_banner %}
+{% block title %}Pulpit{% endblock %}
+{% block content %}
+{% set p = '/p/' ~ access.project_id %}
+<section class="welcome refresh-hero">
+  <div>
+    <div class="refresh-eyebrow">{{ icon('grid', 'i-sm') }} Centrum pracy · {{ access.project_id }}</div>
+    <h1>Dzień dobry, {{ user.display_name }}</h1>
+    <p class="refresh-intro">{{ 'Najważniejsze sprawy, terminy i przekazania projektu w jednym miejscu.' if access.is_pm else 'Twoje zadania, zależności i informacje od zespołu.' }}</p>
+    <div class="meta">{{ icon('calendar', 'i-sm') }}<span>{{ today_text }}</span><span aria-hidden="true">·</span><span class="badge info plain">{{ access.role|label }}</span><span>Projekt {{ access.project_id }}</span></div>
+  </div>
+  <div class="actions">
+    <a class="btn" href="{{ p }}/reports">{{ icon('chart', 'i-sm') }}Raporty</a>
+    <a class="btn btn-primary" href="{{ p }}/flow">{{ icon('flow', 'i-sm') }}Przepływ informacji</a>
+  </div>
+</section>
+{{ source_banner(view.source) }}
+{% if not view.available %}
+<div class="card">{{ empty('Brak aktualnych danych projektu', 'Pulpit pokaże zadania, terminy i przekazania po poprawnym wczytaniu arkusza projektu.', 'database') }}</div>
+{% else %}
+<div class="refresh-section"><h2>Przegląd operacyjny</h2><span class="faint">Stan bieżący · {{ access.project_id }}</span></div>
+<div class="kpis">
+  {% for label, value, tone_name, anchor in view.kpis %}{{ kpi(label, value, tone_name, (p ~ '/my-tasks' if anchor == 'startable' else '#' ~ anchor), 'Zobacz szczegóły', {'overdue':'clock','blocked':'alert','handoffs':'handoff','materials':'package','decisions':'check','tasks':'file','startable':'check'}.get(anchor,'info')) }}{% endfor %}
+</div>
+<div class="refresh-section"><h2>Do zrobienia i ostatnia aktywność</h2></div>
+<div class="grid grid-2 refresh-dashboard-grid">
+  <section class="card" id="overdue">
+    <div class="card-head"><h2>{{ icon('alert') }}Wymaga uwagi</h2><span class="faint">{{ view.attention|length }} pozycji</span></div>
+    {% if view.attention %}
+    <ul class="list" id="blocked">{% for tone_name, title, sub in view.attention %}
+      <li><span class="attention-mark {{ tone_name }}"></span><div class="grow"><div class="title">{{ title }}</div><div class="sub">{{ sub }}</div></div></li>{% endfor %}
+    </ul>
+    {% else %}{{ empty('Wszystko pod kontrolą', 'Brak opóźnień, blokad i oczekujących decyzji.') }}{% endif %}
+  </section>
+  <section class="card" id="tasks">
+    <div class="card-head"><h2>{{ icon('calendar') }}Nadchodzące terminy</h2><a href="{{ p }}/{{ 'project' if access.is_pm else 'my-tasks' }}" class="faint">Wszystkie zadania →</a></div>
+    {% if view.upcoming %}
+    <ul class="list">{% for r in view.upcoming %}
+      <li><div class="grow"><div class="title">{{ r.title }}</div><div class="sub">{{ r.task_id }} · {{ r.department }}</div></div>
+        <div class="u-right">{{ badge(r.date_class) }}<div class="sub">{{ r.due_date }}</div></div></li>{% endfor %}
+    </ul>
+    {% else %}{{ empty('Brak terminów w najbliższych 14 dniach') }}{% endif %}
+  </section>
+  <section class="card span-2" id="pf-task-stats">
+    <div class="card-head"><h2>{{ icon('chart') }}Stan zadań i gotowość</h2><span class="faint">{{ view.task_total }} zadań · {{ 'projekt' if access.is_pm else 'Twój dział' }}</span></div>
+    {% if view.task_total %}<div class="pf-analytics">
+      {% for title, counts, keys in [('Status realizacji', view.task_counts, [('TODO','info'),('IN_PROGRESS','warn'),('BLOCKED','danger'),('DONE','ok')]),('Gotowość do pracy',view.readiness_counts,[('READY','ok'),('WAITING','warn'),('AT_RISK','danger'),('BLOCKED','danger'),('DONE','info'),('UNKNOWN','info')])] %}
+      <div><h3>{{ title }}</h3>{% for key, color in keys %}<div class="pf-meter-row"><span>{{ key|label }}</span><strong>{{ counts[key] }}</strong><progress class="{{ color }}" value="{{ counts[key] }}" max="{{ view.task_total }}" aria-label="{{ title }}: {{ key|label }}"></progress></div>{% endfor %}</div>
+      {% endfor %}</div>{% else %}{{ empty('Brak zadań w tym zakresie') }}{% endif %}
+  </section>
+  <section class="card" id="handoffs">
+    <div class="card-head"><h2>{{ icon('handoff') }}Oczekujące przekazania</h2><a href="{{ p }}/documents" class="faint">Dokumentacja →</a></div>
+    {% if view.handoffs %}
+    <ul class="list">{% for h in view.handoffs %}
+      <li><div class="grow"><div class="title">{{ h.from_department }} → {{ h.to_department }}</div>
+        <div class="sub">{{ h.handoff_id }} · {{ h.doc_id or h.source_task_id }}{% if h.revision %} · rev. {{ h.revision }}{% endif %}{% if h.due_date %} · termin {{ h.due_date }}{% endif %}</div></div>{{ badge(h.status, 'handoff') }}</li>{% endfor %}
+    </ul>
+    {% else %}{{ empty('Brak oczekujących przekazań', 'Wszystkie rezultaty pracy zostały potwierdzone.') }}{% endif %}
+  </section>
+  <section class="card">
+    <div class="card-head"><h2>{{ icon('clock') }}Ostatnie zmiany</h2><a href="{{ p }}/history" class="faint">Historia →</a></div>
+    {% if view.events %}
+    <ol class="timeline">{% for e in view.events %}
+      <li><div class="title">{{ e.event_type|label }}</div><div class="faint">{{ e.entity_key }}{% if e.old or e.new %} · {{ e.old|label or '—' }} → {{ e.new|label or '—' }}{% endif %}</div><div class="when">{{ e.at_local }}</div></li>{% endfor %}
+    </ol>
+    {% else %}{{ empty('Brak zarejestrowanych zmian') }}{% endif %}
+  </section>
+  {% if access.is_pm %}<section class="card span-2" id="decisions">
+    <div class="card-head"><h2>{{ icon('check') }}Decyzje do podjęcia</h2><span class="faint">{{ view.report.sections.decisions_required|length }}</span></div>
+    {% if view.report.sections.decisions_required %}<ul class="list">{% for d in view.report.sections.decisions_required %}<li><span class="attention-mark info"></span><div class="grow"><div class="title">{{ d.title or d.id }}</div><div class="sub">{{ d.id }} · {{ d.department or d.kind }}</div></div><span class="badge info plain">Do przeglądu</span></li>{% endfor %}</ul>{% else %}{{ empty('Brak oczekujących decyzji') }}{% endif %}
+    <div class="card-foot faint">Widok informacyjny. Zatwierdzanie decyzji zostanie udostępnione w P05.</div>
+  </section>{% endif %}
+  {% if view.materials is defined %}
+  <section class="card span-2" id="materials">
+    <div class="card-head"><h2>{{ icon('package') }}Materiały i wpływ na realizację</h2><span class="faint">ETA względem terminu zadania</span></div>
+    <div class="table-wrap"><table class="table">
+      <thead><tr><th>Materiał</th><th>Dział</th><th>Status</th><th>ETA</th><th>Zadanie</th><th>Wpływ</th></tr></thead>
+      <tbody>{% for m in view.materials %}
+        <tr><td><div class="cell-title"><strong>{{ m.description }}</strong><span>{{ m.material_id }}</span></div></td><td>{{ dept(m.department, True) }}</td>
+          <td>{{ badge(m.status) }}</td><td>{{ m.eta or 'brak' }}</td><td class="faint">{{ m.task_id }} · {{ m.task_title }} (termin {{ m.task_due or 'brak' }})</td>
+          <td>{% if m.reasons %}{% for r in m.reasons %}<span class="badge danger plain">{{ {'SHORTAGE': 'Brak materiału', 'ETA_PASSED': 'ETA minęła', 'ETA_AFTER_TASK_DUE': 'ETA po terminie zadania', 'ETA_UNKNOWN': 'Brak ETA'}[r] }}</span> {% endfor %}{% else %}<span class="faint">bez wpływu</span>{% endif %}</td></tr>{% endfor %}
+      </tbody></table></div>
+    {% if not view.materials %}{{ empty('Brak materiałów w arkuszu projektu', '', 'package') }}{% endif %}
+  </section>
+  {% endif %}
+  {% if view.missing_documents is defined %}
+  <section class="card span-2" id="startable">
+    <div class="card-head"><h2>{{ icon('file') }}Brakujące lub niepotwierdzone dokumenty</h2><span class="faint">Rezultaty pracy potrzebne do montażu</span></div>
+    {% if view.missing_documents %}
+    <ul class="list">{% for h in view.missing_documents %}
+      <li><div class="grow"><div class="title">{{ h.handoff_id }} · {{ h.title or h.doc_id or h.source_task_id }}{% if h.revision %} · rev. {{ h.revision }}{% endif %}</div>
+        <div class="sub">Od: {{ h.from_department }}{% if h.locator %} · lokalizator: <code>{{ h.locator }}</code>{% endif %}</div></div>{{ badge(h.status, 'handoff') }}</li>{% endfor %}
+    </ul>
+    {% else %}{{ empty('Wszystkie dokumenty potwierdzone') }}{% endif %}
+  </section>
+  {% endif %}
+  <section class="card {{ 'span-2' if view.materials is not defined and view.missing_documents is not defined }}" id="source-health">
+    <div class="card-head"><h2>{{ icon('database') }}Dostępność danych</h2>{{ badge(view.source.status) }}</div>
+    <div class="card-body"><p class="muted">Źródło <code>{{ view.source.source_id }}</code> · ostatnia poprawna walidacja {{ view.source.last_valid_as_of or 'brak' }} · ostatni odczyt {{ view.source.last_checked_utc or 'brak' }} (UTC).</p></div>
+  </section>
+</div>
+{% if view.handoffs %}
+<section class="card refresh-flow-preview" aria-label="Przekazania między działami">
+  <div class="card-head"><h2>{{ icon('flow') }}Przepływ informacji</h2><a class="btn" href="{{ p }}/flow">Otwórz diagram {{ icon('arrow', 'i-sm') }}</a></div>
+  <div class="refresh-handoff-grid">
+    {% for h in view.handoffs[:3] %}
+    <article class="refresh-handoff"><div class="refresh-handoff-route">{{ dept(h.from_department, True) }}{{ icon('arrow', 'i-sm') }}{{ dept(h.to_department, True) }}</div>
+      <div class="refresh-handoff-bottom"><span class="faint">{{ h.doc_id or h.source_task_id }}{% if h.revision %} · rev. {{ h.revision }}{% endif %}</span>{{ badge(h.status, 'handoff') }}</div></article>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
+{% endif %}
+<section class="card" aria-label="Asystent projektu"><div class="card-head"><h2>{{ icon('spark') }}Asystent projektu</h2><a class="faint" href="/p/{{ access.project_id }}/assistant">Otwórz rozmowę →</a></div>
+  <div class="card-body chips">{% for q in ('Co blokuje montaż?', 'Jakich materiałów brakuje?', 'Co zmieniło się od ostatniej aktualizacji?') %}<form method="post" action="/p/{{ access.project_id }}/assistant"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="question" value="{{ q }}"><button class="chip" type="submit">{{ q }}</button></form>{% endfor %}<span class="faint">Lokalny asystent regułowy — odpowiedzi z dowodami, bez modelu LLM.</span></div></section>
+{% endblock %}

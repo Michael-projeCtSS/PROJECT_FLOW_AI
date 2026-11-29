@@ -1,0 +1,44 @@
+{% extends 'base.html' %}{% from '_ui.html' import icon, badge, empty, page_head %}
+{% block title %}{{ src.name }}{% endblock %}
+{% block content %}
+{% call page_head(src.name, (('Administracja', '/admin'), ('Źródła danych', '/admin/sources'), (project.project_id, '/admin/sources?project=' ~ project.project_id), (src.name, '')), src.type ~ ' · ' ~ src.source_id) %}
+  {% if not src.is_primary and src.active %}<a class="btn btn-primary" href="/admin/sources/{{ src.source_id|urlencode }}/import">{{ icon('download', 'i-sm') }}Importuj i mapuj plik</a>{% endif %}
+  {% if src.active and (src.is_primary or (src.path and src.config)) %}<form method="post" action="/admin/sources/{{ src.source_id|urlencode }}/refresh"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn" type="submit">Odśwież z pliku monitorowanego</button></form>{% endif %}
+{% endcall %}
+{% if message %}<div class="banner info" role="status">{{ icon('check') }}<div><strong>{{ message }}</strong></div></div>{% endif %}
+{% if error %}<div class="banner danger" role="alert">{{ icon('alert') }}<div><strong>{{ error }}</strong></div></div>{% endif %}
+<div class="grid grid-2">
+  <section class="card">
+    <div class="card-head"><h2>{{ icon('database') }}Stan źródła</h2>{{ badge(src.status) }}</div>
+    <div class="card-body"><dl class="kv kv-160">
+      <dt class="faint">Ostatni poprawny odczyt</dt><dd>{{ src.last_valid_as_of or '—' }}</dd>
+      <dt class="faint">Kod błędu</dt><dd>{{ src.error_code or '—' }}</dd>
+      <dt class="faint">Mapowanie</dt><dd>{% if src.is_primary %}kontrakt arkusza Tasks (P00/P02){% elif src.config %}wersja v{{ src.mapping_version }} · arkusz „{{ src.config.sheet }}”, nagłówki w wierszu {{ src.config.header_row }}, identyfikator <code>{{ src.config.key }}</code>{% else %}brak — użyj kreatora importu{% endif %}</dd>
+    </dl></div>
+    {% if src.config and src.config.columns %}<div class="table-wrap"><table class="table"><thead><tr><th>Kolumna</th><th>Pole</th><th>Typ</th><th>Wymagane</th></tr></thead>
+      <tbody>{% for h, c in src.config.columns.items() %}<tr><td>{{ h }}</td><td><code>{{ c.field }}</code></td><td>{{ c.type }}</td><td>{{ 'tak' if c.required else '—' }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+  </section>
+  {% if src.is_primary %}
+  <section class="card"><div class="card-head"><h2>{{ icon('settings') }}Ustawienia</h2></div><p class="card-body faint">Źródło główne (harmonogram) jest częścią konfiguracji projektu: <code>{{ src.path }}</code>.</p></section>
+  {% else %}
+  <form class="card" method="post" action="/admin/sources/{{ src.source_id|urlencode }}">
+    <div class="card-head"><h2>{{ icon('settings') }}Ustawienia</h2></div>
+    <div class="card-body grid">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <div class="field"><label for="e-name">Nazwa</label><input class="input" id="e-name" name="name" value="{{ src.name }}" required maxlength="80"></div>
+      <div class="field"><label for="e-owner">Dział właściciela</label><select class="input" id="e-owner" name="owner"><option value="">— brak —</option>{% for d in departments %}<option value="{{ d.name }}" {% if d.name == src.owner %}selected{% endif %}>{{ d.name }}</option>{% endfor %}</select></div>
+      <div class="field"><label for="e-path">Plik monitorowany</label><input class="input" id="e-path" name="path" value="{{ src.path }}"></div>
+      <div class="field"><label for="e-priority">Priorytet konsolidacji</label><input class="input" id="e-priority" name="priority" type="number" min="1" max="999" value="{{ src.priority }}"></div>
+      <div class="field"><label for="e-active">Stan</label><select class="input" id="e-active" name="active"><option value="1" {% if src.active %}selected{% endif %}>aktywne</option><option value="0" {% if not src.active %}selected{% endif %}>wyłączone (historia zostaje)</option></select></div>
+      <div class="actions"><button class="btn btn-primary" type="submit">Zapisz</button></div>
+    </div>
+  </form>
+  {% endif %}
+  <section class="card span-2">
+    <div class="card-head"><h2>{{ icon('clock') }}Historia odczytów</h2></div>
+    {% if checks %}<div class="table-wrap"><table class="table"><thead><tr><th>Czas (UTC)</th><th>Wynik</th><th>Kod</th><th></th></tr></thead>
+      <tbody>{% for c in checks %}<tr><td>{{ c.checked_at }}</td><td>{{ badge(c.outcome) }}</td><td>{{ c.error_code or '—' }}</td><td>{{ 'przywrócono źródło' if c.recovered else '' }}</td></tr>{% endfor %}</tbody></table></div>
+    {% else %}{{ empty('Źródło nie było jeszcze wczytywane', '', 'clock') }}{% endif %}
+  </section>
+</div>
+{% endblock %}

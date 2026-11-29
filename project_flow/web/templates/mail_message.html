@@ -1,0 +1,21 @@
+{% extends 'base.html' %}{% from '_ui.html' import icon, page_head %}
+{% block title %}{{ m.message_key }}{% endblock %}
+{% block content %}
+{{ page_head(m.subject, (('Centrum korespondencji', '/mail-center'), (m.message_key, '')), 'Wiadomość syntetyczna · ' ~ m.sender ~ ' · ' ~ m.received_at ~ ' · ' ~ classes[m.classification]) }}
+{% if message %}<div class="banner info" role="status">{{ icon('check') }}<div><strong>{{ message }}</strong></div></div>{% endif %}
+{% if error %}<div class="banner danger" role="alert">{{ icon('alert') }}<div><strong>{{ error }}</strong></div></div>{% endif %}
+<div class="grid grid-2">
+  <section class="card"><div class="card-head"><h2>{{ icon('mail') }}Treść (niezaufane dane)</h2></div><div class="card-body"><p class="pf-pre">{{ m.body }}</p>
+    <p class="faint">Treść wiadomości nie wpływa na szkic, odbiorców ani uprawnienia — szkic powstaje wyłącznie z zatwierdzonych faktów publicznych projektu.</p></div></section>
+  <section class="card"><div class="card-head"><h2>{{ icon('folder') }}Przypisanie</h2></div><div class="card-body grid">
+    <dl class="kv kv-160"><dt class="faint">Projekt</dt><dd>{{ m.project_id or '—' }}</dd><dt class="faint">Sposób</dt><dd>{{ m.assignment }}</dd>
+      <dt class="faint">Kandydaci</dt><dd>{{ m.candidates|join(', ') or '—' }}</dd></dl>
+    {% if not m.project_id %}<form class="actions" method="post" action="/mail-center/{{ m.message_key }}/assign"><input type="hidden" name="csrf" value="{{ csrf }}">
+      <select class="input" name="project_id" aria-label="Projekt">{% for p in managed %}<option value="{{ p }}">{{ p }}</option>{% endfor %}</select><button class="btn" type="submit">Przypisz</button></form>
+      <p class="faint">Przypisanie wymaga roli kierownika projektu i autoryzacji nadawcy dla projektu.</p>{% endif %}
+    {% if m.project_id and (not m.case or m.case.state in ('REJECTED', 'EXPIRED', 'CANCELLED', 'INVALIDATED')) %}<form method="post" action="/mail-center/{{ m.message_key }}/draft"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn btn-primary" type="submit">Przygotuj szkic odpowiedzi ({{ m.language|upper }})</button></form>{% endif %}
+    {% if m.case %}<p>Szkic: <a href="/approvals/{{ m.case.case_key }}">{{ m.case.case_key }}</a> — {{ states[m.case.state] }}{% if m.case.state == 'APPROVED' %} (zatwierdzony, nie wysłano){% endif %}</p>{% endif %}
+  </div></section>
+</div>
+<section class="card"><div class="card-head"><h2>{{ icon('clock') }}Historia decyzji</h2></div><ul class="list">{% for e in m.events %}<li><div class="grow"><div class="title">{{ e.action }}</div><div class="sub">{{ e.at }} · {{ e.actor }} · {{ e.detail }}</div></div></li>{% endfor %}</ul></section>
+{% endblock %}

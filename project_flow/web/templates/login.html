@@ -1,0 +1,34 @@
+{% extends 'base.html' %}{% from '_ui.html' import icon %}
+{% block title %}Logowanie{% endblock %}
+{% block body %}
+<div class="auth">
+  <section class="auth-brand">
+    <div class="brand"><img src="/static/brand-mark.svg" alt="" width="34" height="34"><span class="brand-text"><strong>ProjectFlow <span class="brand-ai">AI</span></strong><small>Engineering. Connected.</small></span></div>
+    <div>
+      <h1>Jeden obraz projektu dla całego zespołu.</h1>
+      <p>Elektryka, automatyka, zakupy, magazyn, montaż i rozruch pracują na tych samych, zweryfikowanych danych z arkuszy projektowych.</p>
+      <ul class="auth-points">
+        <li>{{ icon('flow') }}<span>Widzisz, na kogo czekasz i kto czeka na Ciebie.</span></li>
+        <li>{{ icon('file') }}<span>Każda rewizja dokumentacji wymaga potwierdzenia odbioru.</span></li>
+        <li>{{ icon('shield') }}<span>Dane tylko do odczytu. Nic nie jest wysyłane bez akceptacji.</span></li>
+      </ul>
+    </div>
+    <img class="refresh-auth-art" src="/static/engineering-flow.svg" alt="" width="560" height="220">
+    <div><p class="c-brand-muted faint">Wersja lokalna · dane pozostają na tym komputerze</p><p class="pf-auth-credit">Autor: <strong>Michał Gomółka</strong></p></div>
+  </section>
+  <section class="auth-form">
+    <div class="card auth-card">
+      <h2 class="u-fs20">Zaloguj się</h2>
+      <p class="u-mt6 muted">Użyj konta przydzielonego przez administratora projektu.</p>
+      {% if error %}<div class="u-mt16 banner danger" role="alert">{{ icon('alert') }}<div><strong>{{ error }}</strong></div></div>{% endif %}
+      <form method="post" action="/login" autocomplete="on">
+        <input type="hidden" name="csrf" value="{{ login_csrf }}">
+        <div class="field"><label for="username">Login</label><input class="input" id="username" name="username" autocomplete="username" required autofocus></div>
+        <div class="field"><label for="password">Hasło</label><input class="input" id="password" name="password" type="password" autocomplete="current-password" required></div>
+        <button class="btn btn-primary" type="submit">Zaloguj się</button>
+      </form>
+      {% if demo %}<p class="u-mt18 faint">Tryb demonstracyjny: konta i jednorazowe hasła wypisał skrypt startowy.</p>{% endif %}
+    </div>
+  </section>
+</div>
+{% endblock %}

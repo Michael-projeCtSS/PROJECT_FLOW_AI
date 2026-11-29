@@ -18,6 +18,58 @@ py -3.12 -m venv .venv
 
 Linux/macOS: `python3 -m venv .venv`, następnie `.venv/bin/python` zamiast ścieżki Windows. Jeśli używasz aktywnego venv, `python -m pytest -q` oraz `python -m project_flow ...`.
 
+Trwały zapis (P01, lokalny SQLite, domyślnie `runtime/project_flow.sqlite`, ignorowany przez git):
+
+```powershell
+.\.venv\Scripts\python.exe -m project_flow --root fixtures --mail fixtures/mail/status_en.json --as-of 2026-11-28 --db
+.\.venv\Scripts\python.exe -m project_flow --root fixtures --ingest DEMO-A --as-of 2026-11-28 --db
+```
+Ponowne przetworzenie tego samego `message_id` zwraca `already_processed: true` bez nowych zdarzeń. `--now 2026-11-28T12:00:00Z` ustala zegar UTC (testy/demo). Bez `--db` wynik jest identyczny jak w P00.
+
+Demonstracja P02 (syntetyczny projekt DEMO-C, 8 działów, 10 kroków, bez wysyłki):
+
+```powershell
+.\.venv\Scripts\python.exe -m project_flow.demo
+```
+
+Raporty P03 (deterministyczne, bez LLM i poczty; JSON / Markdown / HTML; czas Europe/Warsaw):
+
+```powershell
+.\.venv\Scripts\python.exe -m project_flow.demo --reports-dir docs/examples
+.\.venv\Scripts\python.exe -m project_flow.reports --root fixtures --db runtime/project_flow.sqlite --project DEMO-A --type external --format md
+```
+Typy: `daily` (kierownik), `department --role <ROLA>`, `weekly`, `analytics`, `external` (tylko zatwierdzone i aktualne dane publiczne). Przykłady: `docs/examples/`.
+
+Scenariusz wieloźródłowy Sprint 05 (DEMO-D: projekt, użytkownicy i role, harmonogram + 4 skoroszyty o różnych układach, relacje, wspólny widok, zmiany i ryzyka, awaria i przywrócenie źródła — 16 kroków, bez wysyłki):
+
+```powershell
+.\.venv\Scripts\python.exe -m project_flow.demo_d --report docs/examples/DEMO-D-scenariusz.md
+```
+
+Scenariusz end-to-end Sprintu 06/07 (DEMO-D: reguła → sprawa potwierdzenia → odbiór w aplikacji → gotowość → zagrożenie montażu → asystent z dowodami → zapytanie klienta → szkic → zatwierdzenie → unieważnienie → ponowna akceptacja; nic nie jest wysyłane):
+
+```powershell
+.\.venv\Scripts\python.exe -m project_flow.demo_e2e --report docs/examples/DEMO-D-end-to-end.md
+```
+
+Lokalny harmonogram (Sprint 07, demo C5: zmiana Excela → wykrycie → zdarzenie → sprawy → potwierdzenie → gotowość → asystent → raport 07:00 → restart bez duplikatów; szczegóły `docs/SCHEDULER.md`):
+
+```powershell
+.\.venv\Scripts\python.exe -m project_flow.demo_scheduler --report docs/examples/DEMO-D-harmonogram.md
+```
+
+## Aplikacja WWW (P04, lokalnie)
+Tryb demonstracyjny (nowa, osobna baza syntetyczna DEMO-C + DEMO-A + DEMO-D w `runtime\demo\session-*`; istniejące bazy nie są nadpisywane):
+
+```powershell
+.\start_demo.ps1
+```
+Skrypt wypisuje adres `http://127.0.0.1:8765/` oraz konta demo (`kierownik`, `elektryk`, `automatyk`, `zakupy`, `monter`, `admin`) z **jednorazowymi hasłami** tej sesji (także w `demo-credentials.txt` w katalogu sesji). Własne hasło demo: zmienna `PROJECTFLOW_DEMO_PASSWORD`. Aplikacja nasłuchuje tylko na 127.0.0.1, nie wysyła wiadomości i nie modyfikuje arkuszy. Projekt wizualny: `DESIGN.md`, propozycje grafik: `DESIGN_ASSETS.md`. Aktualna identyfikacja: Workspace 03 (pulpit z wykresami, Kanban, oś terminów, diagram z zoomem). Administrator: Źródła danych (kreator importu XLSX w 10 krokach, relacje), Szablony importu, Reguły automatyzacji (edytor, symulator, aktywacja z kill switchem, `docs/AUTOMATE.md`), Harmonogram automatyzacji (`docs/SCHEDULER.md`), Asystent AI — konfiguracja; wszyscy: Zatwierdzenia; kierownik: Centrum korespondencji (`docs/MAIL_CENTER.md`); projekt: Asystent projektu (`docs/COPILOT.md`); projekt: Karty urządzeń (`docs/CONNECT.md`).
+
+Praca na własnych danych: `python -m project_flow.web --root <katalog z registry.json> --data-db runtime/project_flow.sqlite --auth-db runtime/web_auth.sqlite`; użytkownika tworzy `python -m project_flow.web --add-user LOGIN --display-name "Nazwa" --project-role PROJEKT:ROLA` (hasło pobierane bez echa, min. 10 znaków). Brak domyślnych haseł.
+
+Administracja (konto z rolą Administrator): Diagnostyka (`/admin`), Zarządzanie projektami (kreator, cykl życia, archiwizacja), Użytkownicy (hasła tymczasowe, dostęp do projektów, reset, sesje), Działy, Historia operacji. Kierownicy mają Pulpit organizacji (`/organization`). Konfiguracja projektów jest przechowywana w bazie kontrolnej; `registry.json` służy tylko do jednorazowej migracji.
+
 Wynik: JSON z decyzją `DRAFT_REVIEW` albo `MANUAL_REVIEW`, tekstem szkicu, odwołaniami do źródeł i problemami do koordynatora. Nic nie jest wysyłane. W demonstracji nie używa się modelu AI ani sieci. Data --as-of jest jawnie zamrożona dla fixture.
 
 ## Uruchom Claude Code
@@ -38,7 +90,7 @@ Jedna sesja = jeden etap, nie wczytuj wszystkich dokumentów naraz. Po zaakcepto
 - Testy regresji, specyfikacje, zadania, instrukcje i źródła techniczne.
 
 ## Czego jeszcze nie ma
-Baza historii, detekcja zmian między snapshotami, panel, harmonogram, rzeczywista AI, poczta/SharePoint, akceptacje użytkowników i wysyłka. Wszystkie są osobnymi zadaniami. Nie ma dostępu do firmowych danych, ani potwierdzenia, że firma używa Microsoft 365. Nie instaluj n8n/React/Docker/PostgreSQL dopóki nie wynika to z potrzeb. Integracje można wymienić bez zmiany logiki domenowej.
+Detekcja zmian między snapshotami (P02), panel, harmonogram, rzeczywista AI, poczta/SharePoint, akceptacje użytkowników i wysyłka. Wszystkie są osobnymi zadaniami. Nie ma dostępu do firmowych danych, ani potwierdzenia, że firma używa Microsoft 365. Nie instaluj n8n/React/Docker/PostgreSQL dopóki nie wynika to z potrzeb. Integracje można wymienić bez zmiany logiki domenowej.
 
 ## Dokumentacja
 - `docs/PRODUCT.md` — cel, role, wymagania i KPI.
