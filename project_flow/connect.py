@@ -479,10 +479,11 @@ def commit(conn_data, conn_ctl, root: Path, source: dict, token: str, raw: bytes
 
 
 def ingest(conn_data, root: Path, source: dict, as_of: date, now: datetime, workflow: dict | None,
-           entry: dict | None = None) -> dict:
-    """Re-read a monitored source with its approved mapping. A failure never removes the source's history."""
+           entry: dict | None = None, raw: bytes | None = None) -> dict:
+    """Re-read a monitored source with its approved mapping. A failure never removes the source's history.
+    `raw`: content already fetched and checked by a source adapter (source_io); otherwise the local file is read."""
     try:
-        raw = read_monitored(root, source)
+        raw = read_monitored(root, source) if raw is None else raw
         cfg = validate_config(source.get('config') or {}, source['type'])
         entities, errors = parse(raw, cfg, source.get('owner') or '')
         code = 'IMPORT_INVALID_ROWS' if errors else None
@@ -642,13 +643,27 @@ def _source_fields(conn_ctl, root: Path, form: dict) -> dict:
         raise ConnectError('Priorytet musi być liczbą.') from exc
     if not 1 <= priority <= 999:
         raise ConnectError('Priorytet musi być liczbą od 1 do 999 (niższy wygrywa przy konflikcie).')
-    path = form.get('path', '').strip()
+    kind = form.get('location_kind') or 'LOCAL'
     try:
-        path = control.validate_source_path(root, path) if path else ''
-    except control.ControlError as exc:
-        raise ConnectError(str(exc)) from exc
-    return {'name': name, 'priority': priority, 'path': path,
-            'owner_department_id': _department_id(conn_ctl, form.get('owner', '').strip())}
+        refresh = int(form.get('refresh_minutes') or 0)
+    except ValueError as exc:
+        raise ConnectError('Interwał odświeżania musi być liczbą minut.') from exc
+    if not 0 <= refresh <= 1440:
+        raise ConnectError('Interwał odświeżania: 0–1440 minut (0 = przy każdym przebiegu zadania odświeżania).')
+    path, location = form.get('path', '').strip(), {}
+    if kind == 'LOCAL':
+        try:
+            path = control.validate_source_path(root, path) if path else ''
+        except control.ControlError as exc:
+            raise ConnectError(str(exc)) from exc
+    else:
+        from . import source_io  # live sources (Sprint 08 / ETAP D)
+        try:
+            location, path = source_io.location_from_form(conn_ctl, kind, form), ''
+        except source_io.SourceError as exc:
+            raise ConnectError(exc.message) from exc
+    return {'name': name, 'priority': priority, 'path': path, 'location_kind': kind, 'location_json': json.dumps(location, sort_keys=True),
+            'refresh_minutes': refresh, 'owner_department_id': _department_id(conn_ctl, form.get('owner', '').strip())}
 
 
 def add_source(conn_ctl, actor: dict, root: Path, project_id: str, form: dict) -> str:
@@ -666,11 +681,13 @@ def add_source(conn_ctl, actor: dict, root: Path, project_id: str, form: dict) -
         n += 1
         sid = f'{base}-{n}'
     with control._tx(conn_ctl, actor):
-        conn_ctl.execute('INSERT INTO data_sources (source_id, project_id, name, type, owner_department_id, path, priority, created_at) '
-                         'VALUES (?, ?, ?, ?, ?, ?, ?, ?)', (sid, project_id, f['name'], stype, f['owner_department_id'],
-                                                             f['path'], f['priority'], utc_stamp(datetime.now(timezone.utc))))
+        conn_ctl.execute('INSERT INTO data_sources (source_id, project_id, name, type, owner_department_id, path, priority, created_at, '
+                         'location_kind, location_json, refresh_minutes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                         (sid, project_id, f['name'], stype, f['owner_department_id'], f['path'], f['priority'],
+                          utc_stamp(datetime.now(timezone.utc)), f['location_kind'], f['location_json'], f['refresh_minutes']))
         control.audit(conn_ctl, actor, 'SOURCE_CREATED', project_id=project_id, target=sid,
-                      new={'type': stype, 'path': f['path'], 'priority': f['priority']})
+                      new={'type': stype, 'path': f['path'], 'priority': f['priority'], 'location_kind': f['location_kind'],
+                           'location': json.loads(f['location_json']), 'refresh_minutes': f['refresh_minutes']})
     return sid
 
 
@@ -693,12 +710,14 @@ def update_source(conn_ctl, actor: dict, root: Path, source_id: str, form: dict)
     f = _source_fields(conn_ctl, root, form)
     active = 1 if form.get('active', '1') == '1' else 0
     with control._tx(conn_ctl, actor):
-        conn_ctl.execute('UPDATE data_sources SET name = ?, owner_department_id = ?, path = ?, priority = ?, active = ?, '
-                         'config_version = config_version + 1 WHERE source_id = ?',
-                         (f['name'], f['owner_department_id'], f['path'], f['priority'], active, source_id))
+        conn_ctl.execute('UPDATE data_sources SET name = ?, owner_department_id = ?, path = ?, priority = ?, active = ?, location_kind = ?, '
+                         'location_json = ?, refresh_minutes = ?, config_version = config_version + 1 WHERE source_id = ?',
+                         (f['name'], f['owner_department_id'], f['path'], f['priority'], active, f['location_kind'], f['location_json'],
+                          f['refresh_minutes'], source_id))
         control.audit(conn_ctl, actor, 'SOURCE_UPDATED', project_id=old['project_id'], target=source_id,
-                      old={k: old[k] for k in ('name', 'path', 'priority', 'active')},
-                      new={'name': f['name'], 'path': f['path'], 'priority': f['priority'], 'active': bool(active)})
+                      old={k: old[k] for k in ('name', 'path', 'priority', 'active', 'location_kind', 'location', 'refresh_minutes')},
+                      new={'name': f['name'], 'path': f['path'], 'priority': f['priority'], 'active': bool(active),
+                           'location_kind': f['location_kind'], 'location': json.loads(f['location_json']), 'refresh_minutes': f['refresh_minutes']})
 
 
 def relations(conn_ctl, project_id: str) -> list[dict]:

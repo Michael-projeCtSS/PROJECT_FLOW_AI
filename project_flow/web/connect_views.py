@@ -12,7 +12,7 @@ from urllib.parse import quote
 from fastapi import Request
 from fastapi.responses import RedirectResponse
 
-from .. import connect, control, maintenance, reports, store
+from .. import connect, control, maintenance, reports, source_io, store
 from ..core import MAX_FILE
 from . import auth, data
 
@@ -37,6 +37,9 @@ def parse_multipart(content_type: str, body: bytes) -> dict[str, tuple[str | Non
         if name:
             out[str(name)] = (part.get_filename(), part.get_payload(decode=True) or b'')
     return out
+
+
+LOCATION_KEYS = ('location_kind', 'root_id', 'relative', 'drive_id', 'item_id', 'item_path', 'refresh_minutes')
 
 
 def install(app, cfg, dbs, user_of, render, read_form, one, admin_of) -> None:
@@ -75,7 +78,7 @@ def install(app, cfg, dbs, user_of, render, read_form, one, admin_of) -> None:
         project = project_of(aconn, pid)
         return render(request, 'sources.html', {
             'active': 'admin-sources', 'project': project, 'rows': source_rows(dconn, project),
-            'relations': connect.relations(aconn, pid), 'types': list(connect.KIND_BY_TYPE),
+            'relations': connect.relations(aconn, pid), 'types': list(connect.KIND_BY_TYPE), 'roots': source_io.roots(aconn, active_only=True),
             'departments': control.departments(aconn, active_only=True), **extra}, 400 if extra.get('error') else status)
 
     @app.get('/admin/sources')
@@ -94,7 +97,7 @@ def install(app, cfg, dbs, user_of, render, read_form, one, admin_of) -> None:
             form = await read_form(request, actor)
             pid = one(form, 'project_id')[:32]
             try:
-                sid = connect.add_source(aconn, actor, cfg.root, pid, {k: one(form, k) for k in ('type', 'name', 'owner', 'path', 'priority')})
+                sid = connect.add_source(aconn, actor, cfg.root, pid, {k: one(form, k) for k in ('type', 'name', 'owner', 'path', 'priority', *LOCATION_KEYS)})
             except (connect.ConnectError, control.ControlError) as exc:
                 return sources_page(request, dconn, aconn, pid, error=str(exc))
         return RedirectResponse(f'/admin/sources/{quote(sid, safe="")}', status_code=303)
@@ -106,7 +109,10 @@ def install(app, cfg, dbs, user_of, render, read_form, one, admin_of) -> None:
         checks = [dict(zip(('checked_at', 'outcome', 'error_code', 'recovered'), r)) for r in dconn.execute(
             'SELECT checked_at, outcome, error_code, recovered FROM source_checks WHERE project_id = ? AND source_id = ? '
             'ORDER BY id DESC LIMIT 20', (src['project_id'], connect.engine_id(src)))]
-        return render(request, 'source.html', {'active': 'admin-sources', 'project': project, 'src': row, 'checks': checks,
+        live = {'fetch': source_io.status(aconn, sid), 'location_text': source_io.describe(aconn, src), 'roots': source_io.roots(aconn, active_only=True),
+                'codes': source_io.CODES}
+        return render(request, 'source.html', {'active': 'admin-sources', 'project': project, 'src': {**row, **{k: src[k] for k in (
+                                                   'location_kind', 'location', 'refresh_minutes', 'monitored')}}, 'checks': checks, **live,
                                                'departments': control.departments(aconn, active_only=True), **extra},
                       400 if extra.get('error') else 200)
 
@@ -125,7 +131,7 @@ def install(app, cfg, dbs, user_of, render, read_form, one, admin_of) -> None:
             actor = admin_of(request, aconn)
             form = await read_form(request, actor)
             try:
-                connect.update_source(aconn, actor, cfg.root, sid, {k: one(form, k) for k in ('name', 'owner', 'path', 'priority', 'active')})
+                connect.update_source(aconn, actor, cfg.root, sid, {k: one(form, k) for k in ('name', 'owner', 'path', 'priority', 'active', *LOCATION_KEYS)})
                 return source_page(request, dconn, aconn, sid, message='Zapisano ustawienia źródła.')
             except (connect.ConnectError, control.ControlError) as exc:
                 return source_page(request, dconn, aconn, sid, error=str(exc))
@@ -137,10 +143,12 @@ def install(app, cfg, dbs, user_of, render, read_form, one, admin_of) -> None:
             connect.detect_consolidated(dconn, entry_of(src['project_id']), now)  # C09: readiness across sources
             outcome, code = result.get('outcome'), result.get('error_code')
         else:
-            if not src['path'] or not src['config']:
-                raise connect.ConnectError(f'{src["name"]}: brak ścieżki monitorowanej lub zatwierdzonego mapowania — użyj kreatora importu.')
-            result = connect.ingest(dconn, cfg.root, src, today, now, workflow_of(src['project_id']), entry_of(src['project_id']))
+            if not src['monitored'] or not src['config']:
+                raise connect.ConnectError(f'{src["name"]}: brak lokalizacji pliku lub zatwierdzonego mapowania — użyj kreatora importu.')
+            result = source_io.refresh(aconn, dconn, cfg.root, src, today, now, workflow_of(src['project_id']), entry_of(src['project_id']))
             outcome, code = result['outcome'], result.get('error_code')
+            if result.get('detail') and not code:  # a note on success (e.g. opened in Excel); error details: source page
+                code = result['detail']
         maintenance.run_once(aconn, dconn, now, {src['project_id']})  # handoff cases etc. of THIS project only
         control.audit(aconn, actor, 'SOURCE_REFRESHED', project_id=src['project_id'], target=src['source_id'],
                       new={'outcome': outcome, 'error_code': code})
@@ -163,9 +171,62 @@ def install(app, cfg, dbs, user_of, render, read_form, one, admin_of) -> None:
             await read_form(request, actor)
             results = []
             for src in project_of(aconn, pid)['sources']:
-                if src['active'] and (src['is_primary'] or (src['path'] and src['config'])):
+                if src['active'] and (src['is_primary'] or (src['monitored'] and src['config'])):
                     results.append(refresh(dconn, aconn, actor, src))
             return sources_page(request, dconn, aconn, pid, message='Odświeżono: ' + ('; '.join(results) or 'brak źródeł monitorowanych'))
+
+    # --- live source locations (Sprint 08 / ETAP D): approved folders and Microsoft Graph ---
+    def locations_page(request, aconn, status: int = 200, **extra):
+        return render(request, 'admin_locations.html', {'active': 'admin-locations', 'roots': source_io.roots(aconn),
+                                                         'graph': source_io.graph_settings(aconn), 'graph_state': source_io.graph_state(aconn),
+                                                         **extra}, 400 if extra.get('error') else status)
+
+    @app.get('/admin/source-locations')
+    def admin_locations(request: Request):
+        with dbs() as (_, aconn):
+            admin_of(request, aconn)
+            return locations_page(request, aconn)
+
+    @app.post('/admin/source-locations/roots')
+    async def admin_root_add(request: Request):
+        with dbs() as (_, aconn):
+            actor = admin_of(request, aconn)
+            form = await read_form(request, actor)
+            try:
+                source_io.add_root(aconn, actor, cfg.root, one(form, 'name'), one(form, 'path'), cfg.security_clock())
+            except source_io.SourceError as exc:
+                return locations_page(request, aconn, error=exc.message)
+            return locations_page(request, aconn, message='Dodano zatwierdzony folder.')
+
+    @app.post('/admin/source-locations/roots/{root_id}/toggle')
+    async def admin_root_toggle(request: Request, root_id: int):
+        with dbs() as (_, aconn):
+            actor = admin_of(request, aconn)
+            form = await read_form(request, actor)
+            try:
+                source_io.set_root_active(aconn, actor, root_id, one(form, 'active') == '1')
+            except source_io.SourceError as exc:
+                return locations_page(request, aconn, error=exc.message)
+            return locations_page(request, aconn, message='Zmieniono stan folderu.')
+
+    @app.post('/admin/source-locations/graph')
+    async def admin_graph_save(request: Request):
+        with dbs() as (_, aconn):
+            actor = admin_of(request, aconn)
+            form = await read_form(request, actor)
+            try:
+                source_io.save_graph(aconn, actor, {k: one(form, k) for k in ('tenant_id', 'client_id', 'enabled')}, cfg.security_clock())
+            except source_io.SourceError as exc:
+                return locations_page(request, aconn, error=exc.message)
+            return locations_page(request, aconn, message='Zapisano konfigurację Microsoft Graph.')
+
+    @app.post('/admin/source-locations/graph/test')
+    async def admin_graph_test(request: Request):
+        with dbs() as (_, aconn):
+            actor = admin_of(request, aconn)
+            await read_form(request, actor)
+            state = source_io.test_graph(aconn, actor, cfg.security_clock())
+            return locations_page(request, aconn, message=f"Test połączenia: {state['state']}.")
 
     # --- relations (C5) ---
 

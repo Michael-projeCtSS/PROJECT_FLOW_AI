@@ -15,7 +15,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from . import approvals, automation_runtime, connect, control, maintenance, reports, store
+from . import approvals, automation_runtime, connect, control, maintenance, reports, source_io, store
 
 WARSAW = ZoneInfo('Europe/Warsaw')
 JOB_TYPES = {'SOURCE_REFRESH': 'Odświeżanie źródeł', 'APPROVAL_MAINTENANCE': 'Utrzymanie spraw', 'AUTOMATION_PROCESSING': 'Przetwarzanie reguł',
@@ -351,9 +351,9 @@ def _source_refresh(conn_ctl, conn_data, root, job, now, ctx) -> dict:
         out['failed'] += r['outcome'] == 'FAILED'
         out['outcomes'].append(f"{pid}: {r['outcome']}{' (' + r['error_code'] + ')' if r.get('error_code') else ''}")
         for src in control.sources(conn_ctl, pid):
-            if not src['is_primary'] and src['active'] and src['path'] and src['config']:
+            if not src['is_primary'] and src['active'] and src['monitored'] and src['config'] and source_io.due(conn_ctl, src, now):
                 ctx.check()
-                r = connect.ingest(conn_data, root, src, as_of, now, entry.get('workflow'), entry)
+                r = source_io.refresh(conn_ctl, conn_data, root, src, as_of, now, entry.get('workflow'), entry)
                 out['units'] += 1
                 out['failed'] += r['outcome'] == 'FAILED'
                 out['outcomes'].append(f"{src['source_id']}: {r['outcome']}{' (' + r['error_code'] + ')' if r.get('error_code') else ''}")

@@ -310,7 +310,31 @@ CREATE TABLE ai_calls (
 CREATE INDEX ai_calls_at ON ai_calls(at);
 CREATE TRIGGER ai_calls_no_update BEFORE UPDATE ON ai_calls BEGIN SELECT RAISE(ABORT, 'APPEND_ONLY'); END;
 """
-MIGRATIONS = (SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9, SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13)  # v1 = SCHEMA (created with IF NOT EXISTS, also covers pre-versioned P04 databases)
+# v14 (Sprint 08 / ETAP D): live Excel sources — approved folders (allow-list), source location (local file, approved
+# network folder, SharePoint via Microsoft Graph), refresh interval, fetch status, Graph app registration (no secrets).
+SCHEMA_V14 = """
+CREATE TABLE source_roots (
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, path TEXT NOT NULL UNIQUE, active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
+  created_by TEXT NOT NULL, created_at TEXT NOT NULL
+) STRICT;
+ALTER TABLE data_sources ADD COLUMN location_kind TEXT NOT NULL DEFAULT 'LOCAL' CHECK (location_kind IN ('LOCAL', 'NETWORK', 'SHAREPOINT'));
+ALTER TABLE data_sources ADD COLUMN location_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(location_json));
+ALTER TABLE data_sources ADD COLUMN refresh_minutes INTEGER NOT NULL DEFAULT 0 CHECK (refresh_minutes BETWEEN 0 AND 1440);
+CREATE TABLE source_status (
+  source_id TEXT PRIMARY KEY REFERENCES data_sources(source_id), attempted_at TEXT NOT NULL, succeeded_at TEXT NOT NULL DEFAULT '',
+  outcome TEXT NOT NULL CHECK (outcome IN ('OK', 'UNCHANGED', 'DEFERRED', 'FAILED')), code TEXT NOT NULL DEFAULT '',
+  detail TEXT NOT NULL DEFAULT '', sha TEXT NOT NULL DEFAULT '', version TEXT NOT NULL DEFAULT '', size INTEGER NOT NULL DEFAULT 0,
+  deferred_since TEXT NOT NULL DEFAULT '', deferrals INTEGER NOT NULL DEFAULT 0
+) STRICT;
+CREATE TABLE graph_settings (
+  id INTEGER PRIMARY KEY CHECK (id = 1), tenant_id TEXT NOT NULL DEFAULT '', client_id TEXT NOT NULL DEFAULT '',
+  enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0, 1)), connection_state TEXT NOT NULL DEFAULT '',
+  connection_hash TEXT NOT NULL DEFAULT '', connection_checked_at TEXT NOT NULL DEFAULT '', connection_detail TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL DEFAULT '', updated_by TEXT NOT NULL DEFAULT ''
+) STRICT;
+INSERT INTO graph_settings (id) VALUES (1);
+"""
+MIGRATIONS = (SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9, SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14)  # v1 = SCHEMA (created with IF NOT EXISTS, also covers pre-versioned P04 databases)
 
 
 def connect(path: Path) -> sqlite3.Connection:

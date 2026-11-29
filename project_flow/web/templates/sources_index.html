@@ -1,7 +1,7 @@
 {% extends 'base.html' %}{% from '_ui.html' import icon, empty, page_head %}
 {% block title %}Źródła danych{% endblock %}
 {% block content %}
-{{ page_head('Źródła danych', (('Administracja', '/admin'), ('Źródła danych', '')), 'Lokalne skoroszyty XLSX projektu: harmonogram (źródło główne) i źródła dodatkowe z zatwierdzonym mapowaniem. Pliki źródłowe są tylko odczytywane.') }}
+{{ page_head('Źródła danych', (('Administracja', '/admin'), ('Źródła danych', '')), 'Skoroszyty XLSX projektu: harmonogram (źródło główne, plik lokalny) i źródła dodatkowe z zatwierdzonym mapowaniem — lokalne, z zatwierdzonych folderów sieciowych lub z SharePoint (Lokalizacje źródeł). Pliki źródłowe są tylko odczytywane.') }}
 <div class="card">
   {% if projects %}<ul class="list">{% for p in projects %}<li><div class="grow"><div class="title">{{ p.project_id }} · {{ p.name }}</div>
     <div class="sub">{{ p.sources|length }} {{ 'źródło' if p.sources|length == 1 else 'źródła' if p.sources|length < 5 else 'źródeł' }} · status projektu {{ p.status }}</div></div>

@@ -24,6 +24,11 @@ Zatwierdzenie dotyczy jednej wersji i jej powiązania (treść, odbiorcy, warto�
 - Model dostaje ograniczony wybór rekordów z autoryzowanego kontekstu (bez całych Exceli, bez pól kosztów/kontaktów/notatek), dane oznaczone jako dane; nie może wysyłać, zmieniać uprawnień, źródeł ani konfiguracji, uruchamiać kodu ani sterować PLC — z jego akcji zostaje tylko `OPEN_VIEW`. Szkice do klientów nigdy nie pochodzą z modelu.
 - SSRF: stałe adresy usług chmurowych, Ollama tylko na 127.0.0.1, bez przekierowań i proxy ze środowiska; zmienne nadpisujące bibliotekę blokują wywołanie. Status „połączona” tylko po teście bieżącej konfiguracji. Budżet tokenów (0 = brak wywołań), limity, rejestr wywołań bez treści. `docs/AI_PROVIDERS.md`.
 
+## Źródła danych
+- Tylko odczyt. Folder sieciowy wyłącznie w zatwierdzonym folderze (allow-list administratora, ścieżka rzeczywista bez dowiązań; nigdy katalog główny dysku, foldery systemowe, profil użytkownika ani dane aplikacji); brak przeglądania dysków.
+- SharePoint przez Microsoft Graph: Sites.Selected, sekret klienta poza repozytorium i bazą, token tylko w pamięci, stałe adresy, przekierowanie pobierania tylko na `*.sharepoint.com` bez tokenu, kontrola rozmiaru, QuickXorHash i eTag.
+- Plik zablokowany, w trakcie zapisu lub niepełny nie zastępuje ostatniego poprawnego snapshotu; po limicie odroczeń staje się błędem źródła. Zmiana struktury wymaga nowego mapowania zatwierdzonego przez administratora. `docs/LIVE_SOURCES.md`.
+
 ## Harmonogram
 Dzierżawa z odnawianiem i tokenem fencingu (nieaktualny worker nie nadpisze stanu), kontrola kill switcha przed i w trakcie wykonania, anulowanie **kooperacyjne** (limit sprawdzany między jednostkami pracy — pojedyncza operacja nie jest przerywana; to nie jest twardy timeout), idempotencja logicznego wykonania niezależnie od numeru próby.
 

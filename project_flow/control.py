@@ -320,11 +320,20 @@ def projects(conn: sqlite3.Connection, include_archived: bool = True) -> list[di
 
 def sources(conn: sqlite3.Connection, project_id: str | None = None) -> list[dict]:
     rows = conn.execute('SELECT s.source_id, s.project_id, s.name, s.type, d.name, s.path, s.mapping_version, s.is_primary, '
-                        's.active, s.config_json, s.priority, s.config_version FROM data_sources s LEFT JOIN departments d ON d.id = s.owner_department_id'
+                        's.active, s.config_json, s.priority, s.config_version, s.location_kind, s.location_json, s.refresh_minutes '
+                        'FROM data_sources s LEFT JOIN departments d ON d.id = s.owner_department_id'
                         + (' WHERE s.project_id = ?' if project_id else '') + ' ORDER BY s.project_id, s.source_id',
                         (project_id,) if project_id else ()).fetchall()
-    keys = ('source_id', 'project_id', 'name', 'type', 'owner', 'path', 'mapping_version', 'is_primary', 'active', 'config', 'priority', 'config_version')
-    return [{**dict(zip(keys, r)), 'is_primary': bool(r[7]), 'active': bool(r[8]), 'config': json.loads(r[9])} for r in rows]
+    keys = ('source_id', 'project_id', 'name', 'type', 'owner', 'path', 'mapping_version', 'is_primary', 'active', 'config', 'priority',
+            'config_version', 'location_kind', 'location', 'refresh_minutes')
+    out = []
+    for r in rows:
+        s = {**dict(zip(keys, r)), 'is_primary': bool(r[7]), 'active': bool(r[8]), 'config': json.loads(r[9]), 'location': json.loads(r[13])}
+        # Sprint 08 / ETAP D: a source is monitored when its file location is configured (local path, approved network
+        # folder or SharePoint item) — `path` keeps the local relative path for compatibility
+        s['monitored'] = bool(s['path']) if s['location_kind'] == 'LOCAL' else bool(s['location'])
+        out.append(s)
+    return out
 
 
 def create_project(conn: sqlite3.Connection, actor: dict, root: Path, form: dict) -> str:

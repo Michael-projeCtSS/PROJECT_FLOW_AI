@@ -8,5 +8,9 @@ Assumption: Microsoft 365 is likely but unconfirmed. If SMB + other email, subst
 - Draft reply: POST /users/{mailbox}/messages/{id}/createReply, store returned draft ID; update exact approved content only when authorized. In P08 real draft test tenant only, no Mail.Send. Later P11 separately authorize scoped Mail.Send and POST /users/{mailbox}/messages/{draft-id}/send. A 202 response is accepted by service, not proof of delivery. Unknown outcome requires reconciliation. Do not use live endpoints during coding.
 - Auth: managed identity/certificate preferred, approved app registration, separate environments. Never use a user's personal session token. Test revoked permission, wrong mailbox and wrong site. No credentials in model prompt.
 
+### Stan realizacji (Sprint 08)
+- ETAP D: adapter plików SharePoint (`project_flow/graph.py`, `docs/LIVE_SOURCES.md`) — client credentials z sekretem spoza repozytorium, Sites.Selected, metadane + pobranie + kontrola rozmiaru/QuickXorHash/eTag, przekierowanie bez tokenu, testy wyłącznie na makietach. Certyfikat/managed identity — do decyzji IT przed produkcją.
+- ETAP C: dostawcy AI — `docs/AI_PROVIDERS.md`.
+
 ## Runtime LLM
 Claude Pro/ChatGPT subscription is separate from production API. Use approved Anthropic/OpenAI/Azure provider after DPA and budget review. Mock implementation default. Validate schemas and provenance, token limits, timeout and rate caps. No tools or network for model itself. Manual fallback if provider unavailable. Never automate personal Claude login as backend. Evaluate model on anonymized golden fixtures; no direct send. Provider choice and model IDs determined at P06 using current official docs.
