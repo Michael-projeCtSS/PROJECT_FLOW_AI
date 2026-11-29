@@ -75,6 +75,12 @@ class Layout:
 
     @property
     def root(self) -> Path:
+        """The application root (registry root): the directory that CONTAINS projects/ — source paths are
+        `projects/<code>/...` relative to it, exactly as in the demo workspace."""
+        return self.home
+
+    @property
+    def projects(self) -> Path:
         return self.home / 'projects'
 
     @property
@@ -170,7 +176,7 @@ def load_config(lay: Layout) -> dict:
 
 def init_home(home: Path, mode: str = 'LOCAL') -> Layout:
     lay = Layout(Path(home))
-    for d in (lay.home, lay.data_dir, lay.root, lay.backups, lay.logs):
+    for d in (lay.home, lay.data_dir, lay.projects, lay.backups, lay.logs):
         d.mkdir(parents=True, exist_ok=True)
     if not lay.config.exists():
         validate_config({'mode': mode})
@@ -280,9 +286,9 @@ def backup(lay: Layout, reason: str = 'MANUAL', keep: int | None = None) -> Path
         if lay.config.exists():
             _no_secrets(json.loads(lay.config.read_text(encoding='utf-8')))
             files['config.json'] = lay.config
-        for path in sorted(lay.root.rglob('*')) if lay.root.exists() else []:
+        for path in sorted(lay.projects.rglob('*')) if lay.projects.exists() else []:
             if path.is_file() and not path.is_symlink():
-                files['projects/' + path.relative_to(lay.root).as_posix()] = path
+                files['projects/' + path.relative_to(lay.projects).as_posix()] = path
         from .web.admin import APP_VERSION
         manifest = {'format': FORMAT, 'app_version': APP_VERSION, 'created_at': now.isoformat(), 'reason': reason[:40], 'schema': versions,
                     'files': {name: _sha256(path) for name, path in files.items()},

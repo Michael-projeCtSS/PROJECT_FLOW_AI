@@ -1,5 +1,18 @@
 # Raport weryfikacyjny
 
+## 2026-11-29 — Sprint 08 kontynuacja / ETAP B-H: DEMO-E (`feature/demo-e`)
+
+| Krok | Wynik w raporcie `docs/examples/DEMO-E-pilot.md` | Status |
+|---|---|---|
+| Pilotaż 1–3 | LOCAL, kreator zamknięty; DEMO-D z czterema skoroszytami; lista I/O z zatwierdzonego folderu, dokumentacja z SharePoint (poświadczenia poprawne, dostęp do źródła zweryfikowany), odczyty UNCHANGED | PASS |
+| Pilotaż 4–6 | harmonogram OK; zmiana dostawy → montaż AT_RISK; asystent: model (symulator Anthropic), fakt zweryfikowany + wniosek oznaczony, niepewność i brakujące dane | PASS |
+| Pilotaż 7–10 | wiadomość Graph → DEMO-D AUTO, nadawca VERIFIED; szkic CLIENT_REPLY → APPROVED; 0 wysłanych, `send_enabled: false`, Graph tylko GET, 0 zapytań wysyłki | PASS |
+| Pilotaż 11–12 | kopia 12 plików; po restarcie odświeżenie OK i 0 nowych wiadomości; po odtworzeniu stan równy kopii, konto utworzone po kopii nie istnieje, 1 sesja unieważniona | PASS |
+| Negatywne 1–4 | odmowa dostępu SharePoint → FAILED (ACCESS_DENIED), Integration Center „brak uprawnień”, model PARTIAL; AI wyłączone i budżet → oznaczony tryb awaryjny; nieautoryzowany nadawca → UNAUTHORIZED_SENDER, brak szkicu | PASS |
+| Negatywne 5–8 | rewizja C → DOCUMENT_REVISION_APPROVED; porzucony przebieg → ABANDONED, kolejny OK; nieaktualna blokada zignorowana, druga instancja odrzucona; przerwane odtwarzanie dokończone przy starcie, stan zgodny z kopią | PASS |
+| Odtwarzalność | dwa przebiegi → identyczny raport; krok CI `git diff --exit-code` | PASS |
+| Regresja | `python -X warn_default_encoding -m pytest -q` | **528 passed, 5 skipped** |
+
 ## 2026-11-29 — Sprint 08 kontynuacja / ETAP B-G: Integration Center (`feature/integration-center`)
 
 | Obszar | Test | Wynik |
