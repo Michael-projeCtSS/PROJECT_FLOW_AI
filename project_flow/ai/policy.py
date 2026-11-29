@@ -41,6 +41,13 @@ def sensitive(text: str) -> bool:
     return any(p.search(text or '') for p in SENSITIVE)
 
 
+def mask(text: str) -> str:
+    """Mail text for a model: e-mail addresses, phone and account numbers replaced (best effort, not a guarantee)."""
+    for pattern in SENSITIVE:
+        text = pattern.sub('[UKRYTO]', text or '')
+    return text
+
+
 def filter_fields(kind: str, fields: dict, max_class: str) -> tuple[dict, list[str]]:
     """(fields that may be sent, names withheld). Unknown fields are RESTRICTED; values are truncated to 200 chars."""
     limit = RANK[max_class] if max_class in RANK else -1

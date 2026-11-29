@@ -153,6 +153,21 @@ class GraphClient:
         except ValueError as exc:
             raise GraphError('GRAPH_ERROR', 'odpowiedź nie jest JSON') from exc
 
+    def get_url(self, url: str, prefer: str = '') -> dict:
+        """GET an absolute Graph URL (nextLink / deltaLink). Only graph.microsoft.com/v1.0 is allowed (SSRF)."""
+        if not url.startswith(GRAPH + '/') or re.search(r'[\s\\]', url.split('?', 1)[0]):  # the host is fixed by the prefix
+            raise GraphError('DOWNLOAD_REJECTED', 'adres spoza Microsoft Graph')
+        headers = {'Authorization': f'Bearer {self.token()}'}
+        if prefer:
+            headers['Prefer'] = prefer
+        response = self._send('GET', url, headers=headers)
+        if response.status_code != 200:
+            raise self._failed(response)
+        try:
+            return response.json()
+        except ValueError as exc:
+            raise GraphError('GRAPH_ERROR', 'odpowiedź nie jest JSON') from exc
+
     @staticmethod
     def item_path(location: dict) -> str:
         loc = validate_location(location)

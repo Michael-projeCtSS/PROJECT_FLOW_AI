@@ -380,7 +380,69 @@ CREATE TABLE source_access (
 ) STRICT;
 ALTER TABLE source_status ADD COLUMN next_retry_at TEXT NOT NULL DEFAULT '';
 """
-MIGRATIONS = (SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9, SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15, SCHEMA_V16)  # v1 = SCHEMA (created with IF NOT EXISTS, also covers pre-versioned P04 databases)
+# v17 (Sprint 08 / ETAP E): live Mail Center — mail_messages accepts read-only Microsoft Graph messages next to the
+# synthetic ones (one model; rebuilt with deferred FK checks, rows copied), provider ids for dedup, threads, sender trust,
+# attachment flag (never downloaded), summaries, content retention; mail settings and persistent delta cursors.
+SCHEMA_V17 = """
+PRAGMA defer_foreign_keys = ON;
+CREATE TABLE mail_messages_v17 (
+  id INTEGER PRIMARY KEY, message_key TEXT NOT NULL UNIQUE CHECK (message_key LIKE 'SYN-%' OR message_key LIKE 'GRA-%'),
+  sender TEXT NOT NULL, subject TEXT NOT NULL, body TEXT NOT NULL, language TEXT NOT NULL CHECK (language IN ('pl', 'en')),
+  received_at TEXT NOT NULL, synthetic INTEGER NOT NULL CHECK (synthetic IN (0, 1)), project_id TEXT REFERENCES projects(project_id),
+  assignment TEXT NOT NULL CHECK (assignment IN ('AUTO', 'MANUAL', 'AMBIGUOUS', 'UNKNOWN_SENDER', 'UNAUTHORIZED_SENDER')),
+  candidates_json TEXT NOT NULL CHECK (json_valid(candidates_json)),
+  classification TEXT NOT NULL CHECK (classification IN ('STATUS_REQUEST', 'DOCUMENT_REQUEST', 'DELIVERY_QUESTION', 'OTHER')),
+  case_key TEXT, assignment_version INTEGER NOT NULL DEFAULT 1,
+  provider TEXT NOT NULL DEFAULT 'synthetic' CHECK (provider IN ('synthetic', 'graph')), mailbox TEXT NOT NULL DEFAULT '',
+  provider_id TEXT, internet_message_id TEXT, conversation_id TEXT NOT NULL DEFAULT '',
+  recipients_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(recipients_json)),
+  trust TEXT NOT NULL DEFAULT 'UNVERIFIED' CHECK (trust IN ('VERIFIED', 'UNVERIFIED', 'FAILED', 'CONFIRMED')),
+  trust_detail TEXT NOT NULL DEFAULT '', has_attachments INTEGER NOT NULL DEFAULT 0 CHECK (has_attachments IN (0, 1)),
+  summary TEXT NOT NULL DEFAULT '', summary_source TEXT NOT NULL DEFAULT '', body_purged_at TEXT NOT NULL DEFAULT '',
+  CHECK (synthetic = (provider = 'synthetic')), CHECK ((provider = 'synthetic') = (message_key LIKE 'SYN-%'))
+) STRICT;
+INSERT INTO mail_messages_v17 (id, message_key, sender, subject, body, language, received_at, synthetic, project_id, assignment,
+  candidates_json, classification, case_key, assignment_version)
+  SELECT id, message_key, sender, subject, body, language, received_at, synthetic, project_id, assignment, candidates_json,
+  classification, case_key, assignment_version FROM mail_messages;
+DROP TABLE mail_messages;
+ALTER TABLE mail_messages_v17 RENAME TO mail_messages;
+CREATE UNIQUE INDEX mail_messages_provider_id ON mail_messages(provider, mailbox, provider_id) WHERE provider_id IS NOT NULL;
+CREATE UNIQUE INDEX mail_messages_internet_id ON mail_messages(mailbox, internet_message_id) WHERE internet_message_id IS NOT NULL;
+CREATE INDEX mail_messages_conversation ON mail_messages(conversation_id);
+CREATE TABLE mail_settings (
+  id INTEGER PRIMARY KEY CHECK (id = 1), provider TEXT NOT NULL DEFAULT 'synthetic' CHECK (provider IN ('synthetic', 'graph')),
+  mailbox TEXT NOT NULL DEFAULT '', enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0, 1)),
+  retention_days INTEGER NOT NULL DEFAULT 90 CHECK (retention_days BETWEEN 1 AND 3650), last_sync_at TEXT NOT NULL DEFAULT '',
+  last_outcome TEXT NOT NULL DEFAULT '', last_error TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL DEFAULT '', updated_by TEXT NOT NULL DEFAULT ''
+) STRICT;
+INSERT INTO mail_settings (id) VALUES (1);
+CREATE TABLE mail_cursors (
+  provider TEXT NOT NULL, mailbox TEXT NOT NULL, folder TEXT NOT NULL, cursor TEXT NOT NULL, updated_at TEXT NOT NULL,
+  PRIMARY KEY (provider, mailbox, folder)
+) STRICT;
+CREATE TABLE jobs_v17 (
+  id INTEGER PRIMARY KEY, job_key TEXT NOT NULL UNIQUE,
+  job_type TEXT NOT NULL CHECK (job_type IN ('SOURCE_REFRESH', 'APPROVAL_MAINTENANCE', 'AUTOMATION_PROCESSING', 'DAILY_BRIEFING',
+                                             'WEEKLY_REPORT', 'REMINDER_CHECK', 'IMPORT_RECOVERY', 'MAIL_SYNC')),
+  project_id TEXT REFERENCES projects(project_id),
+  schedule_kind TEXT NOT NULL CHECK (schedule_kind IN ('MANUAL', 'ONCE', 'INTERVAL', 'DAILY', 'WEEKLY')),
+  schedule_json TEXT NOT NULL CHECK (json_valid(schedule_json)), params_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(params_json)),
+  enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0, 1)),
+  status TEXT NOT NULL DEFAULT 'IDLE' CHECK (status IN ('IDLE', 'RUNNING', 'FAILED')),
+  next_run_at TEXT, attempts INTEGER NOT NULL DEFAULT 0, max_attempts INTEGER NOT NULL DEFAULT 3 CHECK (max_attempts BETWEEN 1 AND 10),
+  timeout_s INTEGER NOT NULL DEFAULT 120 CHECK (timeout_s BETWEEN 1 AND 3600),
+  last_result TEXT NOT NULL DEFAULT '', last_error TEXT NOT NULL DEFAULT '', last_run_at TEXT, lease_until TEXT, lease_owner TEXT,
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL, fence INTEGER NOT NULL DEFAULT 0
+) STRICT;
+INSERT INTO jobs_v17 (id, job_key, job_type, project_id, schedule_kind, schedule_json, params_json, enabled, status, next_run_at, attempts,
+  max_attempts, timeout_s, last_result, last_error, last_run_at, lease_until, lease_owner, created_at, updated_at, fence)
+  SELECT id, job_key, job_type, project_id, schedule_kind, schedule_json, params_json, enabled, status, next_run_at, attempts, max_attempts,
+  timeout_s, last_result, last_error, last_run_at, lease_until, lease_owner, created_at, updated_at, fence FROM jobs;
+DROP TABLE jobs;
+ALTER TABLE jobs_v17 RENAME TO jobs;
+"""
+MIGRATIONS = (SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9, SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15, SCHEMA_V16, SCHEMA_V17)  # v1 = SCHEMA (created with IF NOT EXISTS, also covers pre-versioned P04 databases)
 
 
 def connect(path: Path) -> sqlite3.Connection:

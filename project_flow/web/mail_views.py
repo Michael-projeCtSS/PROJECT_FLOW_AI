@@ -6,16 +6,23 @@ from urllib.parse import quote
 from fastapi import Request
 from fastapi.responses import RedirectResponse
 
-from .. import approvals, mailcenter
+from .. import approvals, control, mailcenter, source_io
 from . import data
 
 
 def install(app, cfg, dbs, user_of, render, read_form, one) -> None:
+    def admin(request, aconn):
+        user = user_of(request, aconn)
+        if user.get('system_role') != 'ADMIN':
+            raise data.Forbidden('admin-mail')  # the same 403 as every other administration page
+        return user
+
     def page(request, aconn, user, key, message='', error=''):
         try:
             m = mailcenter.message(aconn, user, key)
         except PermissionError as exc:
             raise data.Forbidden('mail') from exc
+        m['thread'] = mailcenter.thread(aconn, user, m)
         return render(request, 'mail_message.html', {'active': 'mail', 'm': m, 'classes': mailcenter.CLASSES, 'message': message,
                                                      'error': error,
                                                      'managed': sorted(mailcenter._senders(aconn)) if mailcenter.can_triage(aconn, user)
@@ -58,6 +65,60 @@ def install(app, cfg, dbs, user_of, render, read_form, one) -> None:
                 return page(request, aconn, user, key[:60], message='Przypisano wiadomość do projektu.')
             except mailcenter.MailError as exc:
                 return page(request, aconn, user, key[:60], error=str(exc))
+
+    @app.post('/mail-center/{key}/verify-identity')
+    async def mail_verify_identity(request: Request, key: str):
+        with dbs() as (_, aconn):
+            user = user_of(request, aconn)
+            form = await read_form(request, user)
+            try:
+                mailcenter.confirm_sender(aconn, user, key[:60], one(form, 'note'), cfg.clock())
+                return page(request, aconn, user, key[:60], message='Potwierdzono tożsamość nadawcy (zapisano w audycie).')
+            except mailcenter.MailError as exc:
+                return page(request, aconn, user, key[:60], error=str(exc))
+
+    @app.post('/mail-center/{key}/summarize')
+    async def mail_summarize(request: Request, key: str):
+        with dbs() as (_, aconn):
+            user = user_of(request, aconn)
+            await read_form(request, user)
+            try:
+                result = mailcenter.summarize(aconn, user, key[:60], cfg.clock())
+                return page(request, aconn, user, key[:60], message=result['label'])
+            except mailcenter.MailError as exc:
+                return page(request, aconn, user, key[:60], error=str(exc))
+
+    @app.get('/admin/mail')
+    def admin_mail(request: Request, message: str = '', error: str = ''):
+        with dbs() as (_, aconn):
+            user = admin(request, aconn)
+            return render(request, 'admin_mail.html', {'active': 'admin-mail', 's': mailcenter.settings(aconn),
+                                                       'graph_state': source_io.graph_state(aconn), 'message': message[:200], 'error': error[:200]})
+
+    @app.post('/admin/mail')
+    async def admin_mail_save(request: Request):
+        with dbs() as (_, aconn):
+            user = admin(request, aconn)
+            form = await read_form(request, user)
+            try:
+                mailcenter.save_settings(aconn, user, {k: one(form, k) for k in ('provider', 'mailbox', 'enabled', 'retention_days')}, cfg.security_clock())
+            except mailcenter.MailError as exc:
+                return RedirectResponse(f'/admin/mail?error={quote(str(exc))}', status_code=303)
+        return RedirectResponse('/admin/mail?message=' + quote('Zapisano ustawienia poczty.'), status_code=303)
+
+    @app.post('/admin/mail/sync')
+    async def admin_mail_sync(request: Request):
+        """Deliberate read-only sync now (administrator, CSRF, audited) — never sends anything."""
+        with dbs() as (_, aconn):
+            user = admin(request, aconn)
+            await read_form(request, user)
+            try:
+                r = mailcenter.sync(aconn, cfg.clock())
+            except mailcenter.MailError as exc:
+                return RedirectResponse(f'/admin/mail?error={quote(str(exc))}', status_code=303)
+            control.audit(aconn, user, 'MAIL_SYNC_RUN', new=r)
+        text = f"Synchronizacja: {r['outcome']}" + (f" — nowe {r['new']}, duplikaty {r['duplicates']}" if r['outcome'] == 'OK' else f" ({r.get('code')})")
+        return RedirectResponse('/admin/mail?message=' + quote(text), status_code=303)
 
     @app.post('/mail-center/{key}/draft')
     async def mail_draft(request: Request, key: str):
