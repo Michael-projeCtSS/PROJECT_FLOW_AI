@@ -33,6 +33,14 @@
     <div class="actions"><a class="btn" href="/admin/automation">Anuluj</a><button class="btn btn-primary" type="submit">{{ 'Zapisz nową wersję' if rule_key else 'Utwórz regułę' }}</button></div>
   </div></fieldset>
 </form>
+{% if rule_key %}<section class="card"><div class="card-head"><h2>{{ icon('shield') }}Aktywacja i blokada</h2>{% if blocked %}<span class="badge danger">zablokowana</span>{% endif %}</div><div class="card-body grid">
+  {% set approved = history|selectattr('status', 'equalto', 'APPROVED')|list %}
+  {% if approved %}<form class="grid grid-3" method="post" action="/admin/automation/{{ rule_key }}/activate"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="version" value="{{ approved[0].version }}">
+    <div class="field"><label for="a-act-project">Projekt</label><select class="input" id="a-act-project" name="project_id">{% for p in projects if not values.project_id or values.project_id == p.project_id %}<option value="{{ p.project_id }}">{{ p.project_id }} · {{ p.name }}</option>{% endfor %}</select></div>
+    <div class="actions span-3"><button class="btn btn-primary" type="submit">Wnioskuj o aktywację wersji v{{ approved[0].version }}</button><span class="faint">Powstanie sprawa z podglądem wpływu; decyduje kierownik projektu.</span></div></form>
+  {% else %}<p class="faint">Najpierw zatwierdź wersję do aktywacji (tabela wersji poniżej).</p>{% endif %}
+  <form method="post" action="/admin/automation/{{ rule_key }}/block"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="blocked" value="{{ '0' if blocked else '1' }}"><button class="btn" type="submit">{{ 'Odblokuj regułę' if blocked else 'Zablokuj regułę (natychmiast zatrzymuje wykonywanie)' }}</button></form>
+</div></section>{% endif %}
 {% if history %}<section class="card">
   <div class="card-head"><h2>{{ icon('clock') }}Wersje</h2></div>
   <div class="table-wrap"><table class="table"><thead><tr><th>Wersja</th><th>Status</th><th>Zapisano</th><th>Autor</th><th></th></tr></thead>

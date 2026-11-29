@@ -1,5 +1,11 @@
 # Raport weryfikacyjny
 
+## 2026-11-29 — Sprint 07 / Automate Activation
+
+Testy (`tests/test_automate_activation.py`, 7): kill switch domyślnie włączony i blokuje przebieg; aktywacja tylko przez sprawę zatwierdzoną przez kierownika (administrator — odmowa), podgląd wpływu w treści sprawy; reguła bez statusu „zatwierdzona do aktywacji” — odmowa; deduplikacja przy ponownym przebiegu; blokada reguły i wygasła zgoda zatrzymują wykonanie; konflikt dwóch reguł (HIGH wygrywa, NORMAL — SUPERSEDED) i limit przebiegu (LIMITED); sprawa utworzona przez regułę (origin `rule:`), oznaczenie zdarzenia w raporcie; błędy zapisywane i ponawiane maks. 3 razy; brak wysyłki (powiadomienia tylko PLANNED) i test statyczny modułu (brak subprocess/os/smtplib/urllib/http/socket/requests/httpx/importlib, eval/exec/compile).
+
+Wynik: **338 passed**. Uzasadnione zmiany asercji: wersja schematu kontrolnego 8; baner Automate pokazuje stan kill switcha zamiast „bez aktywacji”.
+
 ## 2026-11-29 — Sprint 07 / P05.1 Approval hardening
 
 | ID | Test | Poprawka |

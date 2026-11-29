@@ -6,13 +6,21 @@
   <a class="btn btn-primary" href="/admin/automation/new">{{ icon('spark', 'i-sm') }}Nowa reguła</a>
 {% endcall %}
 {% if message %}<div class="banner info" role="status">{{ icon('check') }}<div><strong>{{ message }}</strong></div></div>{% endif %}
-<div class="banner warn" role="note">{{ icon('info') }}<div><strong>Edytor i symulator — bez aktywacji w silniku</strong><p>Wersja „zatwierdzona do aktywacji” zostanie włączona do routingu dopiero z cyklem akceptacji (P05) i harmonogramem powiadomień (P09). Obecne powiadomienia wynikają wyłącznie z konfiguracji workflow projektu. Żadna reguła nie wysyła wiadomości, nie wykonuje poleceń, nie łączy się z adresami URL i nie zmienia sterowników PLC.</p></div></div>
+<div class="banner {{ 'danger' if settings.kill_switch else 'info' }}" role="status">{{ icon('shield') }}<div><strong>{{ 'Automatyzacja zatrzymana (kill switch włączony)' if settings.kill_switch else 'Automatyzacja aktywna dla zatwierdzonych reguł' }}</strong><p>Reguła działa w projekcie tylko po decyzji kierownika projektu (sprawa „Aktywacja reguły”), dopóki zgoda jest ważna, reguła nie jest zablokowana, a kill switch wyłączony. Dozwolone wyłącznie operacje wewnętrzne: powiadomienie (PLANNED), sprawa do decyzji, propozycja przypomnienia, oznaczenie w raporcie. Brak wysyłki, poleceń systemowych, adresów URL i operacji PLC; eskalacje czasowe czekają na harmonogram (P09).</p></div></div>
+<form class="card" method="post" action="/admin/automation/settings"><div class="card-body grid grid-3">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <div class="field"><label for="k-switch">Kill switch</label><select class="input" id="k-switch" name="kill_switch"><option value="1" {% if settings.kill_switch %}selected{% endif %}>włączony — automatyzacja zatrzymana</option><option value="0" {% if not settings.kill_switch %}selected{% endif %}>wyłączony — reguły aktywne mogą działać</option></select></div>
+  <div class="field"><label for="k-run">Limit operacji na przebieg</label><input class="input" id="k-run" name="max_run" type="number" min="1" max="1000" value="{{ settings.max_actions_per_run }}"></div>
+  <div class="field"><label for="k-day">Limit operacji na regułę dziennie</label><input class="input" id="k-day" name="max_day" type="number" min="1" max="10000" value="{{ settings.max_actions_per_rule_day }}"></div>
+  <div class="actions span-3"><button class="btn" type="submit">Zapisz ustawienia</button><a class="btn" href="/admin/automation/runs">Rejestr wykonań</a></div>
+</div></form>
+<form class="actions" method="post" action="/admin/automation/process"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn btn-primary" type="submit" {% if settings.kill_switch %}disabled title="Kill switch jest włączony"{% endif %}>Przetwórz zdarzenia teraz</button><span class="faint">W kolejnym etapie przebiegi uruchamia lokalny harmonogram.</span></form>
 <div class="card">
   {% if rules %}<div class="table-wrap"><table class="table"><thead><tr><th>Reguła</th><th>Zdarzenie</th><th>Zakres</th><th>Akcja</th><th>Wersje</th><th>Do aktywacji</th><th></th></tr></thead>
     <tbody>{% for r in rules %}<tr><td><div class="cell-title"><strong>{{ r.name }}</strong><span>{{ r.rule_key }} · v{{ r.version }} · {{ r.created_by }}</span></div></td>
       <td><code>{{ r.event_type }}</code></td><td>{{ r.project_id or 'cała organizacja' }}{% if r.definition.departments %}<div class="faint">{{ r.definition.departments|join(', ') }}</div>{% endif %}</td>
       <td>{{ actions[r.definition.action] }}</td><td>{{ r.versions }}</td>
-      <td>{% if r.status == 'RETIRED' %}<span class="badge neutral">wycofana</span>{% elif r.approved %}<span class="badge ok">v{{ r.approved }}</span>{% else %}<span class="badge info">szkic</span>{% endif %}</td>
+      <td>{% if r.rule_key in blocked %}<span class="badge danger">zablokowana</span> {% endif %}{% if r.status == 'RETIRED' %}<span class="badge neutral">wycofana</span>{% elif r.approved %}<span class="badge ok">v{{ r.approved }}</span>{% else %}<span class="badge info">szkic</span>{% endif %}</td>
       <td class="u-right"><a class="btn" href="/admin/automation/{{ r.rule_key }}">Edytuj</a></td></tr>{% endfor %}</tbody></table></div>
   {% else %}{{ empty('Brak reguł', 'Utwórz pierwszą regułę i sprawdź ją w symulatorze na zdarzeniach projektu.', 'spark') }}{% endif %}
 </div>

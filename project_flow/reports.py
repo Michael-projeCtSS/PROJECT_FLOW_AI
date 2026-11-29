@@ -396,6 +396,11 @@ def build(conn: sqlite3.Connection, root: Path, project_id: str, report_type: st
                 'sections': {name: None for name in SECTIONS[report_type]},
                 'section_status': {name: reason for name in SECTIONS[report_type]}}
     sections = BUILDERS[report_type](_Ctx(conn, project_id, state, today, now, t, departments, role))
+    if role is None and conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'automation_runs'").fetchone():
+        from .automation_runtime import report_highlights  # events a rule marked for reports (Automate REPORT_INCLUDE)
+        highlights = report_highlights(conn, project_id, _utc(now - timedelta(days=7)), _utc(now))
+        if highlights:
+            report['automation_highlights'] = highlights
     return {**report, 'data_status': 'AVAILABLE', 'unknown_reason': None, 'sections': sections,
             'section_status': {name: _section_status(value) for name, value in sections.items()}}
 

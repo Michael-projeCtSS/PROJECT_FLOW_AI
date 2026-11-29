@@ -144,7 +144,8 @@ def test_automation_views_are_admin_only_and_require_csrf(ws):
     admin = client_for(ws)
     assert admin.post('/admin/automation', data=rule_form('forged')).status_code == 403
     page = admin.get('/admin/automation').text
-    assert 'Reguły automatyzacji' in page and 'bez aktywacji w silniku' in page
+    # Sprint 07: activation exists; the kill switch is on by default
+    assert 'Reguły automatyzacji' in page and 'kill switch włączony' in page
 
 
 def test_rule_editor_creates_versions_and_simulator_runs_on_history(ws):

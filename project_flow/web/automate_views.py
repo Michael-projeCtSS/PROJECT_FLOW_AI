@@ -9,7 +9,8 @@ from urllib.parse import quote
 from fastapi import Request
 from fastapi.responses import RedirectResponse
 
-from .. import automate, connect, control, reports
+from .. import approvals, automate, connect, control, reports
+from .. import automation_runtime as runtime
 from ..workflow import EVENT_TYPES, PRIORITIES, ROLES, SELECTORS, Event
 from . import data
 
@@ -25,13 +26,13 @@ def install(app, cfg, dbs, user_of, render, read_form, one, admin_of) -> None:
                 'priority': one(form, 'priority', 'NORMAL'), 'action': one(form, 'action'),
                 'escalation_hours': one(form, 'escalation_hours'), 'escalation_to': form.get('escalation_to', [])}
 
-    def editor(request, aconn, values: dict, rule_key: str | None = None, error: str = '', history=None):
+    def editor(request, aconn, values: dict, rule_key: str | None = None, error: str = '', history=None, blocked: bool = False):
         return render(request, 'automation_rule.html', {
             'active': 'admin-automation', 'values': values, 'rule_key': rule_key, 'error': error, 'history': history or [],
             'projects': [p for p in control.projects(aconn) if p['status'] != 'ARCHIVED'],
             'departments': control.departments(aconn, active_only=True), 'event_types': sorted(EVENT_TYPES),
             'roles': ROLES, 'selectors': SELECTORS, 'priorities': PRIORITIES, 'actions': automate.ACTIONS,
-            'operators': automate.OPERATORS, 'fields': automate.EVENT_FIELDS, 'rows': range(CONDITION_ROWS)},
+            'operators': automate.OPERATORS, 'fields': automate.EVENT_FIELDS, 'rows': range(CONDITION_ROWS), 'blocked': blocked},
             400 if error else 200)
 
     def values_of(rule: dict) -> dict:
@@ -44,11 +45,15 @@ def install(app, cfg, dbs, user_of, render, read_form, one, admin_of) -> None:
 
     @app.get('/admin/automation')
     def automation(request: Request, done: str = ''):
-        message = 'Zmieniono status wersji.' if done == 'status' else (f'Zapisano wersję {done}.' if re.fullmatch(r'v\d{1,4}', done) else '')
+        message = ('Zmieniono status wersji.' if done == 'status' else f'Zapisano wersję {done}.' if re.fullmatch(r'v\d{1,4}', done)
+                   else 'Zapisano ustawienia automatyzacji.' if done == 'settings'
+                   else f'Utworzono sprawę aktywacji {done[11:]} — decyzję podejmuje kierownik projektu w Zatwierdzeniach.'
+                   if re.fullmatch(r'activation-AC-\d{6}', done) else '')
         with dbs() as (_, aconn):
             admin_of(request, aconn)
             return render(request, 'automation.html', {'active': 'admin-automation', 'rules': automate.rules(aconn),
-                                                       'actions': automate.ACTIONS, 'message': message})
+                                                       'actions': automate.ACTIONS, 'message': message, 'settings': runtime.settings(aconn),
+                                                       'blocked': {r['rule_key'] for r in automate.rules(aconn) if runtime.blocked(aconn, r['rule_key'])}})
 
     @app.get('/admin/automation/new')
     def automation_new(request: Request):
@@ -151,6 +156,59 @@ def install(app, cfg, dbs, user_of, render, read_form, one, admin_of) -> None:
         return {'items': results, 'events': len(events), 'matched': sum(1 for r in results if r['rules']), 'synthetic': synthetic,
                 'rules': [f"{c['rule_key']} v{c['version']}" for c in candidates], 'state_available': bool(look)}
 
+    @app.post('/admin/automation/settings')
+    async def automation_settings(request: Request):
+        with dbs() as (_, aconn):
+            actor = admin_of(request, aconn)
+            form = await read_form(request, actor)
+            run, day = one(form, 'max_run', '50'), one(form, 'max_day', '100')
+            try:
+                runtime.set_settings(aconn, actor, one(form, 'kill_switch') == '1', int(run) if run.isdigit() else 0,
+                                     int(day) if day.isdigit() else 0, cfg.security_clock())
+            except runtime.ActivationError as exc:
+                raise control.ControlError(str(exc)) from exc
+        return RedirectResponse('/admin/automation?done=settings', status_code=303)
+
+    @app.post('/admin/automation/process')
+    async def automation_process(request: Request):
+        with dbs() as (dconn, aconn):
+            actor = admin_of(request, aconn)
+            await read_form(request, actor)
+            result = runtime.process(aconn, dconn, cfg.clock())
+            control.audit(aconn, actor, 'AUTOMATION_PROCESSED', new={k: v for k, v in result.items() if k != 'projects'})
+        return RedirectResponse('/admin/automation/runs?done=1', status_code=303)
+
+    @app.get('/admin/automation/runs')
+    def automation_runs(request: Request, done: str = ''):
+        with dbs() as (dconn, aconn):
+            admin_of(request, aconn)
+            return render(request, 'automation_runs.html', {'active': 'admin-automation', 'runs': runtime.runs(dconn),
+                                                            'settings': runtime.settings(aconn), 'done': bool(done)})
+
+    @app.post('/admin/automation/{rule_key}/activate')
+    async def automation_activate(request: Request, rule_key: str):
+        with dbs() as (dconn, aconn):
+            actor = admin_of(request, aconn)
+            form = await read_form(request, actor)
+            version = one(form, 'version')
+            try:
+                key = runtime.request_activation(aconn, dconn, actor, rule_key[:20], int(version) if version.isdigit() else -1,
+                                                 one(form, 'project_id'), cfg.clock())
+            except (runtime.ActivationError, automate.AutomateError, approvals.ApprovalError) as exc:
+                raise control.ControlError(str(exc)) from exc
+        return RedirectResponse(f'/admin/automation?done=activation-{key}', status_code=303)
+
+    @app.post('/admin/automation/{rule_key}/block')
+    async def automation_block(request: Request, rule_key: str):
+        with dbs() as (_, aconn):
+            actor = admin_of(request, aconn)
+            form = await read_form(request, actor)
+            try:
+                runtime.set_block(aconn, actor, rule_key[:20], one(form, 'blocked') == '1', cfg.security_clock())
+            except runtime.ActivationError as exc:
+                raise control.ControlError(str(exc)) from exc
+        return RedirectResponse(f'/admin/automation/{quote(rule_key[:20])}', status_code=303)
+
     @app.get('/admin/automation/{rule_key}')
     def automation_rule(request: Request, rule_key: str):
         with dbs() as (_, aconn):
@@ -158,7 +216,8 @@ def install(app, cfg, dbs, user_of, render, read_form, one, admin_of) -> None:
             history = automate.versions(aconn, rule_key[:20])
             if not history:
                 raise control.ControlError('Nie znaleziono reguły.')
-            return editor(request, aconn, values_of(history[0]), rule_key=history[0]['rule_key'], history=history)
+            return editor(request, aconn, values_of(history[0]), rule_key=history[0]['rule_key'], history=history,
+                          blocked=runtime.blocked(aconn, history[0]['rule_key']))
 
     @app.post('/admin/automation/{rule_key}')
     async def automation_update(request: Request, rule_key: str):
