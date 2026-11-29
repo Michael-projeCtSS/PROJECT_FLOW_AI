@@ -1,5 +1,16 @@
 # Raport weryfikacyjny
 
+## 2026-11-29 — Sprint 08 kontynuacja / ETAP A1: utwardzenie AI (`fix/ai-hardening`)
+
+| ID | Odtworzenie na kodzie bazowym | Test po poprawce | Wynik |
+|---|---|---|---|
+| L01 | 2 równoczesne zapytania, budżet na 1 → `['OK', 'OK']` | dwa połączenia + bariera → `['BUDGET_EXCEEDED', 'OK']`; rozliczenie do rzeczywistego zużycia; nieznany wynik liczony; porzucona rezerwacja odzyskana jako UNKNOWN | PASS |
+| L02 | — (brak zegara rozliczeniowego) | limit użytkownika i globalny; nowy miesiąc zegara rozliczeniowego zeruje użycie mimo zamrożonego zegara demo; limit kosztów bez taryfy → `TARIFF_MISSING`; z taryfą → `COST_LIMIT_EXCEEDED` | PASS |
+| L03 | `owner` w danych dla modelu → `True` | domyślnie brak wysyłki; polityka bez uprawnienia → brak; tylko pola z listy i klasy ≤ limit; PUBLIC blokuje pytanie; tekst z e-mailem/telefonem/IBAN wstrzymany; podgląd zakresu tylko dla pytającego, bez wartości | PASS |
+| L04 | fałszywy status z poprawnym ID dowodu przyjęty | 6 błędnych odpowiedzi z poprawnymi ID → oznaczony tryb awaryjny; fakty i wnioski rozdzielone, niepewność i brakujące dane w notatkach | PASS |
+| L08 | po rotacji klucza → `CONNECTED` | rotacja w tym samym magazynie → `READY_TO_TEST`; klucz ani odcisk z wartością nie trafia do bazy | PASS |
+| Regresja | — | `python -X warn_default_encoding -m pytest -q` | **486 passed** |
+
 ## 2026-11-29 — Sprint 08 / ETAP D: źródła Excel na żywo (`feature/live-sources`)
 
 | Obszar | Test | Wynik |

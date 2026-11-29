@@ -41,8 +41,30 @@ Test połączenia to świadoma akcja administratora (POST z CSRF, audyt `AI_CONN
 - Adaptery nie podążają za przekierowaniami i nie używają proxy ani `.netrc` ze środowiska. Zmienne zmieniające zachowanie bibliotek (`ANTHROPIC_BASE_URL`, `ANTHROPIC_CUSTOM_HEADERS`, `OPENAI_BASE_URL`, `OPENAI_ORG_ID`, `OPENAI_PROJECT_ID`, `OLLAMA_HOST`, `OLLAMA_API_KEY`) blokują wywołanie (`ENVIRONMENT_OVERRIDE`).
 - Ograniczenie: praca za firmowym proxy wymaga osobnej, jawnej konfiguracji uzgodnionej z IT (poza zakresem).
 
+## Utwardzenie (kontynuacja Sprintu 08, L01–L04, L08)
+**Rezerwacja budżetu (L01–L02).** Przed zapytaniem jedna transakcja `BEGIN IMMEDIATE` odzyskuje porzucone rezerwacje, sprawdza limit godzinowy użytkownika i globalny, miesięczny budżet tokenów i opcjonalny limit kosztów, po czym rezerwuje najgorszy przypadek: (szacunek wejścia + maksymalna odpowiedź) × liczba dozwolonych prób. Po wywołaniu rezerwacja jest rozliczana do rzeczywistego zużycia z odpowiedzi dostawcy. Próby z nieznanym wynikiem (przekroczony czas, zerwane połączenie po wysłaniu) liczą się zachowawczo jako zużyte i nie są zwalniane. Rezerwacja porzucona przez awarię procesu staje się po wygaśnięciu `UNKNOWN` i nadal się liczy. Równoczesne zapytania nie przekroczą budżetu (test z dwoma połączeniami). Okna (godzina, miesiąc Europe/Warsaw) liczy **zegar rozliczeniowy** (rzeczywisty czas UTC), niezależny od zamrożonego zegara demonstracji. Tabela `ai_reservations` (kontrola v15).
+
+**Koszt.** Limit tokenów opiera się na liczbach tokenów zwracanych przez dostawcę — nie jest ścisłym limitem finansowym. Opcjonalny limit kosztów działa tylko z jawnie skonfigurowaną taryfą modelu (cena za 1 mln tokenów wejścia/wyjścia, waluta). Jest to **szacunek**, nie faktura dostawcy. Limit kosztów bez taryfy blokuje wywołania (`TARIFF_MISSING`).
+
+**Polityka danych (L03, `ai/policy.py`).** Jawna lista dozwolonych pól z klasami PUBLIC < INTERNAL < CONFIDENTIAL < RESTRICTED. Pole spoza listy jest RESTRICTED i nigdy nie trafia do modelu. Osoby (`owner`), numery seryjne i lokalizacje plików są CONFIDENTIAL.
+- Każdy projekt ma politykę: najwyższa klasa dla dostawców zewnętrznych (domyślnie **NONE** — dane firmowe nie opuszczają aplikacji) i dla lokalnego Ollama (domyślnie INTERNAL).
+- Odczyt danych (rola i ACL) i przekazanie ich zewnętrznemu dostawcy to osobne prawa — to drugie wymaga uprawnienia `AI_EXTERNAL`.
+- Pytanie użytkownika jest INTERNAL (tekst swobodny). Treść poczty: temat INTERNAL, treść CONFIDENTIAL.
+- Teksty swobodne z adresem e-mail, numerem telefonu lub rachunku są wstrzymywane. To siatka bezpieczeństwa działająca w miarę możliwości, **nie gwarancja** usunięcia wszystkich informacji poufnych; właściwą kontrolą jest limit klasy.
+- Rejestr wywołań zapisuje klasy przekazanych danych.
+- „Pokaż zakres danych dla modelu” pokazuje pytającemu (tylko jemu) rodzaje rekordów i nazwy pól, które trafiłyby do modelu, oraz pola wstrzymane — bez wartości.
+
+**Odpowiedzi ugruntowane (L04).** Schemat odpowiedzi: twierdzenia (tekst, typ FACT lub INFERENCE, identyfikatory dowodów, kontrole), niepewność i brakujące dane. Identyfikator dowodu nie czyni twierdzenia prawdziwym. Deterministycznie sprawdzane jest, że:
+- każdy rekord wymieniony w twierdzeniu jest cytowany;
+- daty, liczby (lub liczba cytowanych rekordów) i słowa statusu w tekście równają się wartościom cytowanych rekordów;
+- FACT ma kontrole pól zgodne z wartościami rekordu.
+
+FACT jest pokazywany jako „Fakt (zweryfikowany)”, INFERENCE jako „Wniosek modelu (niezweryfikowany)”. Każda niezgodność daje oznaczony tryb awaryjny („niezgodność z danymi”). Zestaw testowy zawiera 6 błędnych odpowiedzi z poprawnymi identyfikatorami dowodów.
+
+**Rotacja poświadczeń (L08).** Test połączenia zapisuje odcisk klucza: HMAC-SHA256 z losową solą, skrócony, nieodwracalny; nigdy samą wartość. Zmiana klucza, nawet w tym samym magazynie, oraz zmiana dostawcy, modelu, adresu czy źródła klucza przywraca stan „gotowa do testu”. Odrzucony lub odwołany klucz daje od razu „brak uprawnień”. Po aktualizacji do v15 wcześniej zweryfikowana konfiguracja wymaga jednego ponownego testu.
+
 ## Limity i budżet
-Limit czasu, ponowienia (0–3), limit kontekstu w rekordach (10–500) i w tokenach wejścia (szacunek ≈ 3 znaki/token), limit odpowiedzi, miesięczny budżet tokenów dostawców zewnętrznych (w tysiącach; **0 = brak wywołań**; liczony od początku miesiąca Europe/Warsaw), limit 30 zapytań do modelu na użytkownika na godzinę. Przekroczenie blokuje wywołanie przed wysłaniem (`BLOCKED`) i przełącza asystenta na tryb deterministyczny z oznaczeniem.
+Limit czasu, ponowienia (0–3), limit kontekstu w rekordach (10–500) i w tokenach wejścia (szacunek ≈ 3 znaki/token), limit odpowiedzi, miesięczny budżet tokenów dostawców zewnętrznych (w tysiącach; **0 = brak wywołań**; liczony od początku miesiąca Europe/Warsaw), limit 30 zapytań do modelu na użytkownika na godzinę. Przekroczenie blokuje wywołanie przed wysłaniem (`BLOCKED`) i przełącza asystenta na tryb deterministyczny z oznaczeniem. Limity godzinowe (użytkownik, globalnie) są konfigurowalne i liczą rezerwacje, czyli rzeczywiste próby.
 
 ## Rejestr wywołań (`ai_calls`, migracja kontrolna v13)
 Czas, dostawca, model, cel (`COPILOT`, `CONNECTION_TEST`, `MAIL`), użytkownik, projekt, wynik (`OK`, `ERROR`, `BLOCKED`, `REJECTED`), kod błędu, tokeny wejścia/wyjścia, identyfikator żądania, czas i liczba prób. **Bez treści pytań, odpowiedzi i kluczy.** Statystyki miesięczne i historia błędów są w Centrum konfiguracji AI.
