@@ -1,0 +1,24 @@
+{% extends 'base.html' %}{% from '_ui.html' import icon, badge, empty, page_head, source_banner %}
+{% block title %}Asystent projektu · {{ access.project_id }}{% endblock %}
+{% block content %}
+{{ page_head('Asystent projektu', (), provider.label ~ ' · odpowiedzi tylko z danych dostępnych dla Twojej roli, każda z identyfikatorami dowodów.') }}
+{{ source_banner(source) }}
+<div class="banner {{ 'info' if completeness == 'FULL' else 'warn' }}" role="note">{{ icon('info') }}<div><strong>{{ provider.label }}</strong><p>To nie jest model językowy: asystent rozpoznaje wybrane pytania i odpowiada wyłącznie z autoryzowanych danych projektu (kompletność: {{ completeness }}). Nie wysyła wiadomości i nie wykonuje operacji — może zaproponować szkic do zatwierdzenia.</p></div></div>
+{% if error %}<div class="banner danger" role="alert">{{ icon('alert') }}<div><strong>{{ error }}</strong></div></div>{% endif %}
+<section class="card"><div class="card-head"><h2>{{ icon('spark') }}Rozmowa</h2></div><div class="card-body grid">
+  {% for m in history %}<div class="pf-chat" {% if loop.last %}id="last"{% endif %}>
+    <p class="pf-chat-q"><strong>Ty:</strong> {{ m.question }} <span class="faint">· {{ m.at }}</span></p>
+    <div class="pf-chat-a"><p class="faint">{{ m.provider }} · intencja: {{ m.intent }} · dane: {{ m.completeness }}</p>
+      {% for line in m.lines %}<p class="pf-pre">{{ line }}</p>{% endfor %}
+      {% for n in m.notes %}<p class="badge warn plain">{{ n }}</p>{% endfor %}
+      {% if m.evidence %}<details><summary>Źródła informacji ({{ m.evidence|length }})</summary><div class="table-wrap"><table class="table"><thead><tr><th>ID</th><th>Rekord</th><th>Wartość</th><th>Pochodzenie</th></tr></thead>
+        <tbody>{% for e in m.evidence %}<tr><td>{{ e.id }}</td><td>{{ e.kind }} {{ e.key }}</td><td>{{ e.text }}</td><td class="faint">{{ e.source_id or '—' }}{% if e.snapshot_id %} · snapshot {{ e.snapshot_id }}{% endif %}</td></tr>{% endfor %}</tbody></table></div></details>{% endif %}
+      {% for a in m.actions %}{% if a.type == 'CREATE_CLIENT_REPLY_CASE' %}<form method="post" action="/p/{{ access.project_id }}/assistant/reply-case"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="lang" value="{{ a.lang }}"><button class="btn btn-primary" type="submit">{{ a.label }}</button></form>{% elif a.type == 'OPEN_VIEW' %}<a class="btn" href="{{ a.href }}">{{ a.label }}</a>{% endif %}{% endfor %}
+    </div></div>{% else %}{{ empty('Zadaj pierwsze pytanie', 'Wybierz jedno z proponowanych pytań albo wpisz własne.', 'spark') }}{% endfor %}
+  <form class="grid" method="post" action="/p/{{ access.project_id }}/assistant"><input type="hidden" name="csrf" value="{{ csrf }}">
+    <div class="field"><label for="q">Twoje pytanie</label><input class="input" id="q" name="question" maxlength="500" required placeholder="np. Co blokuje montaż?"></div>
+    <div class="actions"><button class="btn btn-primary" type="submit">Zapytaj</button></div></form>
+  <div class="chips" aria-label="Proponowane pytania">{% for s in suggested %}<form method="post" action="/p/{{ access.project_id }}/assistant"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="question" value="{{ s }}"><button class="chip" type="submit">{{ s }}</button></form>{% endfor %}</div>
+</div></section>
+<section class="card"><div class="card-head"><h2>{{ icon('database') }}Aktualność danych</h2></div><ul class="list">{% for s in sources %}<li><div class="grow"><div class="title">{{ s.name or s.source_id }}</div><div class="sub">ostatnia walidacja {{ s.last_valid_as_of or 'brak' }}</div></div>{{ badge(s.status) }}</li>{% endfor %}</ul></section>
+{% endblock %}

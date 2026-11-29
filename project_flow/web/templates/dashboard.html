@@ -111,4 +111,6 @@
 </section>
 {% endif %}
 {% endif %}
+<section class="card" aria-label="Asystent projektu"><div class="card-head"><h2>{{ icon('spark') }}Asystent projektu</h2><a class="faint" href="/p/{{ access.project_id }}/assistant">Otwórz rozmowę →</a></div>
+  <div class="card-body chips">{% for q in ('Co blokuje montaż?', 'Jakich materiałów brakuje?', 'Co zmieniło się od ostatniej aktualizacji?') %}<form method="post" action="/p/{{ access.project_id }}/assistant"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="question" value="{{ q }}"><button class="chip" type="submit">{{ q }}</button></form>{% endfor %}<span class="faint">Lokalny asystent regułowy — odpowiedzi z dowodami, bez modelu LLM.</span></div></section>
 {% endblock %}

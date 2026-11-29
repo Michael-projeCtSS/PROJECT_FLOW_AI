@@ -1,0 +1,70 @@
+"""Copilot web views: project assistant tab, dashboard panel target, client-reply proposal, AI configuration (admin)."""
+from __future__ import annotations
+
+from urllib.parse import quote
+
+from fastapi import Request
+from fastapi.responses import RedirectResponse
+
+from .. import approvals, control, copilot
+from . import data
+
+
+def install(app, cfg, dbs, user_of, render, read_form, one, admin_of) -> None:
+    def project_user(request, aconn, pid):
+        user = user_of(request, aconn)
+        access = data.access_for(user, pid, cfg.root)  # backend ACL (403 without the project role)
+        return user, access
+
+    @app.get('/p/{pid}/assistant')
+    def assistant(request: Request, pid: str, error: str = ''):
+        with dbs() as (dconn, aconn):
+            user, access = project_user(request, aconn, pid)
+            ctx = copilot.build_context(aconn, dconn, user, pid, cfg.clock())
+            provider = copilot.PROVIDERS.get(copilot.settings(aconn)['provider'], copilot.PROVIDERS['deterministic'])
+            return render(request, 'assistant.html', {
+                'access': access, 'active': 'assistant', 'history': copilot.history(aconn, user, pid), 'suggested': copilot.SUGGESTED,
+                'provider': copilot.PROVIDERS['deterministic'] if provider.is_llm else provider, 'completeness': ctx.completeness,
+                'sources': ctx.sources, 'error': error[:200], 'source': data.snapshot(dconn, access, cfg.clock())[0]})
+
+    @app.post('/p/{pid}/assistant')
+    async def assistant_ask(request: Request, pid: str):
+        with dbs() as (dconn, aconn):
+            user, _ = project_user(request, aconn, pid)
+            form = await read_form(request, user)
+            question = one(form, 'question').strip()
+            if question:
+                copilot.ask(aconn, dconn, user, pid, question, cfg.clock())
+        return RedirectResponse(f'/p/{quote(pid)}/assistant#last', status_code=303)
+
+    @app.post('/p/{pid}/assistant/reply-case')
+    async def assistant_reply_case(request: Request, pid: str):
+        with dbs() as (dconn, aconn):
+            user, access = project_user(request, aconn, pid)
+            form = await read_form(request, user)
+            if not access.is_pm:
+                raise data.Forbidden('client-reply')
+            try:
+                key = copilot.create_client_reply_case(aconn, dconn, user, pid, 'en' if one(form, 'lang') == 'en' else 'pl', cfg.clock())
+            except approvals.ApprovalError as exc:
+                return RedirectResponse(f'/p/{quote(pid)}/assistant?error={quote(str(exc)[:200])}', status_code=303)
+        return RedirectResponse(f'/approvals/{key}', status_code=303)
+
+    @app.get('/admin/ai')
+    def ai_settings(request: Request, error: str = '', saved: str = ''):
+        with dbs() as (_, aconn):
+            admin_of(request, aconn)
+            return render(request, 'admin_ai.html', {'active': 'admin-ai', 'settings': copilot.settings(aconn), 'providers': copilot.PROVIDERS,
+                                                     'error': error[:200], 'saved': bool(saved)})
+
+    @app.post('/admin/ai')
+    async def ai_settings_save(request: Request):
+        with dbs() as (_, aconn):
+            actor = admin_of(request, aconn)
+            form = await read_form(request, actor)
+            try:
+                copilot.save_settings(aconn, actor, {k: one(form, k) for k in ('provider', 'model', 'timeout_s', 'context_limit', 'monthly_budget')},
+                                      cfg.security_clock())
+            except ValueError as exc:
+                return RedirectResponse(f'/admin/ai?error={quote(str(exc)[:200])}', status_code=303)
+        return RedirectResponse('/admin/ai?saved=1', status_code=303)
