@@ -156,7 +156,9 @@ def test_write_in_progress_and_truncated_file(ws, tmp_path, monkeypatch):
         return SimpleNamespace(st_size=st.st_size + len(calls), st_mtime_ns=st.st_mtime_ns + len(calls), st_mtime=st.st_mtime)
     monkeypatch.setattr(source_io, 'os', SimpleNamespace(stat=growing))
     assert refresh(ws)['error_code'] == 'SOURCE_INCOMPLETE' and source_io.status(ctl, SID)['outcome'] == 'DEFERRED'
-    r = refresh(ws, now=NOW + timedelta(minutes=31))  # deferred longer than allowed -> failure
+    later = source_io.real_clock() + timedelta(minutes=31)
+    monkeypatch.setattr(source_io, 'real_clock', lambda: later)  # deferrals run on the real clock (L07)
+    r = refresh(ws)  # deferred longer than allowed -> failure
     assert r['outcome'] == 'FAILED' and r['error_code'] == 'SOURCE_INCOMPLETE'
     monkeypatch.undo()
     raw = path.read_bytes()
@@ -199,12 +201,16 @@ def test_large_missing_no_network(ws, tmp_path):
     assert ps['status'] != 'FULL'  # an unavailable source is never silently replaced by older data
 
 
-def test_refresh_interval_per_source(ws, tmp_path):
+def test_refresh_interval_per_source(ws, tmp_path, monkeypatch):
     as_network(ws, tmp_path)
     ctl, _ = dbs(ws)
     ctl.execute('UPDATE data_sources SET refresh_minutes = 60 WHERE source_id = ?', (SID,))
     refresh(ws)
-    assert not source_io.due(ctl, src(ctl), NOW + timedelta(minutes=30)) and source_io.due(ctl, src(ctl), NOW + timedelta(minutes=60))
+    start = source_io.real_clock()
+    monkeypatch.setattr(source_io, 'real_clock', lambda: start + timedelta(minutes=30))
+    assert not source_io.due(ctl, src(ctl))  # the interval runs on the real clock (L07)
+    monkeypatch.setattr(source_io, 'real_clock', lambda: start + timedelta(minutes=61))
+    assert source_io.due(ctl, src(ctl))
 
 
 # --- SharePoint through Microsoft Graph (mock) -------------------------------------------------------------------
@@ -244,13 +250,22 @@ class Graph:
             return httpx.Response(200, json={'token_type': 'Bearer', 'expires_in': 3599, 'access_token': 'eyJ.mock.token'})
         if f.get('network'):
             raise httpx.ConnectError('down', request=request)
+        retry_after = {'retry-after': f.get('retry_after', '30')}
+        if url.startswith(graph.GRAPH + '/sites/'):  # site lookup (L06)
+            if f.get('site'):
+                return httpx.Response(f['site'])
+            return httpx.Response(200, json={'id': 'contoso.sharepoint.com,1111aaaa,2222bbbb', 'displayName': 'Projekty'})
+        if url.startswith(graph.GRAPH) and re.search(r'/drives/[^/?]+(\?|$)', url):  # library lookup (L06)
+            if f.get('library'):
+                return httpx.Response(f['library'])
+            return httpx.Response(200, json={'id': DRIVE, 'name': 'Dokumenty', 'sharePointIds': {'siteId': 'contoso.sharepoint.com,1111aaaa,2222bbbb'}})
         if url.startswith(graph.GRAPH) and url.endswith('/content'):
             if f.get('status'):
-                return httpx.Response(f['status'], headers={'retry-after': '30'})
+                return httpx.Response(f['status'], headers=retry_after)
             return httpx.Response(302, headers={'location': f.get('redirect', 'https://contoso.sharepoint.com/_layouts/15/download.aspx?t=abc')})
         if url.startswith(graph.GRAPH):
             if f.get('status'):
-                return httpx.Response(f['status'], headers={'retry-after': '30'})
+                return httpx.Response(f['status'], headers=retry_after)
             etag = self.etag
             if f.get('changed') and sum(str(r.url).endswith(':') or '/items/' in str(r.url) and not str(r.url).endswith('/content')
                                         for r in self.seen if str(r.url).startswith(graph.GRAPH)) > 1:
@@ -278,7 +293,7 @@ def as_sharepoint(ws, monkeypatch, mock: Graph):
 
 def test_sharepoint_source_reads_with_integrity_checks(ws, monkeypatch):
     mock = Graph(local_file(ws).read_bytes())
-    assert as_sharepoint(ws, monkeypatch, mock)['code'] == 'CONNECTED'
+    assert as_sharepoint(ws, monkeypatch, mock)['code'] == 'CREDENTIALS_OK'  # L06: a token proves credentials only
     r = refresh(ws)
     assert r['outcome'] == 'UNCHANGED'  # identical workbook, new location
     token = next(r for r in mock.seen if str(r.url).startswith(graph.LOGIN))
@@ -329,7 +344,7 @@ def test_graph_state_is_honest_and_needs_admin(ws, monkeypatch):
     monkeypatch.setattr(graph, 'transport_for', lambda: httpx.MockTransport(Graph(b'', token=401)))
     assert source_io.test_graph(ctl, admin, NOW)['code'] == 'NO_PERMISSION'
     monkeypatch.setattr(graph, 'transport_for', lambda: httpx.MockTransport(Graph(b'')))
-    assert source_io.test_graph(ctl, admin, NOW)['code'] == 'CONNECTED'
+    assert source_io.test_graph(ctl, admin, NOW)['code'] == 'CREDENTIALS_OK'
     source_io.save_graph(ctl, admin, {'tenant_id': TENANT, 'client_id': '66666666-7777-8888-9999-000000000001', 'enabled': '1'}, NOW)
     assert source_io.graph_state(ctl)['code'] == 'READY_TO_TEST'  # another app registration must be verified again
     with pytest.raises(control.ControlError):

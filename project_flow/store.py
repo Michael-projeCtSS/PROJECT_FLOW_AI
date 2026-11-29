@@ -481,8 +481,9 @@ def public_facts(conn: sqlite3.Connection, project_id: str, snapshot_id: int) ->
             for (row, task_id), f in sorted(grouped.items())]
 
 
-def ingest_project(conn: sqlite3.Connection, root: Path, project_id: str, as_of: date, now: datetime) -> dict:
-    """Read, validate and record one registered project's workbook (scheduled/explicit ingestion)."""
+def ingest_project(conn: sqlite3.Connection, root: Path, project_id: str, as_of: date, now: datetime, raw: bytes | None = None) -> dict:
+    """Read, validate and record one registered project's workbook (scheduled/explicit ingestion). `raw`: content
+    fetched by a source adapter from another location; the source identity remains the registry workbook path."""
     stamp = utc_stamp(now)
     try:
         matches = registered(root, project_id)
@@ -491,7 +492,7 @@ def ingest_project(conn: sqlite3.Connection, root: Path, project_id: str, as_of:
     if len(matches) != 1:
         return _config_failure(conn, project_id, 'UNKNOWN_PROJECT', as_of, stamp, deactivate=True)
     project = matches[0]
-    snapshot, error = _read(root, project, as_of)
+    snapshot, error = _read(root, project, as_of, raw)
     try:
         with transaction(conn):
             _ensure_project(conn, project_id)
@@ -558,9 +559,9 @@ def handle_message(conn: sqlite3.Connection, root: Path, mail: Any, as_of: date,
 
 # --- internal helpers ---
 
-def _read(root: Path, project: dict, as_of: date) -> tuple[Snapshot | None, str | None]:
+def _read(root: Path, project: dict, as_of: date, raw: bytes | None = None) -> tuple[Snapshot | None, str | None]:
     try:
-        return read_snapshot(root, project, as_of), None
+        return read_snapshot(root, project, as_of, raw), None
     except InputError as exc:
         return None, str(exc)
     except Exception:

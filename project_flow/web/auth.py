@@ -370,7 +370,17 @@ ALTER TABLE ai_settings ADD COLUMN secret_fingerprint TEXT NOT NULL DEFAULT '';
 ALTER TABLE ai_calls ADD COLUMN data_classes TEXT NOT NULL DEFAULT '';
 ALTER TABLE graph_settings ADD COLUMN secret_fingerprint TEXT NOT NULL DEFAULT '';
 """
-MIGRATIONS = (SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9, SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15)  # v1 = SCHEMA (created with IF NOT EXISTS, also covers pre-versioned P04 databases)
+# v16 (Sprint 08 continuation / L06–L07): verified access level per source (credentials are not proof of access to a
+# file) bound to the location it verified, and a persistent next retry time on the real clock (Retry-After).
+SCHEMA_V16 = """
+CREATE TABLE source_access (
+  source_id TEXT PRIMARY KEY REFERENCES data_sources(source_id),
+  level TEXT NOT NULL CHECK (level IN ('SITE', 'LIBRARY', 'SOURCE', 'DENIED', 'ERROR')), failed_at TEXT NOT NULL DEFAULT '',
+  code TEXT NOT NULL DEFAULT '', checked_at TEXT NOT NULL, location_hash TEXT NOT NULL
+) STRICT;
+ALTER TABLE source_status ADD COLUMN next_retry_at TEXT NOT NULL DEFAULT '';
+"""
+MIGRATIONS = (SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9, SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15, SCHEMA_V16)  # v1 = SCHEMA (created with IF NOT EXISTS, also covers pre-versioned P04 databases)
 
 
 def connect(path: Path) -> sqlite3.Connection:

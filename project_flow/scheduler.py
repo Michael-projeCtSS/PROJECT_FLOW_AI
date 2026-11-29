@@ -346,7 +346,11 @@ def _source_refresh(conn_ctl, conn_data, root, job, now, ctx) -> dict:
     for entry in _entries(conn_ctl, job):
         pid = entry['project_id']
         ctx.check()
-        r = store.ingest_project(conn_data, root, pid, as_of, now)
+        main = next((s for s in control.sources(conn_ctl, pid) if s['is_primary'] and s['active']), None)
+        if main is not None and not source_io.due(conn_ctl, main, now):
+            r = {'outcome': 'SKIPPED'}  # Retry-After / refresh interval of the primary source (real clock)
+        else:
+            r = source_io.refresh_primary(conn_ctl, conn_data, root, main, as_of, now, entry) if main else                 store.ingest_project(conn_data, root, pid, as_of, now)
         out['units'] += 1
         out['failed'] += r['outcome'] == 'FAILED'
         out['outcomes'].append(f"{pid}: {r['outcome']}{' (' + r['error_code'] + ')' if r.get('error_code') else ''}")

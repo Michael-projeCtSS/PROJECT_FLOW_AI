@@ -167,11 +167,15 @@ def safe_workbook(raw: bytes) -> Any:
     return load_workbook(io.BytesIO(raw), read_only=True, data_only=False, keep_links=False)
 
 
-def read_snapshot(root: Path, project: dict, as_of: date) -> Snapshot:
-    path = confined(root, project['workbook'])
+def read_snapshot(root: Path, project: dict, as_of: date, raw: bytes | None = None) -> Snapshot:
+    """`raw`: workbook bytes already fetched and checked by a source adapter (Sprint 08 / L09 — network folder or
+    SharePoint); the registry path stays the source identity. Otherwise the local registry path is read."""
     try:
-        with path.open('rb') as stream:
-            raw = stream.read(MAX_FILE + 1)
+        if raw is None:
+            with confined(root, project['workbook']).open('rb') as stream:
+                raw = stream.read(MAX_FILE + 1)
+        if len(raw) > MAX_FILE:
+            raise InputError('SOURCE_TOO_LARGE')
         wb = safe_workbook(raw)
     except InputError:
         raise
