@@ -1,5 +1,20 @@
 # Raport weryfikacyjny
 
+## 2026-11-29 — Sprint 07 / P05.1 Approval hardening
+
+| ID | Test | Poprawka |
+|---|---|---|
+| P05-01 | `test_revoked_author_loses_every_access_to_the_case` | dostęp i zapis wyłącznie z bieżącą rolą projektową, sprawdzaną w transakcji |
+| P05-02 | `test_evidence_outside_the_users_scope_looks_like_missing_data`, `test_decision_makers_must_be_able_to_read_the_evidence` | `acl.py`; ten sam komunikat dla danych niewidocznych i nieistniejących; filtr dowodów w widoku |
+| P05-03 | `test_b_c_b_starts_new_cycles_and_never_restores_an_earlier_receipt`, `test_expired_case_does_not_block_a_new_case_for_the_same_cycle` | cykl aktywacji w znacznikach stanu skonsolidowanego, decyzje z cyklem (dane v8) |
+| P05-04 | `test_irrelevant_change_keeps_and_relevant_change_breaks_the_approval`, `test_change_between_reading_evidence_and_approving_invalidates`, `test_unavailable_source_cannot_support_a_new_approval` | powiązanie: źródła dowodów, wersje konfiguracji/mapowania, konflikty, cykl, polityka v2; kontrola po zatwierdzeniu |
+| P05-05 | `test_rejection_is_a_business_decision_with_reason_and_rehandover`, `test_expiry_never_revokes_a_recorded_receipt` | decyzja REJECTED z przyczyną (powiadomienie nadawcy), REOPENED = ponowne przekazanie, odbiór nie wygasa |
+| P05-06 | `test_failed_effect_is_visible_and_recovered_after_restart` | `effect_state` NONE→PENDING→APPLIED, `recover_effects` |
+| P05-07 | `test_maintenance_touches_only_requested_projects` + test web (GET nie tworzy spraw) | `maintenance.run_once(project_ids)` |
+| P05-08 | `test_detail_shows_version_comparison_and_invalidation_reason` + kontrola wizualna | porównanie wersji, przyczyna unieważnienia, oznaczenie „skutek oczekuje” |
+
+Wynik: **331 passed**, 1 ostrzeżenie (Starlette/httpx).
+
 ## 2026-11-28 — Sprint 06 / ETAP A: Sprint 05 Hardening
 
 | ID | Wynik przed poprawką | Test | Poprawka |

@@ -18,7 +18,7 @@ from typing import Any
 
 from . import control, model, reports
 from .core import MAX_FILE, InputError, Snapshot, day, safe_workbook
-from .store import has_app_decisions, raw_state_at, record_consolidated, record_source, record_source_failure, utc_stamp
+from .store import is_consolidated, raw_state_at, record_consolidated, record_source, record_source_failure, utc_stamp
 from .workflow import derive
 
 KIND_BY_TYPE = {'Documents': 'Document', 'Materials': 'Material', 'Dependencies': 'Dependency', 'Handoffs': 'Handoff',
@@ -516,7 +516,7 @@ def detect_consolidated(conn_data, entry: dict | None, now: datetime, force: boo
     """C09 + P05: readiness and handoff-state changes of the consolidated model (several sources and/or application
     decisions), only on a complete (FULL) model. `force` establishes the baseline of a single-source project before
     its first application decision."""
-    if not entry or not (force or entry.get('extra_sources') or has_app_decisions(conn_data, entry['project_id'])):
+    if not entry or not (force or is_consolidated(conn_data, entry['project_id'], entry)):
         return []
     ps = project_state(conn_data, entry, utc_stamp(now))
     if ps['status'] != 'FULL' or ps['state'] is None:

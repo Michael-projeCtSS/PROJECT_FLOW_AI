@@ -159,7 +159,12 @@ CREATE TRIGGER approval_decisions_no_update BEFORE UPDATE ON approval_decisions 
 CREATE TRIGGER approval_decisions_no_delete BEFORE DELETE ON approval_decisions BEGIN SELECT RAISE(ABORT, 'APPEND_ONLY'); END;
 CREATE TRIGGER approval_cases_no_delete BEFORE DELETE ON approval_cases BEGIN SELECT RAISE(ABORT, 'APPEND_ONLY'); END;
 """
-MIGRATIONS = (SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6)  # v1 = SCHEMA (created with IF NOT EXISTS, also covers pre-versioned P04 databases)
+# v7 (Sprint 07 / P05-06): effect of a decision (handoff confirmation/rejection) applied in the data store via a
+# recoverable two-step protocol: NONE -> PENDING (decision committed) -> APPLIED (business effect written).
+SCHEMA_V7 = """
+ALTER TABLE approval_cases ADD COLUMN effect_state TEXT NOT NULL DEFAULT 'NONE' CHECK (effect_state IN ('NONE', 'PENDING', 'APPLIED'));
+"""
+MIGRATIONS = (SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7)  # v1 = SCHEMA (created with IF NOT EXISTS, also covers pre-versioned P04 databases)
 
 
 def connect(path: Path) -> sqlite3.Connection:
