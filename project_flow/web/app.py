@@ -375,14 +375,6 @@ def create_app(cfg: WebConfig) -> FastAPI:
                                        for p in data.registry_projects(cfg.root)]}
         return render(request, 'settings.html', {'system': system, 'active': 'settings'})
 
-    @app.get('/mail-center')
-    def mail_center(request: Request):
-        with dbs() as (_, aconn):
-            user_of(request, aconn)
-        return render(request, 'future.html', {'active': 'mail', 'title': 'Centrum korespondencji', 'stage': 'P06–P08',
-                                               'text': 'Obsługa skrzynki projektowej, szkice odpowiedzi i triage wiadomości. '
-                                                       'Wymaga akceptacji IT i osobnego etapu wdrożenia.'})
-
     from .admin import install as install_admin
     install_admin(app, cfg, dbs, user_of, render)
     # one source of truth: migrate registry.json once into the control database, then serve the engine from it

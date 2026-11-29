@@ -1,0 +1,8 @@
+# Mail Center Preview (Sprint 07) — `project_flow/mailcenter.py`
+
+- **Tylko wiadomości syntetyczne**: schemat (`mail_messages`, migracja kontrolna v10) przyjmuje wyłącznie klucze `SYN-*` i `synthetic = 1`; brak Outlooka, SMTP, IMAP i skrzynek firmowych (test statyczny modułu). Wiadomości demonstracyjne: `SYNTHETIC_INBOX` (domeny example.com/.org).
+- **Przypisanie deterministyczne**: kod `[PROJEKT]` w temacie + nadawca autoryzowany dla tego projektu → AUTO; bez kodu: nadawca autoryzowany dla dokładnie jednego projektu → AUTO, dla kilku → AMBIGUOUS; kod projektu, dla którego nadawca nie jest autoryzowany → UNAUTHORIZED_SENDER; nieznany nadawca → UNKNOWN_SENDER. Treść wiadomości nigdy nie decyduje o projekcie. Ręczne przypisanie: tylko bieżący kierownik projektu docelowego i tylko dla nadawcy autoryzowanego w tym projekcie (odmowa zapisywana w historii).
+- **Widoczność (ACL)**: wiadomość przypisana — kierownicy tego projektu; nieprzypisana — kierownicy projektów (triage). Administrator techniczny bez roli kierownika — brak dostępu.
+- **Klasyfikacja deterministyczna**: zapytanie o status, prośba o dokumentację, pytanie o dostawę, inne (słowa kluczowe PL/EN).
+- **Szkic PL/EN**: wyłącznie z zatwierdzonych, aktualnych faktów publicznych (ścieżka P00), odbiorca = autoryzowany nadawca, sprawa `CLIENT_REPLY` w Approval Engine (`send_enabled: false`); zatwierdzenie zależy od bieżącej listy autoryzowanych nadawców projektu — jej zmiana unieważnia akceptację. Treść wiadomości (także próby wstrzyknięcia poleceń) nie wpływa na szkic.
+- **Widoki**: Odebrane, Do przypisania, Szkice odpowiedzi, Do zatwierdzenia, Zatwierdzone („gotowe — nie wysłano”), Historia (`mail_events`, tylko dopisywanie).

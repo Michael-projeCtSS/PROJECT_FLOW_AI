@@ -113,8 +113,11 @@ def _scope(conn_ctl, entry: dict, user: dict | None) -> acl.Scope | None:
     return acl.scope_for(entry, _role(conn_ctl, user, entry['project_id']))
 
 
-def _config_hash(entry: dict, extra: dict | None) -> str:
-    return _hash({'workflow': entry.get('workflow') or {}, 'extra': extra or {}})
+def _config_hash(entry: dict, extra: dict | None, case_type: str | None = None) -> str:
+    """Configuration the approval depends on: the project workflow, the case's own config and — for external
+    replies only — the project's CURRENT authorised senders (revoking a sender invalidates an approved reply)."""
+    senders = sorted(s.casefold() for s in entry.get('authorized_senders', [])) if case_type == 'CLIENT_REPLY' else None
+    return _hash({'workflow': entry.get('workflow') or {}, 'extra': extra or {}, **({'senders': senders} if senders is not None else {})})
 
 
 def _validate(case_type: str, title: str, body: str, rationale: str, recipients, priority: str, roles) -> None:
@@ -155,7 +158,7 @@ def create(conn_ctl, conn_data, *, project_id: str, case_type: str, origin: str,
     _check_approvers_can_read(conn_data, entry, items or [], roles, moment)
     proposal = {'title': title.strip(), 'body': body, 'recipients': recipients, 'operation': operation or {'type': 'NONE'},
                 'language': language}
-    cfg_hash = _config_hash(entry, config)
+    cfg_hash = _config_hash(entry, config, case_type)
     binding = _binding(project_id, 1, proposal, proof, cfg_hash, _source_versions(conn_ctl, entry, proof),
                        _activation(conn_data, project_id, proposal['operation']))
     with control._tx(conn_ctl):
@@ -302,7 +305,7 @@ def current_binding(conn_ctl, conn_data, case: dict, version: dict, now: datetim
     which can never equal an approved binding."""
     entry = project_entry(conn_ctl, case['project_id'])
     proof = evidence(conn_data, entry, version['items'], _stamp(now))
-    return _binding(case['project_id'], case['version'], version['proposal'], proof, _config_hash(entry, version['config']),
+    return _binding(case['project_id'], case['version'], version['proposal'], proof, _config_hash(entry, version['config'], case['case_type']),
                     _source_versions(conn_ctl, entry, proof), _activation(conn_data, case['project_id'], version['proposal']['operation']))
 
 
@@ -409,7 +412,7 @@ def edit(conn_ctl, conn_data, user: dict, case_key: str, *, version: int, title:
         if case['version'] != version:
             raise ApprovalError('Ktoś zapisał nowszą wersję — odśwież widok.')
         new_version = version + 1
-        binding = _binding(case['project_id'], new_version, proposal, proof, _config_hash(entry, old['config']),
+        binding = _binding(case['project_id'], new_version, proposal, proof, _config_hash(entry, old['config'], case['case_type']),
                            _source_versions(conn_ctl, entry, proof), _activation(conn_data, case['project_id'], proposal['operation']))
         _insert_version(conn_ctl, case['id'], new_version, proposal, rationale, proof, old['items'], old['config'], binding, user, moment)
         _move(conn_ctl, case['id'], case['state'], 'EDIT', user, _role(conn_ctl, user, case['project_id']), '', binding, moment,

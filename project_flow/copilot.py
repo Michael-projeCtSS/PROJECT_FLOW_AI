@@ -372,7 +372,7 @@ def client_reply_draft(conn_ctl, conn_data, project_id: str, lang: str, now: dat
 
 
 def create_client_reply_case(conn_ctl, conn_data, user: dict, project_id: str, lang: str, now: datetime, recipients: list | None = None,
-                             origin: str | None = None, subject: str = 'Status projektu') -> str:
+                             origin: str | None = None, subject: str = 'Status projektu', config: dict | None = None) -> str:
     from . import approvals
     draft = client_reply_draft(conn_ctl, conn_data, project_id, lang, now, subject)
     if not draft.get('draft'):
@@ -382,7 +382,7 @@ def create_client_reply_case(conn_ctl, conn_data, user: dict, project_id: str, l
                             title=f'Odpowiedź do klienta ({lang.upper()}): {subject}', body=draft['draft'], language=lang,
                             rationale='Szkic z zatwierdzonych faktów publicznych (bez pól wewnętrznych). Zatwierdzenie nie wysyła wiadomości.',
                             items=items, recipients=recipients or [], operation={'type': 'SEND_EMAIL_DRAFT_ONLY', 'send_enabled': False},
-                            approver_roles=['PROJECT_MANAGER'], actor=user if origin is None else None, now=now)
+                            approver_roles=['PROJECT_MANAGER'], actor=user if origin is None else None, config=config, now=now)
 
 
 # --- AI provider configuration (no secrets) ---------------------------------------------------------------------

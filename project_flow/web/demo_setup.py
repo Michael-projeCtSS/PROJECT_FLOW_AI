@@ -7,7 +7,7 @@ import shutil
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from .. import control, demo, demo_d, maintenance
+from .. import control, demo, demo_d, mailcenter, maintenance
 from ..store import connect, ingest_project
 from . import auth
 
@@ -58,6 +58,7 @@ def prepare_demo(base: Path, password: str | None = None, include_demo_d: bool =
         dconn = connect(workdir / 'demo.sqlite')
         try:
             maintenance.run_once(aconn, dconn, demo.REPORT_NOW)  # handoff confirmation cases of the demo projects
+            mailcenter.load_synthetic(aconn, demo.REPORT_NOW)  # synthetic correspondence for the Mail Center preview
         finally:
             dconn.close()
     aconn.close()
