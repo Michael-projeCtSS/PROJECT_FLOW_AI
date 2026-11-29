@@ -272,6 +272,8 @@ def install(app, cfg, dbs, user_of, render) -> None:
     install_automate(app, cfg, dbs, user_of, render, read_form, one, admin_of)
     from .approvals_views import install as install_approvals
     install_approvals(app, cfg, dbs, user_of, render, read_form, one)
+    from .copilot_views import install as install_copilot
+    install_copilot(app, cfg, dbs, user_of, render, read_form, one, admin_of)
 
     # --- own password ---
 

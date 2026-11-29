@@ -178,7 +178,21 @@ CREATE TABLE automation_blocks (
   rule_key TEXT PRIMARY KEY, blocked INTEGER NOT NULL CHECK (blocked IN (0, 1)), updated_at TEXT NOT NULL, updated_by TEXT NOT NULL
 ) STRICT;
 """
-MIGRATIONS = (SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8)  # v1 = SCHEMA (created with IF NOT EXISTS, also covers pre-versioned P04 databases)
+# v9 (Sprint 07 / P06 Copilot): per-user conversation history and the AI provider configuration (no secrets).
+SCHEMA_V9 = """
+CREATE TABLE copilot_messages (
+  id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), project_id TEXT NOT NULL REFERENCES projects(project_id),
+  question TEXT NOT NULL, intent TEXT NOT NULL, provider TEXT NOT NULL, answer_json TEXT NOT NULL CHECK (json_valid(answer_json)),
+  at TEXT NOT NULL
+) STRICT;
+CREATE TABLE ai_settings (
+  id INTEGER PRIMARY KEY CHECK (id = 1), provider TEXT NOT NULL DEFAULT 'deterministic', model TEXT NOT NULL DEFAULT '',
+  mode TEXT NOT NULL DEFAULT 'LOCAL', timeout_s INTEGER NOT NULL DEFAULT 20, context_limit INTEGER NOT NULL DEFAULT 60,
+  monthly_budget INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL DEFAULT '', updated_by TEXT NOT NULL DEFAULT ''
+) STRICT;
+INSERT INTO ai_settings (id) VALUES (1);
+"""
+MIGRATIONS = (SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9)  # v1 = SCHEMA (created with IF NOT EXISTS, also covers pre-versioned P04 databases)
 
 
 def connect(path: Path) -> sqlite3.Connection:

@@ -1,0 +1,18 @@
+# ProjectFlow Copilot Foundation (Sprint 07 / P06)
+
+## Architektura (`project_flow/copilot.py`)
+| Warstwa | Odpowiedzialność |
+|---|---|
+| `build_context()` | wyłącznie autoryzowany kontekst: `model.project_state` (jeden model projektu) przefiltrowany przez `acl.py` dla BIEŻĄCEJ roli użytkownika (rola z bazy); bez roli w projekcie — brak kontekstu (także dla administratora technicznego); zdarzenia tylko dla widocznych rekordów |
+| `Provider.answer()` | `DeterministicProvider` — lokalny asystent regułowy (NIE model LLM); `MockProvider` — oznaczony dostawca testowy; `ExternalLLMProvider` — interfejs przyszłego płatnego dostawcy, nieaktywny (bez klucza i sieci, nigdy nie wywoływany) |
+| `Context.cite()` | każdy dowód: identyfikator `E<n>`, rekord, wartość, źródło i snapshot |
+| `validate()` | cytowane identyfikatory muszą istnieć w kontekście; dozwolone akcje: `CREATE_CLIENT_REPLY_CASE`, `OPEN_VIEW` |
+| `client_reply_draft()` | szkic dla klienta wyłącznie z zatwierdzonych, aktualnych faktów publicznych (ścieżka P00 `current_public_facts` + `compose`); propozycja trafia do Approval Engine jako `CLIENT_REPLY` (`send_enabled: false`) |
+
+Treść komórek, e-maili i dokumentów jest niezaufanymi danymi: asystent ją cytuje, nigdy nie interpretuje; nie zmienia instrukcji, uprawnień ani konfiguracji. Asystent nic nie wysyła i nic nie wykonuje.
+
+## Intencje trybu deterministycznego
+Zadania do wykonania, opóźnienia, blokady i ryzyka (z rozwinięciem „czeka na”: materiały z ETA, przekazania, poprzedniki), materiały, urządzenia (z sygnałami I/O), lista I/O, dokumentacja/przekazania, kto czeka na mój dział, zmiany od ostatniej aktualizacji, aktualność źródeł, raport (w zakresie roli), szkic odpowiedzi do klienta (PL/EN, tylko kierownik). Nieznane pytanie — jawny komunikat o ograniczeniach. Przy niepełnych danych każda odpowiedź ma ostrzeżenie: brak pozycji nie oznacza braku problemu.
+
+## Interfejs i konfiguracja
+Zakładka „Asystent projektu” (historia rozmowy, proponowane pytania, odpowiedzi ze źródłami, aktualność danych, proponowane działania), panel na pulpicie projektu, „Asystent AI — konfiguracja” (administrator: dostawca, model, tryb, limit czasu, limit kontekstu, budżet; status: brak połączenia z LLM; pole modelu odrzuca sekrety; klucze nigdy nie trafiają do bazy ani repozytorium). Historia rozmów: `copilot_messages` (migracja kontrolna v9).

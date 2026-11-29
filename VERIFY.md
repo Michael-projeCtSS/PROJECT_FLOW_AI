@@ -1,5 +1,11 @@
 # Raport weryfikacyjny
 
+## 2026-11-29 — Sprint 07 / P06 Copilot Foundation
+
+Testy (`tests/test_copilot.py`, 14): blokady montażu z dowodami i pochodzeniem (materiał z `DEMO-D:materials`, snapshot); 7 intencji deterministycznych; nieznane pytanie — komunikat o ograniczeniach; ACL (zakupy bez I/O i urządzeń, brak kontekstu bez roli w projekcie, administrator techniczny bez kontekstu); tekst „poleceń” w komórce Excela nie zmienia akcji ani uprawnień (brak nowych wpisów dostępu w audycie); walidacja odrzuca dowód spoza kontekstu i akcję wysyłki; szkic odpowiedzi tylko z faktów publicznych jako sprawa `CLIENT_REPLY` (DEMO-C bez faktów publicznych → odmowa), pracownik nie przygotowuje szkicu; strona asystenta, panel pulpitu, konfiguracja AI odrzuca sekret w polu modelu.
+
+Wynik: **352 passed**.
+
 ## 2026-11-29 — Sprint 07 / Automate Activation
 
 Testy (`tests/test_automate_activation.py`, 7): kill switch domyślnie włączony i blokuje przebieg; aktywacja tylko przez sprawę zatwierdzoną przez kierownika (administrator — odmowa), podgląd wpływu w treści sprawy; reguła bez statusu „zatwierdzona do aktywacji” — odmowa; deduplikacja przy ponownym przebiegu; blokada reguły i wygasła zgoda zatrzymują wykonanie; konflikt dwóch reguł (HIGH wygrywa, NORMAL — SUPERSEDED) i limit przebiegu (LIMITED); sprawa utworzona przez regułę (origin `rule:`), oznaczenie zdarzenia w raporcie; błędy zapisywane i ponawiane maks. 3 razy; brak wysyłki (powiadomienia tylko PLANNED) i test statyczny modułu (brak subprocess/os/smtplib/urllib/http/socket/requests/httpx/importlib, eval/exec/compile).

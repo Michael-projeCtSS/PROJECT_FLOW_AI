@@ -339,3 +339,5 @@ dialog .actions { justify-content: flex-end; }
 .field > .input, .grid > .input, .field > select.input { width: 100%; }
 textarea.input { height: auto; padding: 8px 10px; }
 .pf-pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.pf-chat { border-top: 1px solid var(--border); padding-top: 10px; }
+.pf-chat-a { margin-left: 12px; padding-left: 12px; border-left: 3px solid var(--accent-soft); }
