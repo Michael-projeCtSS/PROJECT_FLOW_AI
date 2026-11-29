@@ -80,7 +80,8 @@ Use parameterized SQL, migrations and explicit transaction. Store checks even if
 
 ## Sprint 07 — aktywacja, asystent, korespondencja, harmonogram
 - `automation_runtime.py` — wykonywanie zatwierdzonych reguł wewnętrznych (kill switch, zgoda kierownika jako sprawa, rejestr `automation_runs`, deduplikacja, limity, konflikty). `docs/AUTOMATE.md`.
-- `copilot.py` — kontekst z `model.project_state` + `acl.py`, dostawcy (deterministyczny, mock, interfejs LLM nieaktywny), walidacja dowodów. `docs/COPILOT.md`.
+- `copilot.py` — kontekst z `model.project_state` + `acl.py`, dostawcy (deterministyczny, mock, modele językowe przez `ai/`), walidacja dowodów, tryb awaryjny. `docs/COPILOT.md`.
+- `ai/` — wspólny kontrakt dostawców, adaptery Anthropic/OpenAI/Ollama (oficjalne biblioteki), polityka adresów (SSRF), stany integracji, budżet i rejestr wywołań; `secret_store.py` — klucze tylko ze zmiennej procesu lub Menedżera poświadczeń Windows. `docs/AI_PROVIDERS.md`.
 - `mailcenter.py` — wiadomości syntetyczne, przypisanie z autoryzacją nadawcy, szkice z faktów publicznych do Approval Engine. `docs/MAIL_CENTER.md`.
 - `scheduler.py` — trwałe zadania i przebiegi w bazie kontrolnej, harmonogramy Europe/Warsaw, dzierżawy, idempotencja, backoff, kill switch; pętla w tle tylko w trybie uruchomieniowym. `docs/SCHEDULER.md`.
 - Wszystkie nowe moduły korzystają z jednego modelu projektu i jednego silnika zatwierdzeń; żaden nie wysyła wiadomości ani nie wykonuje poleceń systemowych (testy statyczne).

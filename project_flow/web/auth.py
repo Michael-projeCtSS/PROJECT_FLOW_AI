@@ -287,7 +287,30 @@ CREATE TABLE reminder_mutes (
   muted_by TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (project_id, entity_kind, entity_key)
 ) STRICT;
 """
-MIGRATIONS = (SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9, SCHEMA_V10, SCHEMA_V11, SCHEMA_V12)  # v1 = SCHEMA (created with IF NOT EXISTS, also covers pre-versioned P04 databases)
+# v13 (Sprint 08 / ETAP C): AI providers — external providers off by default, explicit limits, connection test bound
+# to the configuration it verified, and a call log (usage, request ids, error codes; never prompts, answers or keys).
+SCHEMA_V13 = """
+ALTER TABLE ai_settings ADD COLUMN external_enabled INTEGER NOT NULL DEFAULT 0 CHECK (external_enabled IN (0, 1));
+ALTER TABLE ai_settings ADD COLUMN endpoint TEXT NOT NULL DEFAULT '';
+ALTER TABLE ai_settings ADD COLUMN max_context_tokens INTEGER NOT NULL DEFAULT 8000;
+ALTER TABLE ai_settings ADD COLUMN max_output_tokens INTEGER NOT NULL DEFAULT 1200;
+ALTER TABLE ai_settings ADD COLUMN max_retries INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE ai_settings ADD COLUMN connection_state TEXT NOT NULL DEFAULT '';
+ALTER TABLE ai_settings ADD COLUMN connection_hash TEXT NOT NULL DEFAULT '';
+ALTER TABLE ai_settings ADD COLUMN connection_checked_at TEXT NOT NULL DEFAULT '';
+ALTER TABLE ai_settings ADD COLUMN connection_detail TEXT NOT NULL DEFAULT '';
+UPDATE ai_settings SET monthly_budget = 0, provider = CASE WHEN provider = 'external-llm' THEN 'deterministic' ELSE provider END;
+CREATE TABLE ai_calls (
+  id INTEGER PRIMARY KEY, at TEXT NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL, purpose TEXT NOT NULL
+    CHECK (purpose IN ('COPILOT', 'CONNECTION_TEST', 'MAIL')),
+  user_id INTEGER, project_id TEXT, outcome TEXT NOT NULL CHECK (outcome IN ('OK', 'ERROR', 'BLOCKED', 'REJECTED')),
+  error_code TEXT NOT NULL DEFAULT '', input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0,
+  request_id TEXT NOT NULL DEFAULT '', latency_ms INTEGER NOT NULL DEFAULT 0, attempts INTEGER NOT NULL DEFAULT 1
+) STRICT;
+CREATE INDEX ai_calls_at ON ai_calls(at);
+CREATE TRIGGER ai_calls_no_update BEFORE UPDATE ON ai_calls BEGIN SELECT RAISE(ABORT, 'APPEND_ONLY'); END;
+"""
+MIGRATIONS = (SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9, SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13)  # v1 = SCHEMA (created with IF NOT EXISTS, also covers pre-versioned P04 databases)
 
 
 def connect(path: Path) -> sqlite3.Connection:

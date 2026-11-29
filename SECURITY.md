@@ -20,7 +20,9 @@ Zatwierdzenie dotyczy jednej wersji i jej powiązania (treść, odbiorcy, warto�
 ## Asystent (AI)
 - Kontekst wyłącznie z autoryzowanego modelu projektu dla bieżącej roli; historia rozmów autoryzowana ponownie przy każdym odczycie, z retencją i możliwością usunięcia.
 - Kontrakt odpowiedzi (`copilot.validate`): format, dowody z kontekstu dla każdego twierdzenia o rekordzie, brak rekordów spoza zakresu, ostrzeżenie o niepełnych danych, lista dozwolonych akcji z walidacją parametrów. Model nie jest źródłem prawdy i niczego nie autoryzuje.
-- Zewnętrzni dostawcy AI domyślnie wyłączeni; klucze nigdy w repozytorium, bazie, logach ani HTML.
+- Zewnętrzni dostawcy AI domyślnie wyłączeni; klucze nigdy w repozytorium, bazie, logach ani HTML (tylko zmienna procesu `PROJECT_FLOW_AI_*_API_KEY` lub Menedżer poświadczeń Windows, odczyt).
+- Model dostaje ograniczony wybór rekordów z autoryzowanego kontekstu (bez całych Exceli, bez pól kosztów/kontaktów/notatek), dane oznaczone jako dane; nie może wysyłać, zmieniać uprawnień, źródeł ani konfiguracji, uruchamiać kodu ani sterować PLC — z jego akcji zostaje tylko `OPEN_VIEW`. Szkice do klientów nigdy nie pochodzą z modelu.
+- SSRF: stałe adresy usług chmurowych, Ollama tylko na 127.0.0.1, bez przekierowań i proxy ze środowiska; zmienne nadpisujące bibliotekę blokują wywołanie. Status „połączona” tylko po teście bieżącej konfiguracji. Budżet tokenów (0 = brak wywołań), limity, rejestr wywołań bez treści. `docs/AI_PROVIDERS.md`.
 
 ## Harmonogram
 Dzierżawa z odnawianiem i tokenem fencingu (nieaktualny worker nie nadpisze stanu), kontrola kill switcha przed i w trakcie wykonania, anulowanie **kooperacyjne** (limit sprawdzany między jednostkami pracy — pojedyncza operacja nie jest przerywana; to nie jest twardy timeout), idempotencja logicznego wykonania niezależnie od numeru próby.

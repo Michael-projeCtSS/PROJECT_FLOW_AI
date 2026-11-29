@@ -7,6 +7,8 @@ from fastapi import Request
 from fastapi.responses import RedirectResponse
 
 from .. import approvals, control, copilot
+from ..ai import contract as ai_contract
+from ..ai import service as ai_service
 from . import data
 
 REMINDER_LABELS = {'TASK_DUE_SOON': 'Zbliża się termin', 'TASK_OVERDUE': 'Po terminie', 'TASK_ESCALATION': 'Eskalacja: zadanie po terminie',
@@ -26,10 +28,11 @@ def install(app, cfg, dbs, user_of, render, read_form, one, admin_of) -> None:
             user, access = project_user(request, aconn, pid)
             ctx = copilot.build_context(aconn, dconn, user, pid, cfg.clock())
             provider = copilot.PROVIDERS.get(copilot.settings(aconn)['provider'], copilot.PROVIDERS['deterministic'])
+            ai_state = ai_service.state(aconn)
             return render(request, 'assistant.html', {
                 'access': access, 'active': 'assistant', 'history': copilot.history(aconn, dconn, user, pid, cfg.clock()),
                 'suggested': copilot.SUGGESTED, 'retention': copilot.settings(aconn).get('history_retention_days', 30),
-                'provider': copilot.PROVIDERS['deterministic'] if provider.is_llm else provider, 'completeness': ctx.completeness,
+                'provider': provider, 'ai_state': ai_state, 'completeness': ctx.completeness,
                 'sources': ctx.sources, 'error': error[:200], 'source': data.snapshot(dconn, access, cfg.clock())[0]})
 
     @app.post('/p/{pid}/assistant')
@@ -86,20 +89,39 @@ def install(app, cfg, dbs, user_of, render, read_form, one, admin_of) -> None:
         return RedirectResponse(f'/p/{quote(pid)}/reminders', status_code=303)
 
     @app.get('/admin/ai')
-    def ai_settings(request: Request, error: str = '', saved: str = ''):
+    def ai_settings(request: Request, error: str = '', saved: str = '', tested: str = ''):
         with dbs() as (_, aconn):
             admin_of(request, aconn)
-            return render(request, 'admin_ai.html', {'active': 'admin-ai', 'settings': copilot.settings(aconn), 'providers': copilot.PROVIDERS,
-                                                     'error': error[:200], 'saved': bool(saved)})
+            now = cfg.security_clock()
+            return render(request, 'admin_ai.html', {
+                'active': 'admin-ai', 'settings': copilot.settings(aconn), 'providers': {n: p for n, p in copilot.PROVIDERS.items()
+                                                                                          if n != copilot.FALLBACK},
+                'info': ai_contract.PROVIDERS, 'state': ai_service.state(aconn), 'usage': ai_service.usage(aconn, now),
+                'errors': ai_service.errors(aconn), 'error_labels': ai_contract.ERRORS, 'default_model': ai_contract.DEFAULT_MODEL,
+                'error': error[:200], 'saved': bool(saved), 'tested': bool(tested)})
 
     @app.post('/admin/ai')
     async def ai_settings_save(request: Request):
         with dbs() as (_, aconn):
             actor = admin_of(request, aconn)
             form = await read_form(request, actor)
+            keys = ('provider', 'model', 'endpoint', 'timeout_s', 'context_limit', 'monthly_budget', 'max_context_tokens', 'max_output_tokens',
+                    'max_retries')
             try:
-                copilot.save_settings(aconn, actor, {k: one(form, k) for k in ('provider', 'model', 'timeout_s', 'context_limit', 'monthly_budget')},
+                copilot.save_settings(aconn, actor, {**{k: one(form, k) for k in keys}, 'external_enabled': one(form, 'external_enabled') or '0'},
                                       cfg.security_clock())
             except ValueError as exc:
                 return RedirectResponse(f'/admin/ai?error={quote(str(exc)[:200])}', status_code=303)
         return RedirectResponse('/admin/ai?saved=1', status_code=303)
+
+    @app.post('/admin/ai/test')
+    async def ai_settings_test(request: Request):
+        """Deliberate connection test (administrator, CSRF, audited): key + model lookup, no tokens generated."""
+        with dbs() as (_, aconn):
+            actor = admin_of(request, aconn)
+            await read_form(request, actor)
+            try:
+                ai_service.test_connection(aconn, actor, cfg.security_clock())
+            except ai_contract.AIError as exc:
+                return RedirectResponse(f'/admin/ai?error={quote(exc.message[:200])}', status_code=303)
+        return RedirectResponse('/admin/ai?tested=1', status_code=303)
