@@ -77,3 +77,10 @@ Use parameterized SQL, migrations and explicit transaction. Store checks even if
 - Sprawy w bazie kontrolnej (v6–v7): niezmienne wersje, historia decyzji tylko do dopisywania, przejścia stanów z jawnej tabeli, powiązanie zatwierdzenia z wersją, odbiorcami, wartościami i źródłami dowodów, konfiguracją, mapowaniem, konfliktami, cyklem przekazania i polityką.
 - Skutek biznesowy (potwierdzenie/odrzucenie przekazania) jest zapisywany w bazie danych (`app_decisions`, v8) przez dwuetapowy protokół z odzyskiwaniem i nakładany w `model.project_state` tylko dla bieżącego cyklu aktywacji przekazania.
 - `acl.py` — wspólne reguły widoczności (zatwierdzenia, przyszły asystent i centrum korespondencji). `maintenance.run_once()` — utrzymanie spraw i odzyskiwanie; uruchamiane przez akcje POST danego projektu i (w przyszłości) scheduler, nigdy przez GET.
+
+## Sprint 07 — aktywacja, asystent, korespondencja, harmonogram
+- `automation_runtime.py` — wykonywanie zatwierdzonych reguł wewnętrznych (kill switch, zgoda kierownika jako sprawa, rejestr `automation_runs`, deduplikacja, limity, konflikty). `docs/AUTOMATE.md`.
+- `copilot.py` — kontekst z `model.project_state` + `acl.py`, dostawcy (deterministyczny, mock, interfejs LLM nieaktywny), walidacja dowodów. `docs/COPILOT.md`.
+- `mailcenter.py` — wiadomości syntetyczne, przypisanie z autoryzacją nadawcy, szkice z faktów publicznych do Approval Engine. `docs/MAIL_CENTER.md`.
+- `scheduler.py` — trwałe zadania i przebiegi w bazie kontrolnej, harmonogramy Europe/Warsaw, dzierżawy, idempotencja, backoff, kill switch; pętla w tle tylko w trybie uruchomieniowym. `docs/SCHEDULER.md`.
+- Wszystkie nowe moduły korzystają z jednego modelu projektu i jednego silnika zatwierdzeń; żaden nie wysyła wiadomości ani nie wykonuje poleceń systemowych (testy statyczne).

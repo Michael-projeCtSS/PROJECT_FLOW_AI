@@ -52,13 +52,19 @@ Scenariusz end-to-end Sprintu 06/07 (DEMO-D: reguła → sprawa potwierdzenia �
 .\.venv\Scripts\python.exe -m project_flow.demo_e2e --report docs/examples/DEMO-D-end-to-end.md
 ```
 
+Lokalny harmonogram (Sprint 07, demo C5: zmiana Excela → wykrycie → zdarzenie → sprawy → potwierdzenie → gotowość → asystent → raport 07:00 → restart bez duplikatów; szczegóły `docs/SCHEDULER.md`):
+
+```powershell
+.\.venv\Scripts\python.exe -m project_flow.demo_scheduler --report docs/examples/DEMO-D-harmonogram.md
+```
+
 ## Aplikacja WWW (P04, lokalnie)
 Tryb demonstracyjny (nowa, osobna baza syntetyczna DEMO-C + DEMO-A + DEMO-D w `runtime\demo\session-*`; istniejące bazy nie są nadpisywane):
 
 ```powershell
 .\start_demo.ps1
 ```
-Skrypt wypisuje adres `http://127.0.0.1:8765/` oraz konta demo (`kierownik`, `elektryk`, `automatyk`, `zakupy`, `monter`, `admin`) z **jednorazowymi hasłami** tej sesji (także w `demo-credentials.txt` w katalogu sesji). Własne hasło demo: zmienna `PROJECTFLOW_DEMO_PASSWORD`. Aplikacja nasłuchuje tylko na 127.0.0.1, nie wysyła wiadomości i nie modyfikuje arkuszy. Projekt wizualny: `DESIGN.md`, propozycje grafik: `DESIGN_ASSETS.md`. Aktualna identyfikacja: Workspace 03 (pulpit z wykresami, Kanban, oś terminów, diagram z zoomem). Administrator: Źródła danych (kreator importu XLSX w 10 krokach, relacje), Szablony importu, Reguły automatyzacji (edytor i symulator, `docs/AUTOMATE.md`); projekt: Karty urządzeń (`docs/CONNECT.md`).
+Skrypt wypisuje adres `http://127.0.0.1:8765/` oraz konta demo (`kierownik`, `elektryk`, `automatyk`, `zakupy`, `monter`, `admin`) z **jednorazowymi hasłami** tej sesji (także w `demo-credentials.txt` w katalogu sesji). Własne hasło demo: zmienna `PROJECTFLOW_DEMO_PASSWORD`. Aplikacja nasłuchuje tylko na 127.0.0.1, nie wysyła wiadomości i nie modyfikuje arkuszy. Projekt wizualny: `DESIGN.md`, propozycje grafik: `DESIGN_ASSETS.md`. Aktualna identyfikacja: Workspace 03 (pulpit z wykresami, Kanban, oś terminów, diagram z zoomem). Administrator: Źródła danych (kreator importu XLSX w 10 krokach, relacje), Szablony importu, Reguły automatyzacji (edytor, symulator, aktywacja z kill switchem, `docs/AUTOMATE.md`), Harmonogram automatyzacji (`docs/SCHEDULER.md`), Asystent AI — konfiguracja; wszyscy: Zatwierdzenia; kierownik: Centrum korespondencji (`docs/MAIL_CENTER.md`); projekt: Asystent projektu (`docs/COPILOT.md`); projekt: Karty urządzeń (`docs/CONNECT.md`).
 
 Praca na własnych danych: `python -m project_flow.web --root <katalog z registry.json> --data-db runtime/project_flow.sqlite --auth-db runtime/web_auth.sqlite`; użytkownika tworzy `python -m project_flow.web --add-user LOGIN --display-name "Nazwa" --project-role PROJEKT:ROLA` (hasło pobierane bez echa, min. 10 znaków). Brak domyślnych haseł.
 
