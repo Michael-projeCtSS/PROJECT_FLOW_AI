@@ -14,7 +14,7 @@ from .. import connect, control, reports
 from ..workflow import ROLES
 from . import auth, data
 
-APP_VERSION = '0.5.0-sprint05'
+APP_VERSION = '0.1.0-alpha'
 
 
 def install(app, cfg, dbs, user_of, render) -> None:
