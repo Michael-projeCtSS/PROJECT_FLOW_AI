@@ -1,0 +1,13 @@
+{% macro location_fields(p, src, roots) -%}
+{% set loc = (src.location if src else {}) or {} %}{% set kind = (src.location_kind if src else 'LOCAL') or 'LOCAL' %}
+<div class="field"><label for="{{ p }}-kind">Lokalizacja pliku</label><select class="input" id="{{ p }}-kind" name="location_kind">
+  <option value="LOCAL" {% if kind == 'LOCAL' %}selected{% endif %}>plik lokalny w katalogu projects/ aplikacji</option>
+  <option value="NETWORK" {% if kind == 'NETWORK' %}selected{% endif %}{% if not roots %} disabled{% endif %}>folder sieciowy (tylko zatwierdzone foldery){% if not roots %} — brak zatwierdzonych folderów{% endif %}</option>
+  <option value="SHAREPOINT" {% if kind == 'SHAREPOINT' %}selected{% endif %}>SharePoint (Microsoft Graph, tylko odczyt)</option></select></div>
+<div class="field"><label for="{{ p }}-path">Lokalnie: ścieżka w projects/</label><input class="input" id="{{ p }}-path" name="path" value="{{ src.path if src else '' }}" placeholder="projects/KOD/lista-io.xlsx"><span class="faint">Puste = tylko import przesłanego pliku.</span></div>
+<div class="field"><label for="{{ p }}-root">Folder sieciowy: zatwierdzony folder</label><select class="input" id="{{ p }}-root" name="root_id"><option value="">—</option>{% for r in roots %}<option value="{{ r.id }}" {% if loc.root_id == r.id %}selected{% endif %}>{{ r.name }} — {{ r.path }}</option>{% endfor %}</select></div>
+<div class="field"><label for="{{ p }}-rel">Folder sieciowy: plik względem folderu</label><input class="input" id="{{ p }}-rel" name="relative" value="{{ loc.relative or '' }}" maxlength="200" placeholder="Projekt\lista-io.xlsx"></div>
+<div class="field"><label for="{{ p }}-drive">SharePoint: identyfikator biblioteki (drive id)</label><input class="input" id="{{ p }}-drive" name="drive_id" value="{{ loc.drive_id or '' }}" maxlength="210" placeholder="b!…"></div>
+<div class="field"><label for="{{ p }}-item">SharePoint: ścieżka pliku w bibliotece</label><input class="input" id="{{ p }}-item" name="item_path" value="{{ loc.item_path or '' }}" maxlength="400" placeholder="Projekty/KOD/lista-io.xlsx"></div>
+<div class="field"><label for="{{ p }}-refresh">Interwał odświeżania (min, 0 = każdy przebieg)</label><input class="input" id="{{ p }}-refresh" name="refresh_minutes" type="number" min="0" max="1440" value="{{ src.refresh_minutes if src else 0 }}"></div>
+{%- endmacro %}

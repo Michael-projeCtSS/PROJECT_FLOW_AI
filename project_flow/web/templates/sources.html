@@ -1,4 +1,4 @@
-{% extends 'base.html' %}{% from '_ui.html' import icon, badge, empty, page_head %}
+{% extends 'base.html' %}{% from '_location.html' import location_fields %}{% from '_ui.html' import icon, badge, empty, page_head %}
 {% block title %}Źródła · {{ project.project_id }}{% endblock %}
 {% block content %}
 {% call page_head('Źródła danych · ' ~ project.project_id, (('Administracja', '/admin'), ('Źródła danych', '/admin/sources'), (project.project_id, '')), 'Każde źródło jest wczytywane osobno: awaria jednego nie zatrzymuje pozostałych, a jego starsze dane nie są pokazywane jako aktualne.') %}
@@ -24,7 +24,7 @@
       <div class="field"><label for="s-type">Typ danych</label><select class="input" id="s-type" name="type" required>{% for t in types %}<option value="{{ t }}">{{ t }}</option>{% endfor %}</select></div>
       <div class="field"><label for="s-name">Nazwa</label><input class="input" id="s-name" name="name" required maxlength="80" placeholder="np. Lista I/O szafy S1"></div>
       <div class="field"><label for="s-owner">Dział właściciela (domyślny dział rekordów)</label><select class="input" id="s-owner" name="owner"><option value="">— brak —</option>{% for d in departments %}<option value="{{ d.name }}">{{ d.name }}</option>{% endfor %}</select></div>
-      <div class="field"><label for="s-path">Plik monitorowany (opcjonalnie)</label><input class="input" id="s-path" name="path" placeholder="projects/{{ project.project_id }}/lista-io.xlsx"><span class="faint">Puste = tylko import przesłanego pliku.</span></div>
+      {{ location_fields('s', None, roots) }}
       <div class="field"><label for="s-priority">Priorytet konsolidacji (1–999, niższy wygrywa)</label><input class="input" id="s-priority" name="priority" type="number" min="1" max="999" value="100"></div>
       <div class="actions"><button class="btn btn-primary" type="submit">Dodaj źródło</button></div>
     </div>

@@ -13,12 +13,12 @@ import os
 import re
 import sys
 
-NAMES = ('anthropic', 'openai')
+NAMES = ('anthropic', 'openai', 'graph')  # graph: client secret of the Microsoft Graph app registration (ETAP D/E)
 TARGET = 'ProjectFlowAI/{name}'
 
 
 def env_name(name: str) -> str:
-    return f'PROJECT_FLOW_AI_{name.upper()}_API_KEY'
+    return 'PROJECT_FLOW_AI_GRAPH_CLIENT_SECRET' if name == 'graph' else f'PROJECT_FLOW_AI_{name.upper()}_API_KEY'
 
 
 def _windows_read(target: str) -> str | None:

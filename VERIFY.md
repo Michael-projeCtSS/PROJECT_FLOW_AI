@@ -1,5 +1,23 @@
 # Raport weryfikacyjny
 
+## 2026-11-29 — Sprint 08 / ETAP D: źródła Excel na żywo (`feature/live-sources`)
+
+| Obszar | Test | Wynik |
+|---|---|---|
+| Zatwierdzone foldery | odrzucone: względne, `..`, katalog główny, Windows/System32, folder profili i cały profil, dane aplikacji, nieistniejący, UNC bez udziału; tylko administrator; duplikat; audyt | PASS |
+| Ścieżki | ucieczka `..`, dowiązanie (gdy możliwe), wyłączony folder → `PATH_REJECTED` | PASS |
+| Identyczny odczyt | ta sama treść z innej lokalizacji → `UNCHANGED`, bez snapshotu; zmiana komórki → nowy snapshot | PASS |
+| Blokada Excela | plik `~$` + odczyt możliwy → odczyt z adnotacją; zablokowany → 2× odroczenie, 3. próba → błąd źródła; bez pliku blokady → `ACCESS_DENIED` | PASS |
+| Zapis w toku / plik przerwany | plik zmieniający się podczas odczytu → odroczenie, po 31 min błąd; połowa pliku → `SOURCE_INCOMPLETE`; ręczne odświeżenie tuż po zapisie pliku działa (test Connect) | PASS |
+| Struktura | zmieniona nazwa kolumny → `STRUCTURE_CHANGED` z podpowiedzią, mapowanie bez zmian; zmieniony arkusz | PASS |
+| Rozmiar / brak pliku / brak sieci | > 5 MB → `SOURCE_TOO_LARGE`; brak pliku; brak udziału → `NETWORK_UNAVAILABLE`, model niepełny | PASS |
+| SharePoint (makieta Graph) | token client credentials, tylko GET, brak tokenu na hoście pobierania, brak sekretu/tokenu w bazach; niepełne pobranie, zły hash, zmiana eTag, 429, 403, 404, obce przekierowanie, http, brak sieci, za duży plik bez pobierania | PASS |
+| QuickXorHash | zgodność z definicją bitową (8 rozmiarów), pusty plik | PASS |
+| Stany Graph | nieskonfigurowana → wyłączona → gotowa do testu → brak uprawnień / połączona; zmiana aplikacji wymaga testu; tylko administrator | PASS |
+| UI | Lokalizacje źródeł i formularz źródła: administrator, CSRF, walidacja, odświeżenie; desktop + 375×812 | PASS |
+| Tylko odczyt | brak operacji zapisu plików i metod PUT/PATCH/DELETE w adapterach | PASS |
+| Regresja | `python -X warn_default_encoding -m pytest -q` | **468 passed** |
+
 ## 2026-11-29 — Sprint 08 / ETAP C: dostawcy AI (`feature/ai-providers`)
 
 | Obszar | Test | Wynik |
