@@ -52,3 +52,7 @@ jobs:
         run: |
           python -m project_flow.demo_e2e --report docs/examples/DEMO-D-end-to-end.md
           git diff --exit-code -- docs/examples/DEMO-D-end-to-end.md
+      - name: Sprint 07 scheduler demo (10 steps, restart without duplicates) is reproducible
+        run: |
+          python -m project_flow.demo_scheduler --report docs/examples/DEMO-D-harmonogram.md
+          git diff --exit-code -- docs/examples/DEMO-D-harmonogram.md

@@ -27,7 +27,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .. import reports
 from ..store import connect as connect_data
-from .. import approvals, automate, connect, control
+from .. import approvals, automate, connect, control, scheduler
 from . import auth, data
 from .i18n import column, dept_tone, initials, t, tone
 
@@ -57,6 +57,7 @@ class WebConfig:
     session_hours: int = 8
     demo: bool = False
     bind_host: str = '127.0.0.1'
+    scheduler_thread: bool = False  # background scheduler loop (start_demo / production); tests call tick() directly
 
 
 class LoginRequired(Exception):
@@ -385,6 +386,34 @@ def create_app(cfg: WebConfig) -> FastAPI:
         finally:
             conn.close()
         control.install_registry(cfg.auth_db, cfg.root)
+        conn = auth.connect(cfg.auth_db)
+        try:
+            scheduler.ensure_default_jobs(conn, cfg.security_clock())  # at startup only (never on a GET), all disabled
+        finally:
+            conn.close()
     except Exception:  # broken legacy registry: project pages answer 503 until an administrator fixes it
         pass
+    if cfg.scheduler_thread:
+        _start_scheduler(app, cfg)
     return app
+
+
+def _start_scheduler(app, cfg) -> None:
+    """Daemon loop: one tick every 30 s (does nothing while the kill switch is on or no job is enabled)."""
+    import threading
+    stop = threading.Event()
+
+    def loop() -> None:
+        while not stop.wait(30):
+            try:
+                d, a = connect_data(cfg.data_db), auth.connect(cfg.auth_db)
+                try:
+                    scheduler.tick(a, d, cfg.root, now_real=cfg.security_clock(), now_business=cfg.clock(), owner='thread')
+                finally:
+                    d.close()
+                    a.close()
+            except Exception:  # a failing cycle must not kill the loop; run errors are recorded per job
+                continue
+
+    threading.Thread(target=loop, name='projectflow-scheduler', daemon=True).start()
+    app.state.scheduler_stop = stop  # daemon thread: ends with the process; stop.set() ends it earlier

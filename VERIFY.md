@@ -1,5 +1,11 @@
 # Raport weryfikacyjny
 
+## 2026-11-29 — Sprint 07 / lokalny scheduler, migracje, launcher
+
+Testy (`tests/test_scheduler.py`, 8): harmonogramy dzienny/tygodniowy/interwałowy/jednorazowy i zmiana czasu (07:00 Warszawa = 06:00 UTC przed 29.03 i 05:00 UTC po; 25.10 z powrotem 06:00 UTC); zadania domyślne wyłączone, kill switch blokuje cykl; dzierżawa (BUSY), odzyskanie porzuconego przebiegu po restarcie (ABANDONED), backoff 2 min, wyczerpanie prób (stan FAILED) i wznowienie, idempotencja terminu (SKIPPED); limit czasu (TIMEOUT) i limit zadań na cykl; panel administratora (403 dla kierownika, CSRF, audyt „Uruchom teraz” i wznowienia); brak modułów poleceń i sieci; demo C5 (10 kroków, restart bez duplikatów); start aplikacji z pętlą w tle. `tests/test_migrations.py` (18): każda wersja historyczna obu baz → bieżąca. Launcher Windows zweryfikowany ręcznie (wykryty i poprawiony błąd startu pętli).
+
+Wynik: **388 passed**, 1 ostrzeżenie (Starlette/httpx).
+
 ## 2026-11-29 — Sprint 07 / Mail Center Preview
 
 Testy (`tests/test_mailcenter.py`, 6): reguły przypisania (AUTO po kodzie i po nadawcy, UNAUTHORIZED_SENDER, AMBIGUOUS), klasyfikacja, idempotentne wczytanie, odmowa wiadomości niesyntetycznej (także na poziomie schematu); ręczne przypisanie tylko przez kierownika i dla autoryzowanego nadawcy (odmowa w historii); szkic wyłącznie z faktów publicznych mimo próby wstrzyknięcia w treści, odbiorca = nadawca, brak wysyłki; cofnięcie autoryzacji nadawcy unieważnia zatwierdzenie; izolacja projektów; widoki i brak modułów pocztowych/sieciowych. Uzasadniona zmiana: `test_all_views_render_for_assigned_users` — Centrum korespondencji 403 dla ról innych niż kierownik.

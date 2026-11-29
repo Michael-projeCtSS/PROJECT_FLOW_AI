@@ -55,7 +55,7 @@ def main(argv: list[str] | None = None) -> int:
         ws = prepare_demo(Path('runtime/demo'), password=os.environ.get('PROJECTFLOW_DEMO_PASSWORD') or None,
                         include_demo_d=True)
         cfg = WebConfig(data_db=ws['data_db'], auth_db=ws['auth_db'], root=ws['root'], clock=lambda: demo.REPORT_NOW,
-                        demo=True, bind_host=args.host)
+                        demo=True, bind_host=args.host, scheduler_thread=True)
         print(f"Tryb demonstracyjny — dane syntetyczne w {ws['workdir']}")
         if os.environ.get('PROJECTFLOW_DEMO_PASSWORD'):
             print('Konta demo: ' + ', '.join(ws['users']) + ' (hasło z PROJECTFLOW_DEMO_PASSWORD)')
