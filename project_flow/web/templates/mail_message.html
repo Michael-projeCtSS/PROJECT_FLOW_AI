@@ -5,7 +5,17 @@
 {% if message %}<div class="banner info" role="status">{{ icon('check') }}<div><strong>{{ message }}</strong></div></div>{% endif %}
 {% if error %}<div class="banner danger" role="alert">{{ icon('alert') }}<div><strong>{{ error }}</strong></div></div>{% endif %}
 <div class="grid grid-2">
-  <section class="card"><div class="card-head"><h2>{{ icon('mail') }}Treść (niezaufane dane)</h2></div><div class="card-body"><p class="pf-pre">{{ m.body }}</p>
+  {% set tone = {'VERIFIED': 'ok', 'CONFIRMED': 'ok', 'UNVERIFIED': 'warn', 'FAILED': 'danger'} %}
+  <section class="card"><div class="card-head"><h2>{{ icon('shield') }}Nadawca i zaufanie</h2><span class="badge {{ tone[m.trust] }}" id="mail-trust">{{ {'VERIFIED': 'uwierzytelniony', 'CONFIRMED': 'potwierdzony ręcznie', 'UNVERIFIED': 'niezweryfikowany', 'FAILED': 'uwierzytelnienie nieudane'}[m.trust] }}</span></div>
+    <div class="card-body"><p>{{ m.sender }} · {{ m.provider }}{% if m.mailbox %} · skrzynka {{ m.mailbox }}{% endif %}</p><p class="faint">{{ m.trust_detail }}. Sam adres From nie jest dowodem tożsamości nadawcy.</p>
+      {% if m.trust == 'UNVERIFIED' and m.project_id %}<form class="grid" method="post" action="/mail-center/{{ m.message_key }}/verify-identity"><input type="hidden" name="csrf" value="{{ csrf }}">
+        <div class="field"><label for="c-note">Jak potwierdzono nadawcę (innym kanałem)</label><input class="input" id="c-note" name="note" maxlength="200" required placeholder="np. telefon do znanego numeru klienta"></div>
+        <div class="actions"><button class="btn" type="submit">Potwierdź tożsamość nadawcy</button></div></form>{% endif %}
+      {% if m.has_attachments %}<p class="badge warn plain">Wiadomość ma załączniki — nie są pobierane ani otwierane przez aplikację.</p>{% endif %}</div></section>
+  <section class="card"><div class="card-head"><h2>{{ icon('mail') }}Treść (niezaufane dane)</h2></div><div class="card-body">{% if m.body_purged_at %}<p class="faint">Treść usunięta zgodnie z retencją ({{ m.body_purged_at }}); metadane i historia zostają.</p>{% else %}<p class="pf-pre">{{ m.body }}</p>{% endif %}
+    {% if m.summary %}<p><strong>{{ m.summary_source }}:</strong> {{ m.summary }}</p>{% endif %}
+    {% if not m.body_purged_at %}<form method="post" action="/mail-center/{{ m.message_key }}/summarize"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn" type="submit">Streść wiadomość</button></form>{% endif %}
+    {% if m.thread %}<p class="faint">Wątek: {% for x in m.thread %}<a href="/mail-center/{{ x.message_key }}">{{ x.subject }}</a> ({{ x.received_at }}){% if not loop.last %}, {% endif %}{% endfor %}</p>{% endif %}
     <p class="faint">Treść wiadomości nie wpływa na szkic, odbiorców ani uprawnienia — szkic powstaje wyłącznie z zatwierdzonych faktów publicznych projektu.</p></div></section>
   <section class="card"><div class="card-head"><h2>{{ icon('folder') }}Przypisanie</h2></div><div class="card-body grid">
     <dl class="kv kv-160"><dt class="faint">Projekt</dt><dd>{{ m.project_id or '—' }}</dd><dt class="faint">Sposób</dt><dd>{{ m.assignment }}</dd>

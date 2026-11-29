@@ -31,6 +31,11 @@ Zatwierdzenie dotyczy jednej wersji i jej powiązania (treść, odbiorcy, warto�
 - Pobieranie Graph strumieniowe z twardym limitem bajtów i czasu; token potwierdza tylko poświadczenia — dostęp do witryny, biblioteki i pliku weryfikowany osobno; `Retry-After` (sekundy i data HTTP) z trwałym `next_retry_at` na zegarze rzeczywistym.
 - Plik zablokowany, w trakcie zapisu lub niepełny nie zastępuje ostatniego poprawnego snapshotu; po limicie odroczeń staje się błędem źródła. Zmiana struktury wymaga nowego mapowania zatwierdzonego przez administratora. `docs/LIVE_SOURCES.md`.
 
+## Poczta
+- Tylko odczyt: Mail.Read ograniczone do skrzynki projektu; brak wysyłki (Mail.Send), szkiców w skrzynce, pobierania i otwierania załączników; linki jako tekst.
+- Adres From nie jest dowodem: odpowiedź zewnętrzna wymaga nadawcy autoryzowanego oraz uwierzytelnionego (DMARC + SPF/DKIM) lub potwierdzonego ręcznie z audytem; nadawca z nieudanym uwierzytelnieniem jest zablokowany.
+- Kursor delta przesuwany po zapisaniu wiadomości; deduplikacja; retencja treści; AI tylko w granicach polityki danych (treść = CONFIDENTIAL), z maskowaniem danych kontaktowych; polityka edycji odpowiedzi zewnętrznych. `docs/MAIL_CENTER.md`.
+
 ## Harmonogram
 Dzierżawa z odnawianiem i tokenem fencingu (nieaktualny worker nie nadpisze stanu), kontrola kill switcha przed i w trakcie wykonania, anulowanie **kooperacyjne** (limit sprawdzany między jednostkami pracy — pojedyncza operacja nie jest przerywana; to nie jest twardy timeout), idempotencja logicznego wykonania niezależnie od numeru próby.
 

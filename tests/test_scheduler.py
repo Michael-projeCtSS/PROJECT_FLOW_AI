@@ -131,7 +131,7 @@ def test_scheduler_module_runs_no_commands_or_network():
 def test_c5_demo_scenario(tmp_path):
     steps = demo_scheduler.run(tmp_path)
     assert [s['step'] for s in steps] == list(range(1, 11))
-    assert steps[0]['disabled'] == 4 and 'DEMO-D: NEW' in steps[2]['refresh']
+    assert steps[0]['disabled'] == 5 and 'DEMO-D: NEW' in steps[2]['refresh']
     assert 'HANDOFF_READY H-D1' in steps[3]['events']
     assert any('rule:' in c for c in steps[4]['cases']) and any('DOCUMENT_HANDOFF' in c for c in steps[4]['cases'])
     assert steps[6]['readiness'] == 'READY' and steps[8]['at_utc'] == '2026-11-29T06:00:00Z' and steps[8]['reports']

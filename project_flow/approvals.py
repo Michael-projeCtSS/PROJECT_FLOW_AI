@@ -130,6 +130,32 @@ def _config_hash(entry: dict, extra: dict | None, case_type: str | None = None) 
     return _hash({'workflow': entry.get('workflow') or {}, 'extra': extra or {}, **({'senders': senders} if senders is not None else {})})
 
 
+def _client_reply_edit_policy(conn_data, entry: dict, old: dict, body: str, recipients: list, moment: str) -> None:
+    """Sprint 08 / ETAP E human-edit policy: a person may reword an external reply, but an edit cannot bypass the checks
+    the draft passed — recipients stay the re-checked authorised ones, no new contact data, no confidential values or
+    internal record identifiers/free text from the project model. Deterministic; a best-effort net, not a guarantee."""
+    from .ai import policy as ai_policy
+    if sorted(r.casefold() for r in recipients) != sorted(r.casefold() for r in old.get('recipients', [])):
+        raise ApprovalError('Zmiana odbiorców odpowiedzi zewnętrznej wymaga nowego szkicu (ponowna kontrola nadawcy).')
+    previous = old.get('body', '')
+    for pattern in ai_policy.SENSITIVE:
+        if any(hit not in previous for hit in pattern.findall(body)):
+            raise ApprovalError('Poprawiona treść zawiera nowe dane kontaktowe lub numer rachunku — niedozwolone w odpowiedzi zewnętrznej.')
+    ps = connect.project_state(conn_data, entry, moment)
+    leaks = set()
+    for (kind, key), fields in (ps['state'] or {}).items():
+        if len(key) >= 4 and key in body and key not in previous:
+            leaks.add(key)
+        for name, value in fields.items():
+            cls = ai_policy.FIELD_CLASSES.get(name, 'RESTRICTED')
+            text = str(value or '').strip()
+            if len(text) >= 6 and (cls in ('CONFIDENTIAL', 'RESTRICTED') or name in ai_policy.FREE_TEXT - {'public_summary'})                     and text in body and text not in previous:
+                leaks.add(text[:40])
+    if leaks:
+        raise ApprovalError('Poprawiona treść zawiera dane wewnętrzne lub poufne projektu (' + ', '.join(sorted(leaks)[:5])
+                            + ') — w odpowiedzi zewnętrznej dozwolone są tylko zatwierdzone fakty publiczne.')
+
+
 def _validate(case_type: str, title: str, body: str, rationale: str, recipients, priority: str, roles) -> None:
     if case_type not in CASE_TYPES:
         raise ApprovalError('Nieznany typ sprawy.')
@@ -417,6 +443,8 @@ def edit(conn_ctl, conn_data, user: dict, case_key: str, *, version: int, title:
     proof = evidence(conn_data, entry, old['items'], moment, _scope(conn_ctl, entry, user))
     if any(e['value'] is None for e in proof):
         raise ApprovalError('Brak informacji lub brak uprawnień do dowodów tej sprawy w aktualnych danych.')
+    if case['case_type'] == 'CLIENT_REPLY':
+        _client_reply_edit_policy(conn_data, entry, old['proposal'], body, recipients, moment)
     proposal = {**old['proposal'], 'title': title.strip(), 'body': body, 'recipients': recipients}
     with control._tx(conn_ctl):
         case = _case(conn_ctl, case_key)

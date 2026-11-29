@@ -42,6 +42,7 @@
       <a href="/admin/automation" {% if active == 'admin-automation' %}aria-current="page"{% endif %} title="Reguły automatyzacji">{{ icon('spark') }}<span class="label">Reguły automatyzacji</span></a>
       <a href="/admin/source-locations" {% if active == 'admin-locations' %}aria-current="page"{% endif %} title="Lokalizacje źródeł">{{ icon('folder') }}<span class="label">Lokalizacje źródeł</span></a>
       <a href="/admin/scheduler" {% if active == 'admin-scheduler' %}aria-current="page"{% endif %} title="Harmonogram automatyzacji">{{ icon('calendar') }}<span class="label">Harmonogram automatyzacji</span></a>
+      <a href="/admin/mail" {% if active == 'admin-mail' %}aria-current="page"{% endif %} title="Konfiguracja poczty (tylko odczyt)">{{ icon('mail') }}<span class="label">Poczta — konfiguracja</span></a>
       <a href="/admin/ai" {% if active == 'admin-ai' %}aria-current="page"{% endif %} title="Konfiguracja dostawców AI">{{ icon('settings') }}<span class="label">Dostawcy AI</span></a>
       <a href="/admin" {% if active == 'admin' %}aria-current="page"{% endif %} title="Diagnostyka i stan systemu">{{ icon('database') }}<span class="label">Diagnostyka</span></a>
       <a href="/admin/audit" {% if active == 'admin-audit' %}aria-current="page"{% endif %} title="Historia operacji">{{ icon('clock') }}<span class="label">Historia operacji</span></a>

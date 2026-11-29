@@ -20,7 +20,7 @@ from . import approvals, automation_runtime, connect, control, maintenance, repo
 WARSAW = ZoneInfo('Europe/Warsaw')
 JOB_TYPES = {'SOURCE_REFRESH': 'Odświeżanie źródeł', 'APPROVAL_MAINTENANCE': 'Utrzymanie spraw', 'AUTOMATION_PROCESSING': 'Przetwarzanie reguł',
              'DAILY_BRIEFING': 'Raport dzienny', 'WEEKLY_REPORT': 'Raport tygodniowy', 'REMINDER_CHECK': 'Kontrola przypomnień',
-             'IMPORT_RECOVERY': 'Odzyskiwanie importów i decyzji'}
+             'IMPORT_RECOVERY': 'Odzyskiwanie importów i decyzji', 'MAIL_SYNC': 'Synchronizacja poczty (tylko odczyt) i retencja treści'}
 KINDS = ('MANUAL', 'ONCE', 'INTERVAL', 'DAILY', 'WEEKLY')
 WEEKDAYS = ('poniedziałek', 'wtorek', 'środa', 'czwartek', 'piątek', 'sobota', 'niedziela')
 MAX_BACKOFF_MINUTES = 60
@@ -128,6 +128,7 @@ def ensure_default_jobs(conn_ctl, now: datetime) -> None:
     upsert_job(conn_ctl, 'AUTOMATION_PROCESSING', 'AUTOMATION_PROCESSING', None, 'INTERVAL', {'minutes': 5}, None, now)
     upsert_job(conn_ctl, 'REMINDER_CHECK', 'REMINDER_CHECK', None, 'DAILY', {'time': '08:00'}, None, now)
     upsert_job(conn_ctl, 'IMPORT_RECOVERY', 'IMPORT_RECOVERY', None, 'INTERVAL', {'minutes': 10}, None, now)
+    upsert_job(conn_ctl, 'MAIL_SYNC', 'MAIL_SYNC', None, 'INTERVAL', {'minutes': 10}, None, now)
 
 
 JOB_COLUMNS = ('id', 'job_key', 'job_type', 'project_id', 'schedule_kind', 'schedule_json', 'params_json', 'enabled', 'status', 'next_run_at',
@@ -419,13 +420,23 @@ def _reminders(conn_ctl, conn_data, root, job, now, ctx) -> dict:
     return out
 
 
+def _mail_sync(conn_ctl, conn_data, root, job, now, ctx) -> dict:
+    """ETAP E: read-only mail sync + content retention. A failed sync is a FAILED unit (the cursor is not advanced)."""
+    from . import mailcenter
+    ctx.check()
+    if not mailcenter.settings(conn_ctl)['enabled']:
+        return {'units': 0, 'failed': 0, 'skipped': 'poczta wyłączona'}
+    r = mailcenter.sync(conn_ctl, now)
+    return {'units': 1, 'failed': int(r['outcome'] == 'FAILED'), **{k: v for k, v in r.items() if k != 'outcome'}}
+
+
 def _recovery(conn_ctl, conn_data, root, job, now, ctx) -> dict:
     ctx.check()
     return {'imports': connect.recover_imports(conn_data, conn_ctl), 'effects': approvals.recover_effects(conn_ctl, conn_data, now)}
 
 
 HANDLERS = {'SOURCE_REFRESH': _source_refresh, 'APPROVAL_MAINTENANCE': _approval_maintenance, 'AUTOMATION_PROCESSING': _automation,
-            'DAILY_BRIEFING': _daily, 'WEEKLY_REPORT': _weekly, 'REMINDER_CHECK': _reminders, 'IMPORT_RECOVERY': _recovery}
+            'DAILY_BRIEFING': _daily, 'WEEKLY_REPORT': _weekly, 'REMINDER_CHECK': _reminders, 'IMPORT_RECOVERY': _recovery, 'MAIL_SYNC': _mail_sync}
 
 
 def generated(conn_ctl, project_id: str, limit: int = 20) -> list[dict]:

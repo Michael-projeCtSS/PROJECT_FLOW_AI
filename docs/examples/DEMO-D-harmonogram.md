@@ -4,7 +4,7 @@ Projekt syntetyczny, bez danych firmowych i prawdziwych osób. Powiadomienia maj
 
 ## 1. Administrator włącza odświeżanie źródeł DEMO-D, przetwarzanie reguł, utrzymanie spraw i raport kierownika (07:00)
 - **enabled**: ["APPROVAL_MAINTENANCE", "AUTOMATION_PROCESSING", "DAILY_BRIEFING:DEMO-D:manager", "SOURCE_REFRESH:DEMO-D"]
-- **disabled**: 4
+- **disabled**: 5
 
 ## 2. Zmienia się Excel: projekt elektryczny ukończony, przekazanie H-D1 do Automatyki
 

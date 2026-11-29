@@ -143,6 +143,7 @@ def scenario(root: Path, ctl, data, start=demo_d.START) -> list[dict]:
 
     # 11-15. synthetic client question, draft, correction and approval, invalidation, re-approval
     mailcenter.receive(ctl, {'message_key': 'SYN-L2-001', 'sender': CLIENT, 'subject': '[DEMO-D] status', 'language': 'pl',
+                             'auth': 'mx.example.com; spf=pass dkim=pass dmarc=pass',  # simulated Authentication-Results (ETAP E)
                              'body': 'Dzień dobry, jaki jest status montażu i rozruchu?'}, tick())
     step('Syntetyczny klient pyta o status projektu', assignment=ctl.execute("SELECT project_id, assignment FROM mail_messages WHERE message_key = 'SYN-L2-001'").fetchone())
     reply = mailcenter.draft(data, ctl, who['kierownik-d'], 'SYN-L2-001', clock[0])

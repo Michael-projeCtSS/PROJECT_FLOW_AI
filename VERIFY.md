@@ -1,5 +1,20 @@
 # Raport weryfikacyjny
 
+## 2026-11-29 — Sprint 08 kontynuacja / ETAP B-E: Live Mail Center (`feature/live-mail`)
+
+| Obszar | Test | Wynik |
+|---|---|---|
+| Synchronizacja delta | 2 strony (nextLink → deltaLink), kursor zapisany; kolejna synchronizacja: nowa + ponownie dostarczona (ten sam Internet-Message-ID) → 1 nowa, 1 duplikat; wątek po conversationId; tylko GET; nagłówki ImmutableId i treść tekstowa; brak zapytań o załączniki i wysyłkę | PASS |
+| Awarie | wygasły kursor (410) → pełna resynchronizacja bez duplikatów; 403 → FAILED, kursor bez zmian; nextLink spoza Graph → odrzucony, nic nie zapisano | PASS |
+| Zaufanie nadawcy | DMARC pass → szkic dozwolony; DMARC fail (podszycie pod autoryzowany adres) → szkic i potwierdzenie zablokowane; brak wyników → szkic zablokowany do ręcznego potwierdzenia (audyt) | PASS |
+| Izolacja | wiadomość DEMO-A niewidoczna dla kierownika DEMO-C | PASS |
+| AI | domyślnie regułowe (dane kontaktowe ukryte); polityka INTERNAL → treść CONFIDENTIAL nie trafia do modelu; CONFIDENTIAL + AI_EXTERNAL → streszczenie modelu oznaczone, maskowanie w żądaniu, klasy w rejestrze; niepoprawna intencja → regułowe | PASS |
+| Retencja | treść i streszczenie usunięte po okresie, metadane zostają, zdarzenia BODY_PURGED, streszczenie po retencji odmówione | PASS |
+| Polityka edycji | nowe dane kontaktowe, tytuł wewnętrznego zadania, zmiana odbiorców → odrzucone; uprzejma zmiana brzmienia → nowa wersja | PASS |
+| Harmonogram i UI | zadanie MAIL_SYNC → OK; konfiguracja poczty: 403 dla kierownika, CSRF, walidacja skrzynki, „Synchronizuj teraz”; strona wiadomości z odznaką zaufania, bez przycisku wysyłki | PASS |
+| Brak wysyłki | brak importów SMTP/IMAP/socket, brak sendMail/createReply/attachments/Mail.ReadWrite w kodzie; test-strażnik tras bez „send” | PASS |
+| Regresja | `python -X warn_default_encoding -m pytest -q` | **507 passed, 5 skipped** |
+
 ## 2026-11-29 — Sprint 08 kontynuacja / ETAP A2: utwardzenie źródeł i bramki testów (`fix/sources-hardening`)
 
 | ID | Odtworzenie na kodzie bazowym | Test po poprawce | Wynik |
