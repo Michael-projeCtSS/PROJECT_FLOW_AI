@@ -327,7 +327,27 @@ DROP TABLE app_decisions;
 ALTER TABLE app_decisions_v8 RENAME TO app_decisions;
 """ + _append_only('app_decisions')
 
-MIGRATIONS: tuple[str, ...] = (SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8)
+# v9 (Sprint 07 / Automate Activation): durable execution log of approved internal rules (dedup: event, rule version,
+# action, recipient); failed attempts are separate rows so a later run may retry a bounded number of times.
+SCHEMA_V9 = """
+CREATE TABLE automation_runs (
+  id INTEGER PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(project_id),
+  rule_key TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  change_event_id INTEGER NOT NULL,
+  event_type TEXT NOT NULL,
+  action TEXT NOT NULL CHECK (action IN ('INTERNAL_NOTIFICATION', 'REVIEW_CASE', 'REMINDER_PROPOSAL', 'REPORT_INCLUDE')),
+  recipient TEXT NOT NULL,
+  outcome TEXT NOT NULL CHECK (outcome IN ('CREATED', 'SUPERSEDED', 'LIMITED', 'FAILED')),
+  target TEXT NOT NULL DEFAULT '',
+  detail TEXT NOT NULL DEFAULT '',
+  dedup_key TEXT NOT NULL UNIQUE,
+  at TEXT NOT NULL
+) STRICT;
+""" + _append_only('automation_runs')
+
+MIGRATIONS: tuple[str, ...] = (SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9)
 HANDOFF_BINDING = ('source_task_id', 'doc_id', 'revision', 'from_department', 'to_department')
 CONSOLIDATED_KINDS = ('Readiness', 'HandoffState')
 CONSOLIDATED_EVENTS = frozenset({'TASK_READINESS_CHANGED', 'HANDOFF_READY', 'HANDOFF_ACCEPTED', 'HANDOFF_REJECTED',

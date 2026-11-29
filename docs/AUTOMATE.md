@@ -19,3 +19,9 @@ Dla wybranego projektu: ostatnie zdarzenia z historii (`change_events`) albo zda
 
 ## Uprawnienia
 Edytor i symulator tylko dla roli systemowej ADMIN; CSRF w każdym formularzu; walidacja po stronie serwera (fail closed).
+
+## Aktywacja (Sprint 07) — `project_flow/automation_runtime.py`
+- Reguła działa w projekcie wyłącznie, gdy jednocześnie: globalny **kill switch** jest wyłączony (domyślnie włączony, migracja kontrolna v8), reguła nie jest zablokowana, wersja ma status „zatwierdzona do aktywacji”, a sprawa **AUTOMATION_ACTIVATION** dla (reguła, wersja, projekt) jest zatwierdzona przez kierownika projektu, nie wygasła (30 dni) i jej powiązanie (konfiguracja workflow + skrót definicji reguły) jest aktualne. Wniosek składa administrator; sprawa zawiera **podgląd wpływu** na ostatnich 100 zdarzeniach. Administrator techniczny nie zatwierdza aktywacji.
+- Akcje: powiadomienie wewnętrzne (PLANNED w `notifications`), sprawa do decyzji (`PROJECT_DECISION`), propozycja przypomnienia (`REMINDER_PROPOSAL`), oznaczenie zdarzenia w raporcie (`automation_highlights` w raporcie dziennym/tygodniowym JSON).
+- **Rejestr wykonań** `automation_runs` (dane v9, tylko dopisywanie): wynik CREATED / SUPERSEDED / LIMITED / FAILED; deduplikacja (zdarzenie, wersja reguły, akcja, odbiorca); błędy ponawiane maks. 3 razy; **limity** operacji na przebieg i na regułę dziennie; **konflikty** tej samej akcji i odbiorcy dla jednego zdarzenia rozstrzyga priorytet (HIGH > NORMAL > LOW, potem klucz reguły); **pętle** niemożliwe — akcje nie tworzą zdarzeń zmian, przebieg obejmuje tylko zdarzenia istniejące na jego początku i późniejsze od zatwierdzenia aktywacji.
+- Wyzwalanie: przycisk „Przetwórz zdarzenia teraz” (administrator) lub zadanie harmonogramu AUTOMATION_PROCESSING. Stan projektu do warunków i selektorów: bieżący model skonsolidowany. Eskalacje czasowe: harmonogram P09.

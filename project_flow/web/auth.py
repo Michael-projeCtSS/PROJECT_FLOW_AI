@@ -164,7 +164,21 @@ CREATE TRIGGER approval_cases_no_delete BEFORE DELETE ON approval_cases BEGIN SE
 SCHEMA_V7 = """
 ALTER TABLE approval_cases ADD COLUMN effect_state TEXT NOT NULL DEFAULT 'NONE' CHECK (effect_state IN ('NONE', 'PENDING', 'APPLIED'));
 """
-MIGRATIONS = (SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7)  # v1 = SCHEMA (created with IF NOT EXISTS, also covers pre-versioned P04 databases)
+# v8 (Sprint 07 / Automate Activation): global kill switch (ON by default) and limits; per-rule blocks.
+SCHEMA_V8 = """
+CREATE TABLE automation_settings (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  kill_switch INTEGER NOT NULL DEFAULT 1 CHECK (kill_switch IN (0, 1)),
+  max_actions_per_run INTEGER NOT NULL DEFAULT 50 CHECK (max_actions_per_run BETWEEN 1 AND 1000),
+  max_actions_per_rule_day INTEGER NOT NULL DEFAULT 100 CHECK (max_actions_per_rule_day BETWEEN 1 AND 10000),
+  updated_at TEXT NOT NULL DEFAULT '', updated_by TEXT NOT NULL DEFAULT ''
+) STRICT;
+INSERT INTO automation_settings (id) VALUES (1);
+CREATE TABLE automation_blocks (
+  rule_key TEXT PRIMARY KEY, blocked INTEGER NOT NULL CHECK (blocked IN (0, 1)), updated_at TEXT NOT NULL, updated_by TEXT NOT NULL
+) STRICT;
+"""
+MIGRATIONS = (SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8)  # v1 = SCHEMA (created with IF NOT EXISTS, also covers pre-versioned P04 databases)
 
 
 def connect(path: Path) -> sqlite3.Connection:
