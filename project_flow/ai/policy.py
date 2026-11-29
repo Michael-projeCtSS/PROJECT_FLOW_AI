@@ -26,7 +26,8 @@ PERMISSIONS = ('MAIL_TRIAGE', 'AI_EXTERNAL')
 _INTERNAL = ('task_id', 'title', 'status', 'due_date', 'department', 'updated_at', 'depends_on_task_id', 'doc_id', 'revision', 'approved_at',
              'tag', 'name', 'cabinet', 'channel', 'device', 'io_tag', 'signal', 'material_id', 'description', 'eta', 'quantity',
              'handoff_id', 'decided_at', 'decision', 'decision_revision', 'from_department', 'to_department', 'source_task_id',
-             'handed_over_at', 'readiness', 'waiting_on', 'change_id', 'affected_task_ids', 'code', 'public_approved')
+             'handed_over_at', 'readiness', 'waiting_on', 'change_id', 'affected_task_ids', 'code', 'public_approved',
+             'test_id', 'test_type', 'planned_date', 'test_result')  # FAT/SAT test list (UAT finding)
 FIELD_CLASSES = {**{f: 'INTERNAL' for f in _INTERNAL}, 'public_summary': 'PUBLIC', 'public_status': 'PUBLIC',
                  'owner': 'CONFIDENTIAL', 'serial': 'CONFIDENTIAL', 'locator': 'CONFIDENTIAL'}
 FREE_TEXT = frozenset({'title', 'description', 'name', 'public_summary'})
