@@ -344,3 +344,5 @@ textarea.input { height: auto; padding: 8px 10px; }
 /* Sprint 08 / ETAP G: Integration Center */
 .pf-ic-details { margin: 0 0 12px; padding-left: 18px; }
 .pf-ic-details li { margin: 2px 0; overflow-wrap: anywhere; }
+/* UAT finding: long paths in <code> (home directory, approved folders) must wrap on narrow screens */
+main code { overflow-wrap: anywhere; }

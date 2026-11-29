@@ -1,5 +1,15 @@
 # Raport weryfikacyjny
 
+## 2026-11-30 — Sprint 08 kontynuacja / ETAP C: UAT (`feature/uat`)
+
+| Obszar | Test | Wynik |
+|---|---|---|
+| Przygotowanie (administrator) | kreator pierwszego uruchomienia, 7 kont, projekt, role, 6 źródeł przez kreator importu (10 kroków), 3 relacje, odświeżenie — wyłącznie formularze | PASS |
+| Role | kierownik (widoki, asystent), elektryk (rewizja B), automatyk (potwierdzenie przekazania w Centrum zatwierdzania), AKPiA (aparatura i sygnały), zakupy (przesunięcie dostawy), montaż (zagrożenie), rozruch (testy FAT/SAT na kartach), kierownik (wiadomość, szkic, zatwierdzenie bez wysyłki) | PASS (22 kroki, `UAT.md`) |
+| Izolacja | administracja, Integration Center, poczta, cudzy projekt → 403 | PASS |
+| Przeglądarka | prawdziwy serwer LOCAL: 4 role + kreator; znalezisko UAT-2 (przewijanie poziome na stronie Operacje) poprawione i sprawdzone | PASS |
+| Regresja | `python -X warn_default_encoding -m pytest -q` | **536 passed, 5 skipped** |
+
 ## 2026-11-29 — Sprint 08 kontynuacja / ETAP B-H: DEMO-E (`feature/demo-e`)
 
 | Krok | Wynik w raporcie `docs/examples/DEMO-E-pilot.md` | Status |
