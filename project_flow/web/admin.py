@@ -303,6 +303,15 @@ def install(app, cfg, dbs, user_of, render) -> None:
     install_copilot(app, cfg, dbs, user_of, render, read_form, one, admin_of)
     from .mail_views import install as install_mail
     install_mail(app, cfg, dbs, user_of, render, read_form, one)
+    @app.get('/admin/integrations')
+    def integration_center(request: Request):
+        """ETAP G: one honest overview of every integration; states come from the owning modules, never inferred."""
+        from .. import integrations
+        with dbs() as (dconn, aconn):
+            actor = admin_of(request, aconn)
+            sections = integrations.overview(aconn, dconn, cfg, cfg.clock(), actor)
+        return page(request, 'admin_integrations.html', {'active': 'admin-integrations', 'sections': sections, 'mode': cfg.mode})
+
     from .ops_views import install as install_ops
     install_ops(app, cfg, dbs, user_of, render, read_form, one, admin_of)
     from .scheduler_views import install as install_scheduler
