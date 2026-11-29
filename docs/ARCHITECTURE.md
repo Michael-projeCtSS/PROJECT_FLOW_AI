@@ -81,6 +81,7 @@ Use parameterized SQL, migrations and explicit transaction. Store checks even if
 ## Sprint 07 — aktywacja, asystent, korespondencja, harmonogram
 - `automation_runtime.py` — wykonywanie zatwierdzonych reguł wewnętrznych (kill switch, zgoda kierownika jako sprawa, rejestr `automation_runs`, deduplikacja, limity, konflikty). `docs/AUTOMATE.md`.
 - `copilot.py` — kontekst z `model.project_state` + `acl.py`, dostawcy (deterministyczny, mock, modele językowe przez `ai/`), walidacja dowodów, tryb awaryjny. `docs/COPILOT.md`.
+- `ops.py` — tryby DEMO/LOCAL/TEST, katalog danych, konfiguracja bez sekretów, kreator pierwszego administratora, spójne kopie obu baz, odtwarzanie z dziennikiem, retencja, rotacja dziennika, diagnostyka, CLI. `docs/OPERATIONS.md`.
 - `source_io.py` — źródła Excel na żywo: lokalne, zatwierdzone foldery sieciowe i SharePoint (`graph.py`, Microsoft Graph), kontrole blokady/zapisu/integralności/struktury, polityka odroczeń, stan pobrania. `docs/LIVE_SOURCES.md`.
 - `ai/` — wspólny kontrakt dostawców, adaptery Anthropic/OpenAI/Ollama (oficjalne biblioteki), polityka adresów (SSRF), stany integracji, budżet i rejestr wywołań; `secret_store.py` — klucze tylko ze zmiennej procesu lub Menedżera poświadczeń Windows. `docs/AI_PROVIDERS.md`.
 - `mailcenter.py` — wiadomości syntetyczne, przypisanie z autoryzacją nadawcy, szkice z faktów publicznych do Approval Engine. `docs/MAIL_CENTER.md`.

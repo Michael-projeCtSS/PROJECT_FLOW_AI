@@ -303,6 +303,8 @@ def install(app, cfg, dbs, user_of, render) -> None:
     install_copilot(app, cfg, dbs, user_of, render, read_form, one, admin_of)
     from .mail_views import install as install_mail
     install_mail(app, cfg, dbs, user_of, render, read_form, one)
+    from .ops_views import install as install_ops
+    install_ops(app, cfg, dbs, user_of, render, read_form, one, admin_of)
     from .scheduler_views import install as install_scheduler
     install_scheduler(app, cfg, dbs, user_of, render, read_form, one, admin_of)
 

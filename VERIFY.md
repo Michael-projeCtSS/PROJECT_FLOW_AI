@@ -1,5 +1,22 @@
 # Raport weryfikacyjny
 
+## 2026-11-29 — Sprint 08 kontynuacja / ETAP B-F: ProjectFlow Operations (`feature/operations`)
+
+| Obszar | Test | Wynik |
+|---|---|---|
+| Konfiguracja | domyślna LOCAL/127.0.0.1; odrzucone: PRODUCTION, adres sieciowy, DEMO w konfiguracji, klucz-sekret (zagnieżdżony), port, typy | PASS |
+| Start | nowy katalog → bazy w oczekiwanych wersjach, bez kopii; stara baza kontrolna (v1) → kopia PRE_MIGRATION i migracja; baza nowsza niż kod → start wstrzymany | PASS |
+| Pierwszy administrator | słabe hasło odrzucone; dwa równoczesne wątki → dokładnie jeden administrator; organizacja i audyt | PASS |
+| Kopia i odtwarzanie | zawartość archiwum (obie bazy, konfiguracja, plik źródłowy, manifest); weryfikacja; zmiany po kopii cofnięte; plik źródłowy przywrócony; kopia PRE_RESTORE; sesje (także te z kopii) unieważnione; audyt | PASS |
+| Przerwane odtwarzanie | przerwanie po przeniesieniu `data`, `projects`, `config.json` (3 przypadki) → następny start dokańcza; stan w całości z kopii; diagnostyka sygnalizuje przerwanie | PASS |
+| Archiwa niebezpieczne | zmieniony plik (SHA-256), zip slip (`../`), schemat nowszy, nie-ZIP → odrzucone | PASS |
+| Blokada i sekrety | odtwarzanie przy działającej aplikacji odrzucone; druga instancja odrzucona; konfiguracja z kluczem API blokuje kopię | PASS |
+| Retencja | kopie: `keep` najnowszych; dzienniki operacyjne starsze niż limit usunięte, audyt nienaruszony | PASS |
+| Dziennik | rotacja przy limicie rozmiaru, liczba plików ograniczona | PASS |
+| UI i CLI | kreator: przekierowanie, zły kod 403, 5 prób → 429, poprawny kod → administrator, kreator zamknięty; „Operacje”: tryb, diagnostyka, kopia z CSRF; CLI `diagnose`, `backup`, `restore` z błędem → kod 2 | PASS |
+| Start rzeczywisty | `python -m project_flow.web --local --home <tmp>`: `/` → 303 `/setup`; druga instancja odrzucona | PASS |
+| Regresja | `python -X warn_default_encoding -m pytest -q` | **522 passed, 5 skipped** |
+
 ## 2026-11-29 — Sprint 08 kontynuacja / ETAP B-E: Live Mail Center (`feature/live-mail`)
 
 | Obszar | Test | Wynik |

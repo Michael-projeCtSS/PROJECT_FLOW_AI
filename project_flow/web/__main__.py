@@ -24,6 +24,9 @@ print = functools.partial(print, flush=True)  # visible immediately when stdout 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description='ProjectFlow AI — local web application (read-only, no sending)')
     p.add_argument('--demo', action='store_true', help='fresh synthetic workspace in runtime/demo (DEMO-C, DEMO-A)')
+    p.add_argument('--local', action='store_true', help='persistent LOCAL mode (home: --home, PROJECTFLOW_HOME or %%LOCALAPPDATA%%/ProjectFlowAI)')
+    p.add_argument('--test-mode', action='store_true', help='persistent TEST mode in its own home (marked in the UI)')
+    p.add_argument('--home', type=Path, default=None)
     p.add_argument('--data-db', type=Path, default=DEFAULT_DB)
     p.add_argument('--auth-db', type=Path, default=Path('runtime/web_auth.sqlite'))
     p.add_argument('--root', type=Path, default=Path('fixtures'))
@@ -51,6 +54,8 @@ def main(argv: list[str] | None = None) -> int:
         conn.close()
         print(f'Utworzono użytkownika {args.add_user}.')
         return 0
+    if args.local or args.test_mode:
+        return run_local(args)
     if args.demo:
         ws = prepare_demo(Path('runtime/demo'), password=os.environ.get('PROJECTFLOW_DEMO_PASSWORD') or None,
                         include_demo_d=True)
@@ -68,6 +73,38 @@ def main(argv: list[str] | None = None) -> int:
     print(f'Otwórz w przeglądarce: http://{args.host}:{args.port}/')
     import uvicorn
     uvicorn.run(create_app(cfg), host=args.host, port=args.port, log_level='warning')
+    return 0
+
+
+def run_local(args) -> int:
+    """Sprint 08 / ETAP F startup: finish an interrupted restore, validate config, back up before migrations, migrate,
+    lock the home, automatic backup when due, retention, first-run code when no administrator exists."""
+    import atexit
+    import secrets
+
+    from .. import ops
+    mode = 'TEST' if args.test_mode else 'LOCAL'
+    try:
+        lay, conf = ops.prepare(args.home or (ops.default_home() if mode == 'LOCAL' else ops.default_home() / 'test'), mode)
+        ops.mark_running(lay)
+    except ops.OpsError as exc:
+        print(f'Uruchomienie wstrzymane: {exc}', file=sys.stderr)
+        return 2
+    atexit.register(lambda: lay.lock.unlink(missing_ok=True))
+    if ops.auto_backup_due(lay, conf):
+        print(f'Automatyczna kopia zapasowa: {ops.backup(lay, "AUTO").name}')
+    ops.apply_retention(lay)
+    conn = auth.connect(lay.auth_db)
+    token = secrets.token_urlsafe(9) if ops.setup_needed(conn) else None
+    conn.close()
+    cfg = WebConfig(data_db=lay.data_db, auth_db=lay.auth_db, root=lay.root, bind_host=conf['host'], mode=mode, home=lay.home,
+                    setup_token=token, scheduler_thread=conf['scheduler_thread'])
+    print(f'Tryb {mode} — dane trwałe w {lay.home} (kopie: {lay.backups}, dziennik: {lay.logs})')
+    if token:
+        print(f'Pierwsze uruchomienie: otwórz stronę i podaj kod {token} (ważny do utworzenia administratora).')
+    print(f"Otwórz w przeglądarce: http://{conf['host']}:{conf['port']}/")
+    import uvicorn
+    uvicorn.run(create_app(cfg), host=conf['host'], port=conf['port'], log_level='warning')
     return 0
 
 

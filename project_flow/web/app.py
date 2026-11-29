@@ -58,6 +58,13 @@ class WebConfig:
     demo: bool = False
     bind_host: str = '127.0.0.1'
     scheduler_thread: bool = False  # background scheduler loop (start_demo / production); tests call tick() directly
+    mode: str = ''                  # DEMO / LOCAL / TEST (Sprint 08 / ETAP F); '' = derived from `demo`
+    home: Path | None = None        # LOCAL/TEST home directory (backups, diagnostics)
+    setup_token: str | None = None  # first-run wizard code printed in the console while no administrator exists
+
+    def __post_init__(self):
+        if not self.mode:
+            self.mode = 'DEMO' if self.demo else 'LOCAL'
 
 
 class LoginRequired(Exception):

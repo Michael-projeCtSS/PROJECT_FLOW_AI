@@ -36,6 +36,10 @@ Zatwierdzenie dotyczy jednej wersji i jej powiązania (treść, odbiorcy, warto�
 - Adres From nie jest dowodem: odpowiedź zewnętrzna wymaga nadawcy autoryzowanego oraz uwierzytelnionego (DMARC + SPF/DKIM) lub potwierdzonego ręcznie z audytem; nadawca z nieudanym uwierzytelnieniem jest zablokowany.
 - Kursor delta przesuwany po zapisaniu wiadomości; deduplikacja; retencja treści; AI tylko w granicach polityki danych (treść = CONFIDENTIAL), z maskowaniem danych kontaktowych; polityka edycji odpowiedzi zewnętrznych. `docs/MAIL_CENTER.md`.
 
+## Tryb pracy i kopie
+- LOCAL/TEST tylko na 127.0.0.1; PRODUCTION zablokowany do audytu. Kreator pierwszego administratora z jednorazowym kodem z konsoli, atomowy, zamykany na stałe; limit błędnych kodów.
+- Kopie: obie bazy spójnie, bez sekretów (konfiguracja z sekretem blokuje kopię), manifest SHA-256; odtwarzanie przy zatrzymanej aplikacji z weryfikacją ścieżek (zip slip), skrótów, schematu i integralności; dziennik zamiany odporny na przerwanie; unieważnienie sesji. Kopie nie są szyfrowane — wymagany zaszyfrowany dysk. `docs/OPERATIONS.md`.
+
 ## Harmonogram
 Dzierżawa z odnawianiem i tokenem fencingu (nieaktualny worker nie nadpisze stanu), kontrola kill switcha przed i w trakcie wykonania, anulowanie **kooperacyjne** (limit sprawdzany między jednostkami pracy — pojedyncza operacja nie jest przerywana; to nie jest twardy timeout), idempotencja logicznego wykonania niezależnie od numeru próby.
 
