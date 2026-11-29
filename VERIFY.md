@@ -1,5 +1,17 @@
 # Raport weryfikacyjny
 
+## 2026-11-29 — Sprint 08 kontynuacja / ETAP A2: utwardzenie źródeł i bramki testów (`fix/sources-hardening`)
+
+| ID | Odtworzenie na kodzie bazowym | Test po poprawce | Wynik |
+|---|---|---|---|
+| L05 | metadane 5 MB, treść 12 MB → całe 12 MB pobrane, potem odrzucenie | strumień bez końca przerwany tuż po limicie; `Content-Length` 50 MB odrzucony przed odczytem; drugie przekierowanie odrzucone; limit czasu | PASS |
+| L06 | sam token → `CONNECTED` | token → „poświadczenia poprawne”; weryfikacja witryna → biblioteka → plik; odmowa na każdym poziomie; zmiana pliku unieważnia weryfikację; UI z CSRF | PASS |
+| L07 | `Retry-After` jako data HTTP → `None` | sekundy i data HTTP; `next_retry_at` trwałe; brak odpytywania przed terminem (zegar rzeczywisty, nie biznesowy); `Retry-After` > okno odroczenia → błąd | PASS |
+| L08 | — | rotacja sekretu Graph → „gotowa do testu”; brak sekretu w bazie | PASS |
+| L09 | zmiana lokalizacji źródła głównego zablokowana | harmonogram z folderu sieciowego: tożsamość bez zmian, `UNCHANGED` bez nowych snapshotów i zdarzeń, zmiana statusu → nowe zdarzenia, brak pliku → błąd pod tą samą tożsamością, model niepełny; z SharePoint; kontrakt arkusza Tasks (`MISSING_SHEET`); ścieżka-tożsamość nie do zmiany formularzem | PASS |
+| L10 | — | 5 testów `live` pomijanych bez autoryzacji (`-rs` pokazuje brakującą konfigurację) | PASS |
+| Regresja | — | Windows: **497 passed, 5 skipped** | PASS |
+
 ## 2026-11-29 — Sprint 08 kontynuacja / ETAP A1: utwardzenie AI (`fix/ai-hardening`)
 
 | ID | Odtworzenie na kodzie bazowym | Test po poprawce | Wynik |

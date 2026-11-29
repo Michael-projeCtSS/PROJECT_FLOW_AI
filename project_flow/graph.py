@@ -18,9 +18,13 @@ from __future__ import annotations
 import base64
 import re
 from dataclasses import dataclass
+from datetime import datetime, timezone
+from time import monotonic
 from urllib.parse import quote, urlsplit
 
 import httpx
+
+from .retry import retry_after_seconds
 
 GRAPH = 'https://graph.microsoft.com/v1.0'
 LOGIN = 'https://login.microsoftonline.com'
@@ -34,9 +38,10 @@ ITEM_ID = re.compile(r'[A-Za-z0-9]{10,80}')
 class GraphError(Exception):
     """Structured Graph failure; `code` is a source error code (see source_io.CODES). No tokens or bodies inside."""
 
-    def __init__(self, code: str, detail: str = '', retry_after: float | None = None):
+    def __init__(self, code: str, detail: str = '', retry_after: float | None = None, retry_after_header: str = ''):
         super().__init__(code)
-        self.code, self.detail, self.retry_after = code, detail[:160], retry_after
+        self.code, self.detail, self.retry_after, self.level = code, detail[:160], retry_after, ''
+        self.retry_after_header = retry_after_header  # raw Retry-After, re-evaluated against the caller's real clock
 
 
 def transport_for():
@@ -119,13 +124,10 @@ class GraphClient:
     @staticmethod
     def _failed(response: httpx.Response) -> GraphError:
         status = response.status_code
-        retry = response.headers.get('retry-after')
-        try:
-            retry_after = float(retry) if retry else None
-        except ValueError:
-            retry_after = None
+        header = response.headers.get('retry-after') or ''
+        retry_after = retry_after_seconds(header, datetime.now(timezone.utc))  # seconds or HTTP-date
         if status in (429, 503):
-            return GraphError('SOURCE_THROTTLED', f'HTTP {status}', retry_after)
+            return GraphError('SOURCE_THROTTLED', f'HTTP {status}', retry_after, header)
         code = {400: 'GRAPH_ERROR', 401: 'ACCESS_DENIED', 403: 'ACCESS_DENIED', 404: 'SOURCE_UNAVAILABLE', 410: 'SOURCE_UNAVAILABLE'}.get(
             status, 'GRAPH_ERROR')
         return GraphError(code, f'HTTP {status}')
@@ -158,18 +160,68 @@ class GraphClient:
             return f"/drives/{loc['drive_id']}/items/{loc['item_id']}"
         return f"/drives/{loc['drive_id']}/root:/{quote(loc['item_path'])}:"
 
-    def download(self, location: dict, max_size: int) -> bytes:
-        response = self._send('GET', GRAPH + self.item_path(location) + '/content', headers={'Authorization': f'Bearer {self.token()}'})
-        if response.status_code in (301, 302, 303, 307, 308):
-            target = response.headers.get('location', '')
-            parts = urlsplit(target)
-            host = (parts.hostname or '').lower()
-            if parts.scheme != 'https' or parts.username or not host.endswith(DOWNLOAD_HOST_SUFFIXES):
-                raise GraphError('DOWNLOAD_REJECTED', 'przekierowanie poza dozwolony host SharePoint')
-            response = self._send('GET', target)  # pre-authenticated URL: the bearer token is NOT sent to it
-        if response.status_code != 200:
-            raise self._failed(response)
-        raw = response.content
-        if len(raw) > max_size:
-            raise GraphError('SOURCE_TOO_LARGE')
-        return raw
+    def download(self, location: dict, max_size: int, time_limit_s: float | None = None) -> bytes:
+        """L05: streamed download. At most one redirect (Graph /content -> pre-authenticated SharePoint URL, without the
+        bearer token), Content-Length checked when present, a hard limit on bytes actually received (the transfer is
+        cut off as soon as it is exceeded) and an overall time limit."""
+        deadline = monotonic() + (time_limit_s or self.config.timeout_s * 4)
+        url, headers = GRAPH + self.item_path(location) + '/content', {'Authorization': f'Bearer {self.token()}'}
+        for hop in range(2):
+            try:
+                with self._http.stream('GET', url, headers=headers) as response:
+                    if monotonic() > deadline:
+                        raise GraphError('NETWORK_UNAVAILABLE', 'przekroczony czas pobierania')
+                    if response.status_code in (301, 302, 303, 307, 308):
+                        target = response.headers.get('location', '')
+                        parts = urlsplit(target)
+                        host = (parts.hostname or '').lower()
+                        if hop or parts.scheme != 'https' or parts.username or not host.endswith(DOWNLOAD_HOST_SUFFIXES):
+                            raise GraphError('DOWNLOAD_REJECTED', 'przekierowanie poza dozwolony host SharePoint lub kolejne przekierowanie')
+                        url, headers = target, {}  # pre-authenticated URL: the bearer token is NOT sent to it
+                        continue
+                    if response.status_code != 200:
+                        response.read()
+                        raise self._failed(response)
+                    declared = response.headers.get('content-length')
+                    if declared and declared.isdigit() and int(declared) > max_size:
+                        raise GraphError('SOURCE_TOO_LARGE', f'Content-Length {declared} B')
+                    chunks, total = [], 0
+                    for chunk in response.iter_bytes():
+                        total += len(chunk)
+                        if total > max_size:
+                            raise GraphError('SOURCE_TOO_LARGE', f'przerwano po {total} B')
+                        if monotonic() > deadline:
+                            raise GraphError('NETWORK_UNAVAILABLE', 'przekroczony czas pobierania')
+                        chunks.append(chunk)
+                    return b''.join(chunks)
+            except httpx.TimeoutException as exc:
+                raise GraphError('NETWORK_UNAVAILABLE', 'przekroczony czas odpowiedzi') from exc
+            except httpx.TransportError as exc:
+                raise GraphError('NETWORK_UNAVAILABLE', 'przerwane połączenie podczas pobierania') from exc
+        raise GraphError('DOWNLOAD_REJECTED', 'zbyt wiele przekierowań')  # pragma: no cover
+
+    def verify(self, location: dict) -> list[str]:
+        """L06: verify access level by level — site, document library, the item itself (GET only). Returns the levels
+        verified; raises GraphError with `level` set on the first level that fails."""
+        loc = validate_location(location)
+        verified = []
+        try:
+            drive = self.get_json(f"/drives/{loc['drive_id']}?$select=id,name,sharePointIds")
+        except GraphError as exc:  # the library lookup also tells which site it belongs to
+            exc.level = 'LIBRARY'
+            raise
+        site_id = str((drive.get('sharePointIds') or {}).get('siteId') or '')
+        if not re.fullmatch(r'[A-Za-z0-9.,_-]{10,300}', site_id):
+            raise GraphError('GRAPH_ERROR', 'biblioteka bez identyfikatora witryny')
+        try:
+            self.get_json(f'/sites/{site_id}?$select=id,displayName')
+        except GraphError as exc:
+            exc.level = 'SITE'
+            raise
+        verified += ['SITE', 'LIBRARY']
+        try:
+            self.get_json(self.item_path(location))
+        except GraphError as exc:
+            exc.level = 'SOURCE'
+            raise
+        return verified + ['SOURCE']

@@ -110,7 +110,7 @@ def install(app, cfg, dbs, user_of, render, read_form, one, admin_of) -> None:
             'SELECT checked_at, outcome, error_code, recovered FROM source_checks WHERE project_id = ? AND source_id = ? '
             'ORDER BY id DESC LIMIT 20', (src['project_id'], connect.engine_id(src)))]
         live = {'fetch': source_io.status(aconn, sid), 'location_text': source_io.describe(aconn, src), 'roots': source_io.roots(aconn, active_only=True),
-                'codes': source_io.CODES}
+                'codes': source_io.CODES, 'access': source_io.access(aconn, src)}
         return render(request, 'source.html', {'active': 'admin-sources', 'project': project, 'src': {**row, **{k: src[k] for k in (
                                                    'location_kind', 'location', 'refresh_minutes', 'monitored')}}, 'checks': checks, **live,
                                                'departments': control.departments(aconn, active_only=True), **extra},
@@ -139,7 +139,7 @@ def install(app, cfg, dbs, user_of, render, read_form, one, admin_of) -> None:
     def refresh(dconn, aconn, actor, src: dict) -> str:
         now, today = now_and_day()
         if src['is_primary']:
-            result = store.ingest_project(dconn, cfg.root, src['project_id'], today, now)
+            result = source_io.refresh_primary(aconn, dconn, cfg.root, src, today, now, entry_of(src['project_id']))
             connect.detect_consolidated(dconn, entry_of(src['project_id']), now)  # C09: readiness across sources
             outcome, code = result.get('outcome'), result.get('error_code')
         else:
@@ -153,6 +153,18 @@ def install(app, cfg, dbs, user_of, render, read_form, one, admin_of) -> None:
         control.audit(aconn, actor, 'SOURCE_REFRESHED', project_id=src['project_id'], target=src['source_id'],
                       new={'outcome': outcome, 'error_code': code})
         return f'{src["name"]}: {outcome}' + (f' ({code})' if code else '')
+
+    @app.post('/admin/sources/{sid}/verify-access')
+    async def admin_source_verify(request: Request, sid: str):
+        """L06: verify access to the site, the library and the file of a SharePoint source (administrator, CSRF, audited)."""
+        with dbs() as (dconn, aconn):
+            actor = admin_of(request, aconn)
+            await read_form(request, actor)
+            try:
+                result = source_io.verify_access(aconn, actor, sid, cfg.security_clock())
+                return source_page(request, dconn, aconn, sid, message=f"Weryfikacja dostępu: {result['label']}.")
+            except source_io.SourceError as exc:
+                return source_page(request, dconn, aconn, sid, error=exc.message)
 
     @app.post('/admin/sources/{sid}/refresh')
     async def admin_source_refresh(request: Request, sid: str):

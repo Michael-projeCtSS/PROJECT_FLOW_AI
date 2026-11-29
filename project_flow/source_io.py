@@ -27,10 +27,11 @@ import os
 import re
 import zipfile
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path, PureWindowsPath
 
-from . import connect, control, graph, secret_store, store
+from . import connect, control, graph, retry, secret_store, store
+from .ai import service as ai_service
 
 CODES = {
     'SOURCE_UNAVAILABLE': 'Plik źródła nie istnieje lub jest niedostępny.',
@@ -240,9 +241,18 @@ def read_file(base: Path, rel: str, network: bool = False) -> Fetched:
 # --- Microsoft Graph settings and state --------------------------------------------------------------------------
 
 GRAPH_KEYS = ('tenant_id', 'client_id', 'enabled', 'connection_state', 'connection_hash', 'connection_checked_at', 'connection_detail',
-              'updated_at', 'updated_by')
-GRAPH_STATES = {'NOT_CONFIGURED': 'nieskonfigurowana', 'DISABLED': 'wyłączona', 'READY_TO_TEST': 'gotowa do testu', 'CONNECTED': 'połączona',
-                'ERROR': 'błąd', 'NO_PERMISSION': 'brak uprawnień'}
+              'updated_at', 'updated_by', 'secret_fingerprint')
+# L06: a token proves valid credentials only — access to a site, a library and a file is verified per source
+GRAPH_STATES = {'NOT_CONFIGURED': 'nieskonfigurowana', 'DISABLED': 'wyłączona', 'READY_TO_TEST': 'gotowa do testu',
+                'CREDENTIALS_OK': 'poświadczenia poprawne', 'ERROR': 'błąd', 'NO_PERMISSION': 'odmowa dostępu'}
+ACCESS_LEVELS = {'UNVERIFIED': 'dostęp niezweryfikowany', 'SITE': 'dostęp do witryny zweryfikowany',
+                 'LIBRARY': 'dostęp do biblioteki zweryfikowany', 'SOURCE': 'dostęp do źródła zweryfikowany', 'DENIED': 'odmowa dostępu',
+                 'ERROR': 'błąd'}
+
+
+def real_clock() -> datetime:
+    """Real UTC time for deferrals and retry times (L07) — independent of the business/demo clock."""
+    return datetime.now(timezone.utc)
 
 
 def graph_settings(conn_ctl) -> dict:
@@ -270,7 +280,8 @@ def save_graph(conn_ctl, actor: dict, form: dict, now: datetime) -> None:
 
 def graph_state(conn_ctl, environ=None, reader=None) -> dict:
     s = graph_settings(conn_ctl)
-    secret = secret_store.status('graph', environ, reader or secret_store._windows_read)
+    reader = reader or secret_store._windows_read
+    secret = secret_store.status('graph', environ, reader)
     out = {'secret': secret, 'checked_at': s['connection_checked_at'], 'detail': ''}
 
     def done(code, detail=''):
@@ -279,10 +290,12 @@ def graph_state(conn_ctl, environ=None, reader=None) -> dict:
         return done('NOT_CONFIGURED', 'identyfikatory aplikacji lub sekret klienta')
     if not s['enabled']:
         return done('DISABLED')
-    if s['connection_hash'] != _graph_hash(s, secret['source']) or not s['connection_state']:
-        return done('READY_TO_TEST', 'połączenie nie zostało zweryfikowane dla bieżącej konfiguracji')
+    current = secret_store.get('graph', environ, reader)[0]
+    if s['connection_hash'] != _graph_hash(s, secret['source']) or not s['connection_state'] \
+            or not ai_service.fingerprint_matches(s['secret_fingerprint'], current):
+        return done('READY_TO_TEST', 'poświadczenia nie zostały zweryfikowane dla bieżącej konfiguracji i sekretu')
     if s['connection_state'] == 'OK':
-        return done('CONNECTED', s['connection_detail'])
+        return done('CREDENTIALS_OK', s['connection_detail'])
     return done('NO_PERMISSION' if s['connection_state'] == 'ACCESS_DENIED' else 'ERROR', CODES.get(s['connection_state'], s['connection_state']))
 
 
@@ -295,25 +308,69 @@ def _graph_client(conn_ctl, environ=None, reader=None, transport=None) -> graph.
 
 
 def test_graph(conn_ctl, actor: dict, now: datetime, environ=None, reader=None) -> dict:
-    """Deliberate administrator test: obtain an app token (credentials valid). Reads no company data."""
+    """Deliberate administrator test of the CREDENTIALS only (an app token). Reads no company data and is not proof of
+    access to any site or file — that is verified per source (`verify_access`)."""
     control.require_admin(actor)
     s = graph_settings(conn_ctl)
-    _, source = secret_store.get('graph', environ, reader or secret_store._windows_read)
+    secret, source = secret_store.get('graph', environ, reader or secret_store._windows_read)
     try:
         with _graph_client(conn_ctl, environ, reader) as client:
             client.token()
-        outcome, detail = 'OK', 'token aplikacji uzyskany (uprawnienia do witryn nadaje administrator IT: Sites.Selected)'
+        outcome, detail = 'OK', 'token aplikacji uzyskany — dostęp do witryn i plików weryfikowany osobno dla każdego źródła'
     except (graph.GraphError, SourceError) as exc:
         outcome, detail = exc.code if exc.code in CODES else 'GRAPH_ERROR', CODES.get(exc.code, exc.code)
     with control._tx(conn_ctl, actor):
-        conn_ctl.execute('UPDATE graph_settings SET connection_state = ?, connection_hash = ?, connection_checked_at = ?, connection_detail = ? '
-                         'WHERE id = 1', (outcome, _graph_hash(s, source), store.utc_stamp(now), detail[:200]))
+        conn_ctl.execute('UPDATE graph_settings SET connection_state = ?, connection_hash = ?, connection_checked_at = ?, connection_detail = ?, '
+                         'secret_fingerprint = ? WHERE id = 1', (outcome, _graph_hash(s, source), store.utc_stamp(now), detail[:200],
+                                                                  ai_service.fingerprint(secret)))
         control.audit(conn_ctl, actor, 'GRAPH_CONNECTION_TEST', new={'outcome': outcome})
     return graph_state(conn_ctl, environ, reader)
 
 
+def _location_hash(src: dict) -> str:
+    return hashlib.sha256(json.dumps([src.get('location_kind'), src.get('location')], sort_keys=True).encode()).hexdigest()[:16]
+
+
+def access(conn_ctl, src: dict) -> dict:
+    """Verified access level of a SharePoint source, valid only for the location it verified."""
+    row = conn_ctl.execute('SELECT level, failed_at, code, checked_at, location_hash FROM source_access WHERE source_id = ?',
+                           (src['source_id'],)).fetchone()
+    if row is None or row[4] != _location_hash(src):
+        return {'level': 'UNVERIFIED', 'label': ACCESS_LEVELS['UNVERIFIED'], 'failed_at': '', 'code': '', 'checked_at': ''}
+    return {'level': row[0], 'label': ACCESS_LEVELS[row[0]], 'failed_at': row[1], 'code': row[2], 'checked_at': row[3]}
+
+
+def _set_access(conn_ctl, src: dict, level: str, failed_at: str = '', code: str = '') -> None:
+    conn_ctl.execute('INSERT INTO source_access VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (source_id) DO UPDATE SET level = excluded.level, '
+                     'failed_at = excluded.failed_at, code = excluded.code, checked_at = excluded.checked_at, location_hash = excluded.location_hash',
+                     (src['source_id'], level, failed_at, code, store.utc_stamp(real_clock()), _location_hash(src)))
+
+
+def verify_access(conn_ctl, actor: dict, source_id: str, now: datetime, environ=None, reader=None) -> dict:
+    """Administrator check of one SharePoint source: site, library and the file itself (GET only, no download)."""
+    control.require_admin(actor)
+    src = connect.source(conn_ctl, source_id)
+    if src.get('location_kind') != 'SHAREPOINT':
+        raise SourceError('CONFIG_INVALID', 'weryfikacja dostępu dotyczy źródeł SharePoint')
+    if graph_state(conn_ctl, environ, reader)['code'] != 'CREDENTIALS_OK':
+        raise SourceError('GRAPH_DISABLED', 'najpierw zweryfikuj poświadczenia Microsoft Graph')
+    checked, failed_at, code = [], '', ''
+    try:
+        with _graph_client(conn_ctl, environ, reader) as client:
+            checked = client.verify(src['location'])
+        level = 'SOURCE'
+    except graph.GraphError as exc:
+        failed_at, code = exc.level or 'SOURCE', exc.code
+        level = 'DENIED' if exc.code in ('ACCESS_DENIED', 'SOURCE_UNAVAILABLE') else 'ERROR'
+    with control._tx(conn_ctl, actor):
+        _set_access(conn_ctl, src, level, failed_at, code)
+        control.audit(conn_ctl, actor, 'SOURCE_ACCESS_VERIFIED', project_id=src['project_id'], target=source_id,
+                      new={'level': level, 'failed_at': failed_at, 'code': code})
+    return {'level': level, 'checked': checked, 'failed_at': failed_at, 'code': code, 'label': ACCESS_LEVELS[level]}
+
+
 def read_sharepoint(conn_ctl, location: dict, environ=None, reader=None, transport=None) -> Fetched:
-    if graph_state(conn_ctl, environ, reader)['code'] != 'CONNECTED':
+    if graph_state(conn_ctl, environ, reader)['code'] != 'CREDENTIALS_OK':
         raise SourceError('GRAPH_DISABLED')
     try:
         with _graph_client(conn_ctl, environ, reader, transport) as client:
@@ -331,7 +388,8 @@ def read_sharepoint(conn_ctl, location: dict, environ=None, reader=None, transpo
             if client.get_json(path).get('eTag') != meta.get('eTag'):
                 raise SourceError('SOURCE_INCOMPLETE', 'plik zmieniony podczas pobierania')
     except graph.GraphError as exc:
-        raise SourceError(exc.code if exc.code in CODES else 'GRAPH_ERROR', exc.detail, exc.retry_after) from exc
+        wait = retry.retry_after_seconds(exc.retry_after_header, real_clock()) if exc.retry_after_header else exc.retry_after
+        raise SourceError(exc.code if exc.code in CODES else 'GRAPH_ERROR', exc.detail, wait) from exc
     if not _zip_complete(raw):
         raise SourceError('SOURCE_PARTIAL', 'pakiet XLSX niekompletny')
     return Fetched(raw, connect.file_sha(raw), len(raw), str(meta.get('eTag', '')))
@@ -378,59 +436,107 @@ def structure_check(raw: bytes, config: dict, source_type: str) -> None:
         raise SourceError('STRUCTURE_CHANGED', 'brak kolumn: ' + '; '.join(hints))
 
 
+STATUS_KEYS = ('attempted_at', 'succeeded_at', 'outcome', 'code', 'detail', 'sha', 'version', 'size', 'deferred_since', 'deferrals',
+               'next_retry_at')
+
+
 def status(conn_ctl, source_id: str) -> dict | None:
-    keys = ('attempted_at', 'succeeded_at', 'outcome', 'code', 'detail', 'sha', 'version', 'size', 'deferred_since', 'deferrals')
-    row = conn_ctl.execute(f'SELECT {", ".join(keys)} FROM source_status WHERE source_id = ?', (source_id,)).fetchone()
-    return dict(zip(keys, row)) if row else None
+    row = conn_ctl.execute(f'SELECT {", ".join(STATUS_KEYS)} FROM source_status WHERE source_id = ?', (source_id,)).fetchone()
+    return dict(zip(STATUS_KEYS, row)) if row else None
 
 
-def _set_status(conn_ctl, source_id: str, now: datetime, outcome: str, code: str = '', detail: str = '', fetched: Fetched | None = None,
-                deferred_since: str = '', deferrals: int = 0) -> None:
-    stamp = store.utc_stamp(now)
+def _set_status(conn_ctl, source_id: str, outcome: str, code: str = '', detail: str = '', fetched: Fetched | None = None,
+                deferred_since: str = '', deferrals: int = 0, next_retry_at: str = '') -> None:
+    stamp = store.utc_stamp(real_clock())
     prev = status(conn_ctl, source_id) or {}
     ok = outcome in ('OK', 'UNCHANGED')
     conn_ctl.execute('INSERT INTO source_status (source_id, attempted_at, succeeded_at, outcome, code, detail, sha, version, size, deferred_since, '
-                     'deferrals) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (source_id) DO UPDATE SET attempted_at = excluded.attempted_at, '
-                     'succeeded_at = excluded.succeeded_at, outcome = excluded.outcome, code = excluded.code, detail = excluded.detail, '
-                     'sha = excluded.sha, version = excluded.version, size = excluded.size, deferred_since = excluded.deferred_since, '
-                     'deferrals = excluded.deferrals',
+                     'deferrals, next_retry_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (source_id) DO UPDATE SET '
+                     'attempted_at = excluded.attempted_at, succeeded_at = excluded.succeeded_at, outcome = excluded.outcome, code = excluded.code, '
+                     'detail = excluded.detail, sha = excluded.sha, version = excluded.version, size = excluded.size, '
+                     'deferred_since = excluded.deferred_since, deferrals = excluded.deferrals, next_retry_at = excluded.next_retry_at',
                      (source_id, stamp, stamp if ok else prev.get('succeeded_at', ''), outcome, code, detail[:300],
                       fetched.sha if fetched else prev.get('sha', ''), fetched.version if fetched else prev.get('version', ''),
-                      fetched.size if fetched else prev.get('size', 0), deferred_since, deferrals))
+                      fetched.size if fetched else prev.get('size', 0), deferred_since, deferrals, next_retry_at))
 
 
-def due(conn_ctl, src: dict, now: datetime) -> bool:
-    """Refresh interval per source (0 = every run of the refresh job); deferred reads are retried every run."""
+def _when(stamp: str) -> datetime:
+    return datetime.fromisoformat(stamp.replace('Z', '+00:00'))
+
+
+def due(conn_ctl, src: dict, now: datetime | None = None) -> bool:
+    """L07: never before a persisted next_retry_at; otherwise the refresh interval (0 = every run). Real clock only."""
     st = status(conn_ctl, src['source_id'])
+    clock = real_clock()
+    if st and st.get('next_retry_at'):
+        return clock >= _when(st['next_retry_at'])
     if not st or not src.get('refresh_minutes') or st['outcome'] == 'DEFERRED':
         return True
-    return datetime.fromisoformat(st['attempted_at'].replace('Z', '+00:00')) + timedelta(minutes=src['refresh_minutes']) <= now
+    return _when(st['attempted_at']) + timedelta(minutes=src['refresh_minutes']) <= clock
+
+
+def _defer_or_fail(conn_ctl, conn_data, src: dict, exc: SourceError, as_of, now: datetime, workflow: dict | None, identity: str) -> dict:
+    """Transient problems are deferred (at most MAX_DEFERRALS attempts / MAX_DEFER_TIME on the real clock, never before
+    Retry-After); everything else — and an exhausted deferral — is a recorded source failure under `identity`."""
+    sid, prev, clock = src['source_id'], status(conn_ctl, src['source_id']) or {}, real_clock()
+    if exc.code in TRANSIENT:
+        since = prev.get('deferred_since') if prev.get('outcome') == 'DEFERRED' and prev.get('deferred_since') else store.utc_stamp(clock)
+        count = int(prev.get('deferrals') or 0) + 1 if prev.get('outcome') == 'DEFERRED' else 1
+        wait = exc.retry_after or 0
+        retry_at = clock + timedelta(seconds=wait)
+        if count < MAX_DEFERRALS and clock - _when(since) < MAX_DEFER_TIME and retry_at - _when(since) <= MAX_DEFER_TIME:
+            _set_status(conn_ctl, sid, 'DEFERRED', exc.code, exc.message, deferred_since=since, deferrals=count,
+                        next_retry_at=store.utc_stamp(retry_at) if wait else '')
+            return {'outcome': 'DEFERRED', 'error_code': exc.code, 'detail': exc.message}
+    store.record_source_failure(conn_data, src['project_id'], identity, exc.code, as_of, now, workflow)
+    _set_status(conn_ctl, sid, 'FAILED', exc.code, exc.message)
+    if exc.code == 'ACCESS_DENIED' and src.get('location_kind') == 'SHAREPOINT':
+        _set_access(conn_ctl, src, 'DENIED', 'SOURCE', exc.code)
+    return {'outcome': 'FAILED', 'error_code': exc.code, 'detail': exc.message}
 
 
 def refresh(conn_ctl, conn_data, root: Path, src: dict, as_of, now: datetime, workflow: dict | None, entry: dict | None,
             environ=None, reader=None, transport=None) -> dict:
     """Fetch -> structure check -> ingest (identical content = UNCHANGED, no new snapshot) with the deferral policy."""
-    sid, pid = src['source_id'], src['project_id']
-    prev = status(conn_ctl, sid) or {}
     try:
         if not src.get('config'):
             raise SourceError('NOT_CONFIGURED', 'brak zatwierdzonego mapowania — użyj kreatora importu')
         fetched = fetch(conn_ctl, root, src, environ, reader, transport)
         structure_check(fetched.raw, src['config'], src['type'])
     except SourceError as exc:
-        if exc.code in TRANSIENT:
-            since = prev.get('deferred_since') or store.utc_stamp(now)
-            count = int(prev.get('deferrals') or 0) + 1 if prev.get('outcome') == 'DEFERRED' else 1
-            started = datetime.fromisoformat(since.replace('Z', '+00:00'))
-            if count < MAX_DEFERRALS and now - started < MAX_DEFER_TIME:
-                _set_status(conn_ctl, sid, now, 'DEFERRED', exc.code, exc.message, deferred_since=since, deferrals=count)
-                return {'outcome': 'DEFERRED', 'error_code': exc.code, 'detail': exc.message}
-        store.record_source_failure(conn_data, pid, sid, exc.code, as_of, now, workflow)
-        _set_status(conn_ctl, sid, now, 'FAILED', exc.code, exc.message)
-        return {'outcome': 'FAILED', 'error_code': exc.code, 'detail': exc.message}
+        return _defer_or_fail(conn_ctl, conn_data, src, exc, as_of, now, workflow, src['source_id'])
     result = connect.ingest(conn_data, root, src, as_of, now, workflow, entry, raw=fetched.raw)
     if result['outcome'] == 'FAILED':
-        _set_status(conn_ctl, sid, now, 'FAILED', result.get('error_code', ''), CODES.get(result.get('error_code', ''), ''), fetched)
+        _set_status(conn_ctl, src['source_id'], 'FAILED', result.get('error_code', ''), CODES.get(result.get('error_code', ''), ''), fetched)
         return result
-    _set_status(conn_ctl, sid, now, 'UNCHANGED' if result['outcome'] == 'UNCHANGED' else 'OK', '', fetched.note, fetched)
+    _set_status(conn_ctl, src['source_id'], 'UNCHANGED' if result['outcome'] == 'UNCHANGED' else 'OK', '', fetched.note, fetched)
+    if src.get('location_kind') == 'SHAREPOINT':
+        _set_access(conn_ctl, src, 'SOURCE')  # a complete successful read proves access to this file
     return {**result, 'detail': fetched.note}
+
+
+def refresh_primary(conn_ctl, conn_data, root: Path, src: dict, as_of, now: datetime, entry: dict | None,
+                    environ=None, reader=None, transport=None) -> dict:
+    """L09: the primary Tasks workbook from any location through the SAME P00/P02 import (`store.ingest_project`).
+    The source identity stays the registry path (`src['path']`), so history, public facts and reports continue and an
+    identical workbook from a new location is UNCHANGED (no new snapshot, no events)."""
+    pid = src['project_id']
+    workflow = (entry or {}).get('workflow')
+    if (src.get('location_kind') or 'LOCAL') == 'LOCAL':
+        result = store.ingest_project(conn_data, root, pid, as_of, now)
+    else:
+        try:
+            fetched = fetch(conn_ctl, root, src, environ, reader, transport)
+        except SourceError as exc:
+            return {**_defer_or_fail(conn_ctl, conn_data, src, exc, as_of, now, workflow, src['path']), 'source_id': src['path']}
+        result = store.ingest_project(conn_data, root, pid, as_of, now, raw=fetched.raw)
+        if result['outcome'] != 'FAILED':
+            _set_status(conn_ctl, src['source_id'], 'UNCHANGED' if result['outcome'] == 'UNCHANGED' else 'OK', '', fetched.note, fetched)
+            if src.get('location_kind') == 'SHAREPOINT':
+                _set_access(conn_ctl, src, 'SOURCE')
+            return result
+    if result['outcome'] == 'FAILED':
+        _set_status(conn_ctl, src['source_id'], 'FAILED', result.get('error_code') or '', result.get('error_code') or '')
+    elif src.get('location_kind', 'LOCAL') == 'LOCAL':
+        _set_status(conn_ctl, src['source_id'], 'UNCHANGED' if result['outcome'] == 'UNCHANGED' else 'OK')
+    return result

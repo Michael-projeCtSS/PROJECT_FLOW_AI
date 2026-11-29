@@ -706,9 +706,15 @@ def update_source(conn_ctl, actor: dict, root: Path, source_id: str, form: dict)
     control.require_admin(actor)
     old = source(conn_ctl, source_id)
     if old['is_primary']:
-        raise ConnectError('Źródło główne zmienia się w ustawieniach projektu.')
+        # Sprint 08 / L09: the primary Tasks workbook may be read from an approved network folder or SharePoint; its
+        # identity (the registry path, used by snapshots, events and reports) never changes here
+        form = {**form, 'path': '', 'name': form.get('name') or old['name'], 'priority': form.get('priority') or old['priority']}
+        if (form.get('location_kind') or 'LOCAL') == 'LOCAL':
+            form = {**form, 'location_kind': 'LOCAL'}
     f = _source_fields(conn_ctl, root, form)
-    active = 1 if form.get('active', '1') == '1' else 0
+    if old['is_primary']:
+        f['path'], f['priority'] = old['path'], old['priority']
+    active = 1 if form.get('active', '1') == '1' or old['is_primary'] else 0  # the primary source is never switched off here
     with control._tx(conn_ctl, actor):
         conn_ctl.execute('UPDATE data_sources SET name = ?, owner_department_id = ?, path = ?, priority = ?, active = ?, location_kind = ?, '
                          'location_json = ?, refresh_minutes = ?, config_version = config_version + 1 WHERE source_id = ?',

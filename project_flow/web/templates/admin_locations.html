@@ -1,7 +1,7 @@
 {% extends 'base.html' %}{% from '_ui.html' import icon, page_head %}
 {% block title %}Lokalizacje źródeł{% endblock %}
 {% block content %}
-{% set tone = {'NOT_CONFIGURED': 'neutral', 'DISABLED': 'neutral', 'READY_TO_TEST': 'info', 'CONNECTED': 'ok', 'ERROR': 'danger', 'NO_PERMISSION': 'danger'} %}
+{% set tone = {'NOT_CONFIGURED': 'neutral', 'DISABLED': 'neutral', 'READY_TO_TEST': 'info', 'CREDENTIALS_OK': 'ok', 'ERROR': 'danger', 'NO_PERMISSION': 'danger'} %}
 {{ page_head('Lokalizacje źródeł', (('Administracja', '/admin'), ('Lokalizacje źródeł', '')), 'Skąd aplikacja może czytać skoroszyty: tylko z zatwierdzonych folderów i z SharePoint przez Microsoft Graph. Wyłącznie odczyt — pliki nigdy nie są zmieniane.') }}
 {% if message %}<div class="banner info" role="status">{{ icon('check') }}<div><strong>{{ message }}</strong></div></div>{% endif %}
 {% if error %}<div class="banner danger" role="alert">{{ icon('alert') }}<div><strong>{{ error }}</strong></div></div>{% endif %}
@@ -41,7 +41,7 @@
     </form>
     <form class="card-body actions" method="post" action="/admin/source-locations/graph/test"><input type="hidden" name="csrf" value="{{ csrf }}">
       <button class="btn" type="submit" {% if graph_state.code in ('NOT_CONFIGURED', 'DISABLED') %}disabled title="Najpierw skonfiguruj i włącz integrację"{% endif %}>{{ icon('refresh') }} Testuj połączenie</button>
-      <span class="faint">Pobiera tylko token aplikacji — nie odczytuje danych firmowych.</span></form>
+      <span class="faint">Sprawdza tylko poświadczenia (token aplikacji) — to nie jest dowód dostępu do witryn i plików; dostęp weryfikuje się osobno na stronie każdego źródła SharePoint.</span></form>
   </section>
 </div>
 {% endblock %}
