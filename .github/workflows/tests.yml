@@ -56,3 +56,7 @@ jobs:
         run: |
           python -m project_flow.demo_scheduler --report docs/examples/DEMO-D-harmonogram.md
           git diff --exit-code -- docs/examples/DEMO-D-harmonogram.md
+      - name: Sprint 08 DEMO-E pilot (LOCAL, in-process simulators, negative scenarios) is reproducible
+        run: |
+          python -m project_flow.demo_e --report docs/examples/DEMO-E-pilot.md
+          git diff --exit-code -- docs/examples/DEMO-E-pilot.md
