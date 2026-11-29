@@ -46,6 +46,12 @@ Scenariusz wieloźródłowy Sprint 05 (DEMO-D: projekt, użytkownicy i role, har
 .\.venv\Scripts\python.exe -m project_flow.demo_d --report docs/examples/DEMO-D-scenariusz.md
 ```
 
+Scenariusz end-to-end Sprintu 06/07 (DEMO-D: reguła → sprawa potwierdzenia → odbiór w aplikacji → gotowość → zagrożenie montażu → asystent z dowodami → zapytanie klienta → szkic → zatwierdzenie → unieważnienie → ponowna akceptacja; nic nie jest wysyłane):
+
+```powershell
+.\.venv\Scripts\python.exe -m project_flow.demo_e2e --report docs/examples/DEMO-D-end-to-end.md
+```
+
 ## Aplikacja WWW (P04, lokalnie)
 Tryb demonstracyjny (nowa, osobna baza syntetyczna DEMO-C + DEMO-A + DEMO-D w `runtime\demo\session-*`; istniejące bazy nie są nadpisywane):
 

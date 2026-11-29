@@ -121,7 +121,7 @@ def write(root: Path, spec: dict) -> None:
 
 
 def build(root: Path, ctl: sqlite3.Connection, data: sqlite3.Connection, people: dict[str, int] | None = None,
-          start: datetime = START) -> list[dict]:
+          start: datetime = START, stop_after: int | None = None) -> list[dict]:
     """Run the 16 steps. `people` maps existing user ids to roles (web demo); otherwise accounts are created."""
     clock = [start]
     marks = {'change_events': data.execute('SELECT coalesce(max(id), 0) FROM change_events').fetchone()[0],
@@ -226,6 +226,8 @@ def build(root: Path, ctl: sqlite3.Connection, data: sqlite3.Connection, people:
     user = {'id': manager, 'username': 'kierownik', 'system_role': 'USER', 'projects': {PROJECT: 'PROJECT_MANAGER'}}
     dash = web_data.dashboard(data, root, web_data.access_for(user, PROJECT, root), clock[0])
     step('Kierownik otwiera pulpit projektu', available=dash['available'], tasks=dash.get('task_total'))
+    if stop_after is not None and len(steps) >= stop_after:
+        return steps  # the end-to-end scenario (demo_e2e) continues from here
 
     # 11-13: changes become events, risks and internal notifications
     specs['docs']['rows'][0][2:4] = ['B', 'Zatwierdzony']
