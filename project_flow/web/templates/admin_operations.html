@@ -1,0 +1,21 @@
+{% extends 'base.html' %}{% from '_ui.html' import icon, page_head %}
+{% block title %}Operacje{% endblock %}
+{% block content %}
+{{ page_head('Operacje', (('Administracja', '/admin'), ('Operacje', '')), 'Tryb pracy, diagnostyka i kopie zapasowe. Odtwarzanie kopii wykonuje się przy zatrzymanej aplikacji.') }}
+{% if message %}<div class="banner info" role="status">{{ icon('check') }}<div><strong>{{ message }}</strong></div></div>{% endif %}
+{% if error %}<div class="banner danger" role="alert">{{ icon('alert') }}<div><strong>{{ error }}</strong></div></div>{% endif %}
+<div class="grid grid-2">
+  <section class="card"><div class="card-head"><h2>{{ icon('settings') }}Tryb pracy</h2><span class="badge {{ 'info' if mode == 'DEMO' else 'ok' if mode == 'LOCAL' else 'warn' }}" id="ops-mode">{{ mode }}</span></div>
+    <div class="card-body"><p>{% if mode == 'DEMO' %}Sesja demonstracyjna na danych syntetycznych — nic nie jest trwałe; kopie zapasowe są niedostępne.{% else %}Katalog danych: <code>{{ home }}</code> (konfiguracja, bazy, pliki źródłowe, kopie, dzienniki).{% endif %}</p>
+      <p class="faint">Aplikacja nasłuchuje wyłącznie na 127.0.0.1. Tryb PRODUCTION jest zablokowany do czasu audytu bezpieczeństwa i zgody IT.</p></div></section>
+  <section class="card"><div class="card-head"><h2>{{ icon('database') }}Kopie zapasowe</h2></div>
+    <div class="card-body">
+      {% if mode != 'DEMO' %}<form method="post" action="/admin/operations/backup"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn btn-primary" type="submit">Utwórz kopię zapasową teraz</button></form>{% else %}<p class="faint">Niedostępne w trybie demonstracyjnym.</p>{% endif %}
+      {% if backups %}<div class="table-wrap"><table class="table"><thead><tr><th>Plik</th><th>Utworzono (UTC)</th><th>Rozmiar</th></tr></thead>
+      <tbody>{% for b in backups %}<tr><td><code>{{ b.name }}</code></td><td>{{ b.created }}</td><td>{{ (b.size / 1024)|round(1) }} KB</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+      <p class="faint">Kopia obejmuje obie bazy (spójny moment), konfigurację i folder projects/. Nie zawiera sekretów — klucze API i sekret Graph muszą być w Menedżerze poświadczeń na komputerze docelowym. Odtwarzanie (aplikacja zatrzymana): <code>python -m project_flow.ops restore &lt;plik.zip&gt;</code>; po odtworzeniu wszystkie sesje są unieważniane.</p></div></section>
+  {% if diag %}<section class="card span-2"><div class="card-head"><h2>{{ icon('shield') }}Diagnostyka</h2><span class="badge {{ 'ok' if diag.ok else 'danger' }}" id="ops-diag">{{ 'w porządku' if diag.ok else 'wymaga uwagi' }}</span></div>
+    <div class="table-wrap"><table class="table"><thead><tr><th>Kontrola</th><th>Wynik</th><th>Szczegóły</th></tr></thead>
+    <tbody>{% for c in diag.checks %}<tr><td>{{ c.name }}</td><td><span class="badge {{ 'ok' if c.status == 'OK' else 'warn' if c.status == 'WARN' else 'danger' }}">{{ c.status }}</span></td><td class="faint">{{ c.detail }}</td></tr>{% endfor %}</tbody></table></div></section>{% endif %}
+</div>
+{% endblock %}

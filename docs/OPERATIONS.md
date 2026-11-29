@@ -1,0 +1,58 @@
+# ProjectFlow Operations (Sprint 08 / ETAP F)
+
+Moduł `project_flow/ops.py`, widoki `web/ops_views.py`, launcher `start_local.ps1`.
+
+## Tryby pracy
+| Tryb | Uruchomienie | Dane | Uwagi |
+|---|---|---|---|
+| DEMO | `start_demo.ps1` (`--demo`) | nowa sesja syntetyczna przy każdym starcie | zegar zamrożony, jednorazowe hasła, kopie niedostępne |
+| LOCAL | `start_local.ps1` (`--local`) | trwałe: `%LOCALAPPDATA%\ProjectFlowAI` (albo `PROJECTFLOW_HOME`, `--home`) | wyłącznie 127.0.0.1 |
+| TEST | `python -m project_flow.web --test-mode` | trwałe, osobny katalog (`…\ProjectFlowAI\test`) | oznaczony w UI |
+| PRODUCTION | — | — | **zablokowany** do czasu odrębnego audytu bezpieczeństwa i zgody IT |
+
+## Katalog danych
+`config.json` (ustawienia bez sekretów), `data/data.sqlite` (dane biznesowe), `data/control.sqlite` (użytkownicy, projekty, konfiguracja, audyt), `projects/` (pliki źródłowe aplikacji i kopie przesłanych plików — korzeń rejestru), `backups/`, `logs/projectflow.log` (rotacja), `app.lock` (działająca instancja).
+
+## Konfiguracja (`config.json`)
+`mode` (LOCAL/TEST), `host` (tylko 127.0.0.1/localhost/::1), `port` (1024–65535), `scheduler_thread` (pętla harmonogramu w tle — domyślnie **wyłączona**; zadania i tak są domyślnie wyłączone, a kill switch włączony), `auto_backup_hours` (24; 0 = brak), `backup_keep` (10), `retention_days_logs` (365), `log_max_bytes`, `log_backups`. Walidacja odrzuca klucze wyglądające na sekrety, adresy inne niż pętla zwrotna i tryb PRODUCTION. Zmiany wymagają ponownego uruchomienia.
+
+## Sekwencja startu (LOCAL/TEST)
+1. Dokończenie przerwanego odtwarzania (dziennik `restore.journal.json`) — zanim cokolwiek otworzy bazy.
+2. Utworzenie katalogu i domyślnej konfiguracji; walidacja.
+3. Kontrola zgodności schematów: baza nowsza niż kod → start wstrzymany; starsza → **kopia PRE_MIGRATION**, potem migracje.
+4. Blokada `app.lock` (druga instancja na tym samym katalogu jest odrzucana; martwy PID nie blokuje).
+5. Kopia automatyczna, gdy najnowsza jest starsza niż `auto_backup_hours`; retencja dzienników operacyjnych.
+6. Gdy nie ma aktywnego administratora — **kreator pierwszego uruchomienia**: jednorazowy kod w konsoli, organizacja, login, hasło (min. 12 znaków, dwukrotnie). Utworzenie konta jest atomowe (jedna transakcja — równoczesne próby nie utworzą dwóch administratorów); 5 błędnych kodów blokuje kreator do restartu; po utworzeniu kreator jest zamknięty na stałe. Każda strona do tego czasu prowadzi do `/setup`.
+
+## Kopie zapasowe
+- Ręcznie: „Operacje → Utwórz kopię zapasową teraz” (administrator, CSRF, audyt) albo `python -m project_flow.ops backup`.
+- Zawartość: obie bazy, konfiguracja, `projects/`, `manifest.json` (SHA-256 każdego pliku, wersje schematów, wersja aplikacji, powód). Plik `pf-backup-<UTC>-<powód>.zip`, zapis do `.part` i zmiana nazwy dopiero po ukończeniu.
+- **Spójność obu baz:** osobne połączenia trzymają blokadę zapisu na obu bazach jednocześnie (zapisy czekają, odczyty trwają), a kopia czyta przez inne połączenia API kopii SQLite — para baz pochodzi z jednego momentu. (API kopii nie może czytać przez połączenie, które samo trzyma transakcję zapisu — `SQLITE_LOCKED`.)
+- **Bez sekretów:** klucze API i sekret klienta Graph nie są w bazach ani w konfiguracji (konfiguracja z kluczem wyglądającym na sekret blokuje kopię). Na komputerze docelowym muszą być w Menedżerze poświadczeń Windows / zmiennych procesu. Źródła sieciowe i SharePoint nie są kopiowane (tylko odczyt, poza aplikacją).
+- Retencja kopii: `backup_keep` najnowszych; kopie PRE_RESTORE nie są usuwane automatycznie.
+
+## Odtwarzanie (aplikacja zatrzymana)
+```powershell
+.venv\Scripts\python.exe -m project_flow.ops verify C:\ścieżka\pf-backup-....zip
+```
+```powershell
+.venv\Scripts\python.exe -m project_flow.ops restore C:\ścieżka\pf-backup-....zip
+```
+1. Odmowa, gdy aplikacja działa (`app.lock` z żywym PID).
+2. Weryfikacja archiwum: dozwolone ścieżki (bez `..`, ścieżek bezwzględnych i spoza `data/`, `projects/`, `config.json`), SHA-256 każdego pliku, format, schemat nie nowszy niż kod.
+3. Rozpakowanie do katalogu tymczasowego, ponowna weryfikacja skrótów, `PRAGMA integrity_check` obu baz.
+4. Kopia PRE_RESTORE bieżącego stanu.
+5. Zamiana `data/`, `projects/`, `config.json` pod dziennikiem (poprzednia zawartość trafia do `pre-restore-<UTC>/`).
+6. Unieważnienie wszystkich sesji, wpis audytu `BACKUP_RESTORED`.
+
+**Przerwanie** (awaria zasilania, zamknięcie okna) w trakcie zamiany: przy następnym starcie lub `python -m project_flow.ops restore --recover` dziennik jest dokańczany z zweryfikowanego katalogu tymczasowego (roll-forward) — wynik to w całości stan z kopii, nigdy mieszanka. Diagnostyka pokazuje przerwane odtwarzanie jako błąd.
+
+## Retencja i dzienniki
+- Dzienniki operacyjne starsze niż `retention_days_logs`: rejestr wywołań AI, rozliczone rezerwacje, przebiegi zadań i ich raporty. **Nigdy:** historia biznesowa (snapshoty, zdarzenia, decyzje) ani dziennik audytu. Historia asystenta i treść poczty mają własne retencje.
+- Dziennik aplikacji z rotacją (`RotatingFileHandler`): start, kopie, odtwarzanie, retencja — bez treści wiadomości i sekretów.
+
+## Diagnostyka
+„Operacje” i `python -m project_flow.ops diagnose`: konfiguracja, wersje i integralność (`quick_check`) obu baz, wolne miejsce, wiek najnowszej kopii, przerwane odtwarzanie, rozmiar dziennika.
+
+## Ograniczenia
+Kopia automatyczna przy starcie (brak usługi Windows działającej w tle — kopia ręczna lub zaplanowany restart); odtwarzanie tylko z wiersza poleceń przy zatrzymanej aplikacji; brak szyfrowania archiwum (katalog danych i kopie należy trzymać na zaszyfrowanym dysku z kontrolą dostępu — wymaganie dla IT).
