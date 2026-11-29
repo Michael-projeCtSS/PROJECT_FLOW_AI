@@ -296,7 +296,39 @@ INSERT INTO consolidated_state_marks SELECT project_id, 'Readiness', task_id, js
 DROP TABLE consolidated_marks;
 """ + _append_only('app_decisions')
 
-MIGRATIONS: tuple[str, ...] = (SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7)
+# v8 (Sprint 07 / P05-03, P05-05): application decisions bound to a handoff activation cycle (B -> C -> B never
+# restores an earlier decision), the source task, a rejection reason and the re-handover decision (REOPENED).
+SCHEMA_V8 = """
+DROP TRIGGER app_decisions_no_update;
+DROP TRIGGER app_decisions_no_delete;
+CREATE TABLE app_decisions_v8 (
+  id INTEGER PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(project_id),
+  handoff_id TEXT NOT NULL,
+  cycle INTEGER NOT NULL CHECK (cycle >= 0),
+  source_task_id TEXT NOT NULL,
+  doc_id TEXT NOT NULL,
+  revision TEXT NOT NULL,
+  from_department TEXT NOT NULL,
+  to_department TEXT NOT NULL,
+  decision TEXT NOT NULL CHECK (decision IN ('ACCEPTED', 'REJECTED', 'REOPENED')),
+  reason TEXT NOT NULL DEFAULT '',
+  decided_at TEXT NOT NULL,
+  decided_by TEXT NOT NULL,
+  case_key TEXT NOT NULL,
+  recorded_at TEXT NOT NULL,
+  UNIQUE (case_key, decision)
+) STRICT;
+INSERT INTO app_decisions_v8 (id, project_id, handoff_id, cycle, source_task_id, doc_id, revision, from_department, to_department,
+  decision, reason, decided_at, decided_by, case_key, recorded_at)
+  SELECT id, project_id, handoff_id, 0, '', doc_id, revision, from_department, to_department, decision, '', decided_at, decided_by,
+         case_key, recorded_at FROM app_decisions;
+DROP TABLE app_decisions;
+ALTER TABLE app_decisions_v8 RENAME TO app_decisions;
+""" + _append_only('app_decisions')
+
+MIGRATIONS: tuple[str, ...] = (SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8)
+HANDOFF_BINDING = ('source_task_id', 'doc_id', 'revision', 'from_department', 'to_department')
 CONSOLIDATED_KINDS = ('Readiness', 'HandoffState')
 CONSOLIDATED_EVENTS = frozenset({'TASK_READINESS_CHANGED', 'HANDOFF_READY', 'HANDOFF_ACCEPTED', 'HANDOFF_REJECTED',
                                  'HANDOFF_REACCEPTANCE_REQUIRED', 'HANDOFF_WITHDRAWN'})
@@ -428,7 +460,7 @@ def ingest_project(conn: sqlite3.Connection, root: Path, project_id: str, as_of:
             _ensure_project(conn, project_id)
             if snapshot:
                 info = _record_snapshot(conn, snapshot, as_of, stamp, project.get('workflow'),
-                                        consolidated=bool(project.get('extra_sources')) or has_app_decisions(conn, project_id))
+                                        consolidated=is_consolidated(conn, project_id, project))
             else:
                 _record_failure(conn, project_id, project['workbook'], error, as_of, stamp, project.get('workflow'))
                 info = {'outcome': 'FAILED', 'snapshot_id': None, 'activated': False, 'recovered': False}
@@ -849,25 +881,39 @@ def has_app_decisions(conn: sqlite3.Connection, project_id: str) -> bool:
 
 
 def app_decisions(conn: sqlite3.Connection, project_id: str, moment: str | None = None) -> list[dict]:
-    keys = ('handoff_id', 'doc_id', 'revision', 'from_department', 'to_department', 'decision', 'decided_at', 'decided_by', 'case_key')
+    keys = ('handoff_id', 'cycle', 'source_task_id', 'doc_id', 'revision', 'from_department', 'to_department', 'decision', 'reason',
+            'decided_at', 'decided_by', 'case_key')
     return [dict(zip(keys, r)) for r in conn.execute(
         f'SELECT {", ".join(keys)} FROM app_decisions WHERE project_id = ? AND recorded_at <= ? ORDER BY id',
         (project_id, moment or '9999'))]
 
 
 def record_app_decision(conn: sqlite3.Connection, project_id: str, decision: dict, now: datetime) -> bool:
-    """Idempotent (unique case key): a handoff decision taken in the application. Source workbooks stay untouched."""
+    """Idempotent (case key + decision): a handoff decision taken in the application. Workbooks stay untouched."""
     try:
         with transaction(conn):
             _ensure_project(conn, project_id)
-            return conn.execute('INSERT INTO app_decisions (project_id, handoff_id, doc_id, revision, from_department, to_department, '
-                                'decision, decided_at, decided_by, case_key, recorded_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) '
-                                'ON CONFLICT (case_key) DO NOTHING',
-                                (project_id, decision['handoff_id'], decision['doc_id'], decision['revision'], decision['from_department'],
-                                 decision['to_department'], decision['decision'], decision['decided_at'], decision['decided_by'],
+            return conn.execute('INSERT INTO app_decisions (project_id, handoff_id, cycle, source_task_id, doc_id, revision, from_department, '
+                                'to_department, decision, reason, decided_at, decided_by, case_key, recorded_at) '
+                                'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (case_key, decision) DO NOTHING',
+                                (project_id, decision['handoff_id'], int(decision['cycle']), decision.get('source_task_id', ''),
+                                 decision['doc_id'], decision['revision'], decision['from_department'], decision['to_department'],
+                                 decision['decision'], decision.get('reason', ''), decision['decided_at'], decision['decided_by'],
                                  decision['case_key'], utc_stamp(now))).rowcount == 1
     except Exception as exc:
         raise StoreError('STORE_WRITE_FAILED') from exc
+
+
+def handoff_cycles(conn: sqlite3.Connection, project_id: str) -> dict[str, int]:
+    """Current activation cycle per handoff (maintained by record_consolidated)."""
+    return {k: int(json.loads(f).get('cycle', 0)) for k, f in conn.execute(
+        "SELECT entity_key, fields_json FROM consolidated_state_marks WHERE project_id = ? AND entity_kind = 'HandoffState'", (project_id,))}
+
+
+def is_consolidated(conn: sqlite3.Connection, project_id: str, entry: dict | None = None) -> bool:
+    """Readiness and handoff states of this project come from the consolidated model (several sources, application
+    decisions or handoffs managed in the application)."""
+    return bool((entry or {}).get('extra_sources')) or has_app_decisions(conn, project_id) or has_consolidated_marks(conn, project_id)
 
 
 def has_consolidated_marks(conn: sqlite3.Connection, project_id: str) -> bool:
@@ -884,7 +930,17 @@ def record_consolidated(conn: sqlite3.Connection, project_id: str, current: Stat
         with transaction(conn):
             prev = {(k, e): json.loads(f) for k, e, f in conn.execute(
                 'SELECT entity_kind, entity_key, fields_json FROM consolidated_state_marks WHERE project_id = ?', (project_id,))}
-            new = {k: v for k, v in current.items() if k[0] in CONSOLIDATED_KINDS}
+            new = {}
+            for k, v in current.items():
+                if k[0] == 'Readiness':
+                    new[k] = v
+                elif k[0] == 'HandoffState':  # activation cycle: +1 on every entry into READY or change of the binding
+                    p = prev.get(k)
+                    cycle = int(p.get('cycle', 0)) if p else 0
+                    if v.get('status') == 'READY' and (p is None or p.get('status') != 'READY'
+                                                       or any(p.get(f, '') != v.get(f, '') for f in HANDOFF_BINDING)):
+                        cycle += 1
+                    new[k] = {**v, 'cycle': str(cycle)}
             anchor = conn.execute('SELECT max(id) FROM snapshot_activations WHERE project_id = ?', (project_id,)).fetchone()[0]
             events = [e for e in detect(prev, new) if e.event_type in CONSOLIDATED_EVENTS] if prev else []
             conn.execute('DELETE FROM consolidated_state_marks WHERE project_id = ?', (project_id,))

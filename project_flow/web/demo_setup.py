@@ -7,7 +7,7 @@ import shutil
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from .. import control, demo, demo_d
+from .. import control, demo, demo_d, maintenance
 from ..store import connect, ingest_project
 from . import auth
 
@@ -52,6 +52,12 @@ def prepare_demo(base: Path, password: str | None = None, include_demo_d: bool =
         try:
             demo_d.build(root, aconn, dconn, {ids[u]: role for u, role in DEMO_D_ROLES.items()},
                          start=demo.REPORT_NOW - timedelta(hours=4))
+        finally:
+            dconn.close()
+    if include_demo_d:
+        dconn = connect(workdir / 'demo.sqlite')
+        try:
+            maintenance.run_once(aconn, dconn, demo.REPORT_NOW)  # handoff confirmation cases of the demo projects
         finally:
             dconn.close()
     aconn.close()

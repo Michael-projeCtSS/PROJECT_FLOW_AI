@@ -72,3 +72,8 @@ Use parameterized SQL, migrations and explicit transaction. Store checks even if
 - `model.project_state()` jest jedynym źródłem stanu projektu dla GUI, raportów, eksportów, API, kart urządzeń, routingu, symulatora i przyszłego asystenta (kompletność, pochodzenie, konflikty, użyte snapshoty). `model.source_status()` jest jedyną definicją aktualności źródła (`reports.source_status` to alias).
 - Administracja (`control._tx(conn, actor)`): uprawnienie administratora i reguła ostatniego aktywnego administratora sprawdzane wewnątrz transakcji zapisu (`BEGIN IMMEDIATE`); zmiana roli systemowej kończy sesje użytkownika.
 - Symulator reguł: edycja reguł — ADMIN; symulacja na danych projektu — rola kierownika w tym projekcie; zdarzenie syntetyczne — bez odczytu danych projektu.
+
+## Zatwierdzenia (P05 / P05.1) — `project_flow/approvals.py`, `acl.py`, `maintenance.py`
+- Sprawy w bazie kontrolnej (v6–v7): niezmienne wersje, historia decyzji tylko do dopisywania, przejścia stanów z jawnej tabeli, powiązanie zatwierdzenia z wersją, odbiorcami, wartościami i źródłami dowodów, konfiguracją, mapowaniem, konfliktami, cyklem przekazania i polityką.
+- Skutek biznesowy (potwierdzenie/odrzucenie przekazania) jest zapisywany w bazie danych (`app_decisions`, v8) przez dwuetapowy protokół z odzyskiwaniem i nakładany w `model.project_state` tylko dla bieżącego cyklu aktywacji przekazania.
+- `acl.py` — wspólne reguły widoczności (zatwierdzenia, przyszły asystent i centrum korespondencji). `maintenance.run_once()` — utrzymanie spraw i odzyskiwanie; uruchamiane przez akcje POST danego projektu i (w przyszłości) scheduler, nigdy przez GET.

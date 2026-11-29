@@ -181,7 +181,7 @@ def test_handoff_confirmed_in_app_updates_readiness_without_touching_the_workboo
     before = (ws['root'] / demo.SOURCE).read_bytes()
     entry = approvals.project_entry(ctl, 'DEMO-C')
     created = approvals.sync_handoffs(ctl, data, entry, NOW)
-    assert len(created) == 2 and approvals.sync_handoffs(ctl, data, entry, NOW) == created  # idempotent
+    assert len(created) == 2 and approvals.sync_handoffs(ctl, data, entry, NOW) == []  # idempotent: nothing new (P05.1)
     cases = {approvals.details(ctl, k)['approver_roles'][0]: k for k in created}
     h01 = cases['AUTOMATION_ENGINEERING']
     v, h, _ = head(ctl, h01)
@@ -197,7 +197,7 @@ def test_handoff_confirmed_in_app_updates_readiness_without_touching_the_workboo
     events = data.execute("SELECT event_type, entity_key FROM change_events WHERE project_id = 'DEMO-C' AND created_at = ?",
                           (store.utc_stamp(NOW),)).fetchall()
     assert sorted(events) == [('HANDOFF_ACCEPTED', 'H-01'), ('TASK_READINESS_CHANGED', 'C-AU-01')]
-    approvals.apply_handoff_decisions(ctl, data, NOW)  # repeated bridge: no duplicates
+    approvals.recover_effects(ctl, data, NOW)  # repeated recovery: no duplicates
     assert data.execute('SELECT count(*) FROM app_decisions').fetchone()[0] == 1
 
 
@@ -211,7 +211,8 @@ def test_new_revision_requires_new_confirmation(ws):
     change_document(ws, 'D', when=NOW + timedelta(minutes=10))
     later = NOW + timedelta(minutes=15)
     connect.detect_consolidated(data, entry, later)
-    assert approvals.revalidate(ctl, data, later)['invalidated'] >= 1 and head(ctl, h01)[2] == 'INVALIDATED'
+    approvals.revalidate(ctl, data, later)
+    assert head(ctl, h01)[2] == 'APPROVED'  # P05-05: the rev. C receipt stays a historical fact
     ps = connect.project_state(data, entry, store.utc_stamp(later))
     assert ps['state'][('HandoffState', 'H-01')]['status'] == 'READY'  # the rev. C confirmation does not cover rev. D
     fresh = approvals.sync_handoffs(ctl, data, entry, later)
@@ -224,8 +225,14 @@ def test_new_revision_requires_new_confirmation(ws):
 # --- B4: web centre, isolation --------------------------------------------------------------------------------
 
 def test_approval_centre_shows_my_cases_and_records_decisions(ws):
+    from project_flow import maintenance
+    ctl, data = dbs(ws)
+    assert ctl.execute('SELECT count(*) FROM approval_cases').fetchone()[0] == 0
     automatyk = make_client(ws)
     login(automatyk, 'automatyk')
+    automatyk.get('/approvals?tab=mine')
+    assert ctl.execute('SELECT count(*) FROM approval_cases').fetchone()[0] == 0  # P05-07: GET runs no maintenance
+    maintenance.run_once(ctl, data, NOW, {'DEMO-C'})
     page = automatyk.get('/approvals?tab=mine')
     assert page.status_code == 200 and 'Potwierdź odbiór' in page.text
     key = re.search(r'/approvals/(AC-\d+)', page.text).group(1)

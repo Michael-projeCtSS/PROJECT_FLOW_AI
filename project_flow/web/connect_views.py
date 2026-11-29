@@ -12,7 +12,7 @@ from urllib.parse import quote
 from fastapi import Request
 from fastapi.responses import RedirectResponse
 
-from .. import connect, control, reports, store
+from .. import connect, control, maintenance, reports, store
 from ..core import MAX_FILE
 from . import auth, data
 
@@ -141,6 +141,7 @@ def install(app, cfg, dbs, user_of, render, read_form, one, admin_of) -> None:
                 raise connect.ConnectError(f'{src["name"]}: brak ścieżki monitorowanej lub zatwierdzonego mapowania — użyj kreatora importu.')
             result = connect.ingest(dconn, cfg.root, src, today, now, workflow_of(src['project_id']), entry_of(src['project_id']))
             outcome, code = result['outcome'], result.get('error_code')
+        maintenance.run_once(aconn, dconn, now, {src['project_id']})  # handoff cases etc. of THIS project only
         control.audit(aconn, actor, 'SOURCE_REFRESHED', project_id=src['project_id'], target=src['source_id'],
                       new={'outcome': outcome, 'error_code': code})
         return f'{src["name"]}: {outcome}' + (f' ({code})' if code else '')
@@ -346,6 +347,7 @@ def install(app, cfg, dbs, user_of, render, read_form, one, admin_of) -> None:
                                         workflow_of(src['project_id']), entry_of(src['project_id']), cfg.security_clock())
             except connect.ConnectError as exc:
                 return preview_step(request, dconn, aconn, src, raw, state, error=str(exc))
+            maintenance.run_once(aconn, dconn, now, {src['project_id']})
             return source_page(request, dconn, aconn, src['source_id'],
                                message=f'Zaimportowano: {result["outcome"]} (snapshot {result["snapshot_id"]}).')
         raise connect.ConnectError('Nieznany krok kreatora.')

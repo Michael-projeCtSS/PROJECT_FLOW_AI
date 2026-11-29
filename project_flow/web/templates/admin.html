@@ -1,6 +1,7 @@
 {% extends 'base.html' %}{% from '_ui.html' import icon, badge, empty, page_head, kpi %}
 {% block title %}Diagnostyka{% endblock %}
 {% block content %}
+<form class="actions" method="post" action="/admin/maintenance"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn" type="submit">{{ icon('clock', 'i-sm') }}Uruchom utrzymanie spraw i odzyskiwanie</button><span class="faint">przekazania do potwierdzenia, wygasanie, unieważnianie, skutki decyzji, przerwane importy</span></form>
 {% call page_head('Diagnostyka systemu', (('Administracja', ''), ('Diagnostyka', '')), org.name ~ ' · stan projektów, kont, źródeł danych i usług. Administrator techniczny nie widzi treści projektów.') %}
   <a class="btn" href="/admin/audit">{{ icon('clock', 'i-sm') }}Historia operacji</a>
   <a class="btn btn-primary" href="/admin/projects/new">{{ icon('folder', 'i-sm') }}Nowy projekt</a>
