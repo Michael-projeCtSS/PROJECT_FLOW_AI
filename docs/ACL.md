@@ -40,6 +40,8 @@ Karty łączą rekordy wyłącznie relacjami skonfigurowanymi przez administrato
 
 Ukryte pozostają m.in. numery seryjne, ilości, terminy dostaw i powiązania z zadaniami.
 
+**A06:** relacja może łączyć wyłącznie pola z listy współdzielonej swojego rodzaju rekordu (walidacja w `connect.add_relation`). Pole złączenia nie jest już dopuszczane automatycznie. Rekordy rodzajów bez listy (np. przekazania, zależności) innego działu nie są pokazywane, nawet ich identyfikator. Wyjątek relacji dotyczy wyłącznie kart. Asystent, wyszukiwanie i raporty działu stosują regułę rekordową (`tests/test_card_relation_fields.py`).
+
 Każdy rekord karty ma proweniencję (źródło). Jeśli model skonsolidowany używa dla tego klucza rekordu z innego źródła o wyższym priorytecie, karta pokazuje to wprost („konflikt źródeł: w modelu obowiązuje rekord ze źródła …”).
 
 **Decyzja PO (otwarta):** lista pól współdzielonych jest wartością domyślną pilotażu. Product Owner potwierdza ją per dział albo zmienia — zmiana jest jedną stałą w `acl.py` i testem w `tests/test_device_cards_acl.py`.

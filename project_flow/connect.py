@@ -800,6 +800,10 @@ def add_relation(conn_ctl, actor: dict, project_id: str, form: dict) -> int:
         mapped = {c['field'] for c in (src['config'].get('columns') or {}).values()}
         if field not in mapped:
             raise ConnectError(f'Pole „{field}” nie występuje w zatwierdzonym mapowaniu źródła {src["name"]}.')
+        kind = KIND_BY_TYPE[src['type']]
+        if not acl.relation_field_allowed(kind, field):  # A06: device cards show the join field to other departments
+            allowed = ', '.join(acl.RELATION_FIELDS.get(kind, ())) or 'brak — ten rodzaj rekordu nie jest współdzielony'
+            raise ConnectError(f'Relacja może łączyć tylko pola współdzielone rodzaju {kind} ({allowed}); „{field}” nim nie jest.')
         ends += [src['source_id'], field]
     if ends[0] == ends[2]:
         raise ConnectError('Relacja musi łączyć dwa różne źródła.')

@@ -355,7 +355,9 @@ def validate(answer: Answer, ctx: Context) -> Answer:
         raise ValueError('ANSWER_FORMAT_INVALID')
     if any(not isinstance(e, str) or e not in ctx.evidence for e in answer.evidence_ids):
         raise ValueError('EVIDENCE_NOT_IN_CONTEXT')
-    known = {k for (_, k) in ctx.state} | {ctx.project_id}
+    # authorised records and the values of their fields (e.g. the device tag an own I/O signal refers to): quoting data
+    # the user may see is not an unknown record (A06 consistency check: the I/O answer was rejected with HTTP 500)
+    known = {k for (_, k) in ctx.state} | {ctx.project_id} | {v for f in ctx.state.values() for v in f.values() if isinstance(v, str)}
     for line in answer.lines:
         cited = EVIDENCE_REF.findall(line)
         if any(c not in ctx.evidence for c in cited):

@@ -125,9 +125,18 @@ RELATION_FIELDS = {
 }
 
 
-def relation_fields(kind: str, fields: dict, join_field: str) -> dict:
-    allowed = set(RELATION_FIELDS.get(kind, ())) | {join_field}
+def relation_fields(kind: str, fields: dict, join_field: str) -> dict | None:
+    """Shared view of another department's record: only the explicit list of its kind (A06 — the join field no longer
+    joins automatically; relations are configured on listed fields only). None = a kind without a list: not shown."""
+    if kind not in RELATION_FIELDS:
+        return None
+    allowed = set(RELATION_FIELDS[kind])
     return {f: v for f, v in fields.items() if f in allowed}
+
+
+def relation_field_allowed(kind: str, field: str) -> bool:
+    """A06: a relation may only join on a field that is on the shared list of its record kind."""
+    return field in RELATION_FIELDS.get(kind, ())
 
 
 def project_cards(cards: list[dict], state: dict, scope: Scope | None) -> list[dict]:
@@ -144,7 +153,10 @@ def project_cards(cards: list[dict], state: dict, scope: Scope | None) -> list[d
             m = dict(card['meta'][sid])
             own = visible_record(state, m['kind'], m['record_key'], fields, scope, tasks)
             own_any |= own
-            records[sid] = redact(m['kind'], fields, tasks) if own else relation_fields(m['kind'], fields, m['join_field'])
+            shown = redact(m['kind'], fields, tasks) if own else relation_fields(m['kind'], fields, m['join_field'])
+            if shown is None:
+                continue  # A06: another department's record of a kind without a shared list
+            records[sid] = shown
             meta[sid] = {**m, 'shared': not own}
         links = {}
         for name, link in card['links'].items():
@@ -154,6 +166,8 @@ def project_cards(cards: list[dict], state: dict, scope: Scope | None) -> list[d
                 own = visible_record(state, link['kind'], key, fields, scope, tasks)
                 own_any |= own
                 shown = redact(link['kind'], fields, tasks) if own else relation_fields(link['kind'], fields, link['field'])
+                if shown is None:
+                    continue  # A06: not even its identifier
                 matches.append({'key': key, **shown})
                 link_meta[key] = {**link['meta'].get(key, {}), 'shared': not own}
             links[name] = {**link, 'matches': matches, 'meta': link_meta}
