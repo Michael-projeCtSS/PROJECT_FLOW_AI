@@ -11,6 +11,8 @@
       <div class="field"><label for="m-mailbox">Skrzynka projektu (UPN lub GUID)</label><input class="input" id="m-mailbox" name="mailbox" value="{{ s.mailbox }}" maxlength="254" placeholder="projekt@firma.example"></div>
       <div class="field"><label for="m-enabled">Synchronizacja</label><select class="input" id="m-enabled" name="enabled"><option value="0" {% if not s.enabled %}selected{% endif %}>wyłączona (domyślnie)</option><option value="1" {% if s.enabled %}selected{% endif %}>włączona</option></select></div>
       <div class="field"><label for="m-ret">Retencja treści wiadomości (dni)</label><input class="input" id="m-ret" name="retention_days" type="number" min="1" max="3650" value="{{ s.retention_days }}"></div>
+      <div class="field"><label for="m-ingress">Zaufany serwer odbiorczy (authserv-id, Graph)</label><input class="input" id="m-ingress" name="trusted_authserv_id" maxlength="253" value="{{ s.trusted_authserv_id }}" placeholder="potwierdza IT">
+        <p class="faint">Oceniany jest wyłącznie nagłówek Authentication-Results wystawiony przez ten serwer. Puste pole: każda wiadomość z Graph pozostaje „niezweryfikowana” (kierownik może potwierdzić nadawcę innym kanałem).</p></div>
       <div class="actions"><button class="btn btn-primary" type="submit">Zapisz</button></div>
     </div></form>
   <section class="card"><div class="card-head"><h2>{{ icon('refresh') }}Stan synchronizacji</h2><span class="badge {{ 'ok' if s.last_outcome == 'OK' else 'danger' if s.last_outcome == 'FAILED' else 'neutral' }}" id="mail-sync-state">{{ s.last_outcome or 'nie uruchomiono' }}</span></div>

@@ -28,10 +28,14 @@ Uprawnienie aplikacji: wyłącznie **Mail.Read**, ograniczone przez administrato
 - Błąd (np. odmowa dostępu) zapisuje stan i kod błędu, a kursor zostaje bez zmian.
 - Wątki: według `conversationId`, z widocznością zależną od uprawnień.
 
-**Polityka zaufania nadawcy.** Sam adres From nigdy nie jest dowodem:
-- *uwierzytelniony* — DMARC pass oraz SPF lub DKIM pass dla domeny nadawcy;
-- *uwierzytelnienie nieudane* — DMARC/SPF/DKIM fail albo inna domena w `header.from`;
-- w pozostałych przypadkach *niezweryfikowany*.
+**Polityka zaufania nadawcy (audyt PF-003, fail-closed).** Sam adres From nigdy nie jest dowodem. Oceniany jest **wyłącznie** nagłówek `Authentication-Results` wystawiony przez skonfigurowany zaufany serwer odbiorczy, rozpoznawany po `authserv-id` (RFC 8601). Pozostałe nagłówki może dopisać nadawca, więc są pomijane. Każdy nagłówek jest analizowany osobno, nigdy nie są łączone.
+- *uwierzytelniony* — dokładnie jeden wynik zaufanego serwera z `dmarc=pass`, `header.from` obecnym i równym domenie nadawcy oraz SPF `pass` z wyrównanym `smtp.mailfrom` lub DKIM `pass` z wyrównanym `header.d`;
+- *uwierzytelnienie nieudane* — zaufany serwer podaje `dmarc=fail`, SPF i DKIM `fail` albo inną domenę w `header.from`;
+- w pozostałych przypadkach *niezweryfikowany*: brak `header.from`, brak domen, brak wyniku zaufanego serwera, kilka jego wyników, powtórzony SPF/DMARC, wynik niewyrównany albo brak skonfigurowanego serwera.
+
+Poczta syntetyczna (DEMO, testy, UAT) używa makiety zaufanego serwera `mx.example.com`. Dla Microsoft Graph pole „Zaufany serwer odbiorczy (authserv-id)” (`Administracja → Poczta`, migracja kontroli v19) jest domyślnie puste. Dopóki IT nie potwierdzi źródła wiarygodnych nagłówków w tenancie, każda wiadomość z Graph pozostaje *niezweryfikowana*.
+
+Podstawę decyzji zapisuje wiadomość (`trust_detail`) oraz sprawa CLIENT_REPLY (`operation.sender_trust`, `operation.sender_trust_basis`). Zapisywane jest podsumowanie wyników i domen, bez pełnych nagłówków. Testy: `tests/test_sender_trust.py`.
 
 Odpowiedź zewnętrzna (szkic CLIENT_REPLY) wymaga nadawcy autoryzowanego dla projektu **i** uwierzytelnionego albo ręcznie potwierdzonego. Potwierdzenie robi kierownik projektu, innym kanałem, z opisem; jest zapisywane w audycie. Nadawcy z nieudanym uwierzytelnieniem nie da się potwierdzić. Wiadomości syntetyczne mają symulowane wyniki uwierzytelnienia.
 

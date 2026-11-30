@@ -185,7 +185,9 @@ def test_uat_07_client_message_draft_and_approval(plant):
     from project_flow import control
     control.set_authorized_senders(conn, {'id': None, 'username': 'admin', 'system_role': 'ADMIN'}, PID, [uat_project.CLIENT])
     mailcenter.receive(conn, {'message_key': 'SYN-UAT-001', 'sender': uat_project.CLIENT, 'subject': f'[{PID}] status montażu', 'language': 'pl',
-                              'auth': 'mx.example.com; spf=pass dkim=pass dmarc=pass', 'body': 'Dzień dobry, proszę o status montażu linii L3.'},
+                              # complete result of the (mock) trusted receiving server — PF-003 refuses incomplete ones
+                              'auth': 'mx.example.com; spf=pass smtp.mailfrom=example.com; dkim=pass header.d=example.com; dmarc=pass header.from=example.com',
+                              'body': 'Dzień dobry, proszę o status montażu linii L3.'},
                        datetime.now(timezone.utc))  # delivered by the mail provider (no form by design)
     conn.close()
     pm = plant['users']['uat-kierownik']

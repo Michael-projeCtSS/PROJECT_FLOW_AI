@@ -450,7 +450,12 @@ CREATE TABLE source_operators (
   granted_by TEXT NOT NULL, granted_at TEXT NOT NULL, PRIMARY KEY (project_id, user_id)
 ) STRICT;
 """
-MIGRATIONS = (SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9, SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15, SCHEMA_V16, SCHEMA_V17, SCHEMA_V18)  # v1 = SCHEMA (created with IF NOT EXISTS, also covers pre-versioned P04 databases)
+# v19 (audit remediation PF-003): the authserv-id of the receiving server whose Authentication-Results are trusted for
+# Microsoft Graph mail (empty = none: every Graph message stays UNVERIFIED until IT attests the header source).
+SCHEMA_V19 = """
+ALTER TABLE mail_settings ADD COLUMN trusted_authserv_id TEXT NOT NULL DEFAULT '';
+"""
+MIGRATIONS = (SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9, SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15, SCHEMA_V16, SCHEMA_V17, SCHEMA_V18, SCHEMA_V19)  # v1 = SCHEMA (created with IF NOT EXISTS, also covers pre-versioned P04 databases)
 
 
 def connect(path: Path) -> sqlite3.Connection:

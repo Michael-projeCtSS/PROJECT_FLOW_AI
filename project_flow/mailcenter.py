@@ -38,7 +38,7 @@ SYNTHETIC_INBOX = (  # fictional senders on reserved example domains; no real pe
      'body': 'Dzień dobry, proszę o aktualny status projektu.'},
     {'message_key': 'SYN-002', 'auth': 'mx.example.com; spf=pass smtp.mailfrom=example.com; dkim=pass header.d=example.com; dmarc=pass header.from=example.com', 'sender': 'customer-c@example.com', 'subject': 'Project status update', 'language': 'en',
      'body': 'Hello, could you send the current project status?'},
-    {'message_key': 'SYN-003', 'auth': 'mx.example.com; spf=pass dkim=pass dmarc=pass header.from=example.org', 'sender': 'unknown@example.org', 'subject': '[DEMO-A] status', 'language': 'pl',
+    {'message_key': 'SYN-003', 'auth': 'mx.example.com; spf=pass smtp.mailfrom=example.org; dkim=pass header.d=example.org; dmarc=pass header.from=example.org', 'sender': 'unknown@example.org', 'subject': '[DEMO-A] status', 'language': 'pl',
      'body': 'Proszę o status projektu.'},
     {'message_key': 'SYN-004', 'auth': 'mx.example.com; spf=pass smtp.mailfrom=example.com; dkim=pass header.d=example.com; dmarc=pass header.from=example.com', 'sender': 'customer-a@example.com', 'subject': '[DEMO-A] [DEMO-C] dokumentacja', 'language': 'pl',
      'body': 'Proszę o listę dokumentacji obu projektów.'},
@@ -93,7 +93,8 @@ def receive(conn_ctl, message, now: datetime) -> bool:
     and sender trust. Returns False for a duplicate (redelivery)."""
     item = _item(message)
     project, assignment, candidates = assign_auto(conn_ctl, item.sender, item.subject)
-    level, detail = mail_providers.trust(item.sender, item.auth_results)
+    ingress = mail_providers.SYNTHETIC_INGRESS if item.provider == 'synthetic' else settings(conn_ctl)['trusted_authserv_id']
+    level, detail = mail_providers.trust(item.sender, item.auth_results, ingress)  # PF-003: only the trusted server's result
     received = item.received_at.replace('+00:00', 'Z') if item.received_at else store.utc_stamp(now)
     with control._tx(conn_ctl):
         if conn_ctl.execute('INSERT INTO mail_messages (message_key, sender, subject, body, language, received_at, synthetic, project_id, '
@@ -254,7 +255,8 @@ def draft(conn_data, conn_ctl, user: dict, key: str, now: datetime) -> str:
     case_key = copilot.create_client_reply_case(conn_ctl, conn_data, user, m['project_id'], m['language'], now, recipients=[m['sender']],
                                                 origin=f'mail:{key}', subject=f"Re: {m['subject']}",
                                                 config={'authorized_senders': sorted(authorised)},
-                                                mail={'mail': key, 'assignment_version': m['assignment_version']},
+                                                mail={'mail': key, 'assignment_version': m['assignment_version'],
+                                                      'sender_trust': m['trust'], 'sender_trust_basis': m['trust_detail']},  # PF-003
                                                 dedup_key=store.key('mail-reply', key, m['assignment_version'], attempt))
     with control._tx(conn_ctl):
         if conn_ctl.execute('UPDATE mail_messages SET case_key = ? WHERE message_key = ? AND assignment_version = ? AND project_id = ?',
@@ -269,7 +271,8 @@ def draft(conn_data, conn_ctl, user: dict, key: str, now: datetime) -> str:
 # --- Sprint 08 / ETAP E: live sync, sender confirmation, summaries, retention, settings -------------------------------
 
 clock = lambda: datetime.now(timezone.utc)  # noqa: E731 - real clock for retention; replaced in tests
-SETTINGS_KEYS = ('provider', 'mailbox', 'enabled', 'retention_days', 'last_sync_at', 'last_outcome', 'last_error', 'updated_at', 'updated_by')
+SETTINGS_KEYS = ('provider', 'mailbox', 'enabled', 'retention_days', 'last_sync_at', 'last_outcome', 'last_error', 'updated_at', 'updated_by',
+                 'trusted_authserv_id')
 
 
 def settings(conn_ctl) -> dict:
@@ -291,11 +294,16 @@ def save_settings(conn_ctl, actor: dict, form: dict, now: datetime) -> None:
     if not 1 <= retention <= 3650:
         raise MailError('Retencja treści: 1–3650 dni.')
     enabled = 1 if str(form.get('enabled', '0')) in ('1', 'on') else 0
+    ingress = str(form.get('trusted_authserv_id') or '').strip().casefold()
+    if ingress and not mail_providers.AUTHSERV_ID.fullmatch(ingress):
+        raise MailError('Zaufany serwer odbiorczy: nazwa hosta (authserv-id) z nagłówka Authentication-Results.')
     with control._tx(conn_ctl, actor):
-        conn_ctl.execute('UPDATE mail_settings SET provider = ?, mailbox = ?, enabled = ?, retention_days = ?, updated_at = ?, updated_by = ? WHERE id = 1',
-                         (provider, mailbox if provider == 'graph' else '', enabled, retention, store.utc_stamp(now), actor['username']))
+        conn_ctl.execute('UPDATE mail_settings SET provider = ?, mailbox = ?, enabled = ?, retention_days = ?, updated_at = ?, updated_by = ?, '
+                         'trusted_authserv_id = ? WHERE id = 1',
+                         (provider, mailbox if provider == 'graph' else '', enabled, retention, store.utc_stamp(now), actor['username'],
+                          ingress if provider == 'graph' else ''))
         control.audit(conn_ctl, actor, 'MAIL_SETTINGS_CHANGED', new={'provider': provider, 'mailbox': mailbox, 'enabled': bool(enabled),
-                                                                     'retention_days': retention})
+                                                                     'retention_days': retention, 'trusted_authserv_id': ingress})
 
 
 def _provider(conn_ctl, s: dict):

@@ -69,7 +69,8 @@ def graph_mail(ws, monkeypatch, box):
     monkeypatch.setattr(graph, 'transport_for', lambda: httpx.MockTransport(box))
     source_io.save_graph(ctl, admin, {'tenant_id': TENANT, 'client_id': CLIENT, 'enabled': '1'}, NOW)
     source_io.test_graph(ctl, admin, NOW)
-    mailcenter.save_settings(ctl, admin, {'provider': 'graph', 'mailbox': MAILBOX, 'enabled': '1', 'retention_days': '90'}, NOW)
+    mailcenter.save_settings(ctl, admin, {'provider': 'graph', 'mailbox': MAILBOX, 'enabled': '1', 'retention_days': '90',
+                                          'trusted_authserv_id': 'mx.example.com'}, NOW)  # PF-003: the mock's receiving server
     return ctl
 
 
@@ -121,7 +122,7 @@ def test_expired_cursor_failures_and_foreign_links(ws, monkeypatch):
 def test_sender_trust_gates_external_replies(ws, monkeypatch):
     box = Mailbox()
     box.pages[BASE] = {'value': [msg('OK1'), msg('SPOOF', body='Pilne!'), msg('NOAUTH', conv='C3')], '@odata.deltaLink': BASE + '?$deltatoken=t1'}
-    box.auth = {'OK1': AUTH_OK, 'SPOOF': 'spf=fail dkim=fail dmarc=fail header.from=example.com'}
+    box.auth = {'OK1': AUTH_OK, 'SPOOF': 'mx.example.com; spf=fail dkim=fail dmarc=fail header.from=example.com'}  # trusted server says fail
     ctl = graph_mail(ws, monkeypatch, box)
     mailcenter.sync(ctl, NOW)
     _, data = dbs(ws)

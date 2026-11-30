@@ -101,7 +101,7 @@ def install(app, cfg, dbs, user_of, render, read_form, one) -> None:
             user = admin(request, aconn)
             form = await read_form(request, user)
             try:
-                mailcenter.save_settings(aconn, user, {k: one(form, k) for k in ('provider', 'mailbox', 'enabled', 'retention_days')}, cfg.security_clock())
+                mailcenter.save_settings(aconn, user, {k: one(form, k) for k in ('provider', 'mailbox', 'enabled', 'retention_days', 'trusted_authserv_id')}, cfg.security_clock())
             except mailcenter.MailError as exc:
                 return RedirectResponse(f'/admin/mail?error={quote(str(exc))}', status_code=303)
         return RedirectResponse('/admin/mail?message=' + quote('Zapisano ustawienia poczty.'), status_code=303)

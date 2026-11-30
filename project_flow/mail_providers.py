@@ -10,9 +10,11 @@ GraphMailProvider      Microsoft Graph v1.0 delta query on one mailbox folder (I
                        the IT administrator to the project mailbox (Exchange Online RBAC for Applications) — never
                        Mail.Send, never Mail.ReadWrite. Links returned by Graph must stay on graph.microsoft.com.
 
-Sender trust (`trust`): the From address alone is never proof. VERIFIED needs DMARC pass with SPF or DKIM pass for the
-sender's domain; FAILED when DMARC/SPF/DKIM fail; otherwise UNVERIFIED. A project manager may CONFIRM an unverified
-sender after an out-of-band check (audited); a FAILED sender cannot be confirmed.
+Sender trust (`trust`, audit PF-003): the From address alone is never proof. Only the Authentication-Results header of
+the configured receiving server (its authserv-id) is evaluated; VERIFIED needs DMARC pass with header.from equal to the
+sender's domain and an aligned SPF or DKIM pass in that one header; FAILED when it shows failure or another domain;
+otherwise (incl. no configured receiving server) UNVERIFIED. A project manager may CONFIRM an unverified sender after an
+out-of-band check (audited); a FAILED sender cannot be confirmed.
 """
 from __future__ import annotations
 
@@ -47,7 +49,7 @@ class MailItem:
     body: str
     received_at: str
     has_attachments: bool
-    auth_results: str = ''
+    auth_results: str | list = ''  # one header (synthetic) or every Authentication-Results header separately (Graph)
     language: str = 'pl'
 
     @property
@@ -61,24 +63,83 @@ def language_of(text: str) -> str:
     return 'pl' if re.search(r'[ąćęłńóśźż]|\b(dzień|proszę|projekt|termin|pozdrawiam)\b', text.casefold()) else 'en'
 
 
-def trust(sender: str, auth_results: str) -> tuple[str, str]:
-    """(VERIFIED | FAILED | UNVERIFIED, detail) from Authentication-Results for the sender's domain."""
-    domain = sender.rsplit('@', 1)[-1].casefold() if '@' in sender else ''
-    text = (auth_results or '').casefold()
-    if not text:
-        return 'UNVERIFIED', 'brak wyników uwierzytelnienia (SPF/DKIM/DMARC) — adres From nie jest dowodem tożsamości'
+METHODS = frozenset({'spf', 'dkim', 'dmarc', 'arc', 'compauth', 'iprev', 'auth', 'bimi', 'dkim-atps', 'sender-id', 'smime', 'vbr', 'rrvs'})
+SYNTHETIC_INGRESS = 'mx.example.com'  # authserv-id of the synthetic provider's mock receiving server (demo, tests, UAT)
+AUTHSERV_ID = re.compile(r'[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?)+')
 
-    def result(method):
-        m = re.search(rf'\b{method}=(\w+)', text)
-        return m.group(1) if m else ''
-    dmarc, spf, dkim = result('dmarc'), result('spf'), result('dkim')
-    header_from = re.search(r'header\.from=([\w.-]+)', text)
-    aligned = header_from is None or header_from.group(1) == domain
-    if dmarc == 'fail' or (spf == 'fail' and dkim == 'fail') or not aligned:
-        return 'FAILED', f'uwierzytelnienie nieudane (dmarc={dmarc or "?"}, spf={spf or "?"}, dkim={dkim or "?"}{"" if aligned else ", inna domena"})'
-    if dmarc == 'pass' and 'pass' in (spf, dkim):
-        return 'VERIFIED', f'dmarc=pass, spf={spf or "?"}, dkim={dkim or "?"}'
-    return 'UNVERIFIED', f'niepełne uwierzytelnienie (dmarc={dmarc or "?"}, spf={spf or "?"}, dkim={dkim or "?"})'
+
+def parse_auth_results(value: str) -> tuple[str, list[tuple[str, str, dict]]]:
+    """One Authentication-Results header (RFC 8601, simplified): (authserv-id, [(method, result, {ptype.property: value})]).
+    An authserv-id that is not a host name (e.g. a header starting directly with 'spf=...') is returned as ''."""
+    text = re.sub(r'\([^()]*\)', ' ', value or '').casefold()  # comments such as "(sender IP is ...)"
+    parts = [p.strip() for p in text.split(';')]
+    head = parts[0].split() if parts else []
+    authserv = head[0] if head and AUTHSERV_ID.fullmatch(head[0]) else ''
+    results: list[tuple[str, str, dict]] = []
+    for part in parts[1:] if authserv else parts:
+        current = None
+        for token in part.split():
+            if '=' not in token:
+                continue
+            name, val = token.split('=', 1)
+            if name in METHODS or current is None:  # a known method starts a new result even without ';'
+                current = (name, val, {})
+                results.append(current)
+            else:
+                current[2][name] = val.strip('"')
+    return authserv, results
+
+
+def _aligned(found: str, domain: str) -> bool:
+    """Relaxed DMARC-style alignment: the same domain or one a subdomain of the other."""
+    found = found.rsplit('@', 1)[-1].strip('.')
+    return bool(found and domain) and (found == domain or domain.endswith('.' + found) or found.endswith('.' + domain))
+
+
+def trust(sender: str, auth_results, trusted_ingress: str = '') -> tuple[str, str]:
+    """(VERIFIED | FAILED | UNVERIFIED, detail) for the sender's domain — PF-003, fail-closed.
+
+    Only Authentication-Results written by the configured receiving server (`trusted_ingress`, its authserv-id) count;
+    headers from anywhere else are attacker-controllable data and are ignored. VERIFIED needs exactly one trusted
+    header, at most one SPF and one DMARC result in it, dmarc=pass with header.from PRESENT and equal to the sender's
+    domain, and SPF pass with an aligned smtp.mailfrom or DKIM pass with an aligned header.d. FAILED when the trusted
+    header shows dmarc=fail, both SPF and DKIM failing, or another header.from domain. Everything else is UNVERIFIED
+    (a project manager may confirm it out of band). The detail summarises the basis — never the full headers."""
+    domain = sender.rsplit('@', 1)[-1].casefold().strip() if '@' in sender else ''
+    headers = [h for h in ([auth_results] if isinstance(auth_results, str) else list(auth_results or ())) if h and h.strip()]
+    if not headers:
+        return 'UNVERIFIED', 'brak wyników uwierzytelnienia (SPF/DKIM/DMARC) — adres From nie jest dowodem tożsamości'
+    ingress = (trusted_ingress or '').casefold().strip()
+    if not ingress:
+        return 'UNVERIFIED', ('nie wskazano zaufanego serwera odbiorczego (authserv-id) — wyniki SPF/DKIM/DMARC nie są oceniane '
+                              'do czasu potwierdzenia ich źródła przez IT')
+    parsed = [parse_auth_results(h) for h in headers]
+    own = [results for authserv, results in parsed if authserv == ingress]
+    ignored = len(parsed) - len(own)
+    note = f'; pominięto nagłówki spoza zaufanego serwera: {ignored}' if ignored else ''
+    if not own:
+        return 'UNVERIFIED', f'brak wyniku zaufanego serwera odbiorczego {ingress}{note}'
+    if len(own) > 1:
+        return 'UNVERIFIED', f'kilka wyników zaufanego serwera {ingress} — niejednoznaczne{note}'
+    by: dict[str, list[tuple[str, dict]]] = {}
+    for method, result, props in own[0]:
+        by.setdefault(method, []).append((result, props))
+    if len(by.get('spf', [])) > 1 or len(by.get('dmarc', [])) > 1:
+        return 'UNVERIFIED', f'powtórzone wyniki SPF lub DMARC w wyniku serwera {ingress} — niejednoznaczne{note}'
+    dmarc, dmarc_props = (by.get('dmarc') or [('', {})])[0]
+    spf, spf_props = (by.get('spf') or [('', {})])[0]
+    dkims = by.get('dkim', [])
+    header_from = dmarc_props.get('header.from', '')
+    spf_ok = spf == 'pass' and _aligned(spf_props.get('smtp.mailfrom', ''), domain)
+    dkim_ok = any(r == 'pass' and _aligned(p.get('header.d') or p.get('header.i', ''), domain) for r, p in dkims)
+    dkim = 'pass' if dkim_ok else ('fail' if dkims and all(r == 'fail' for r, _ in dkims) else (dkims[0][0] if dkims else ''))
+    basis = (f'serwer {ingress}: dmarc={dmarc or "?"} (header.from={header_from or "brak"}), spf={spf or "?"}'
+             f'{" wyrównane" if spf_ok else ""}, dkim={dkim or "?"}{" wyrównane" if dkim_ok else ""}{note}')
+    if dmarc == 'fail' or (spf == 'fail' and dkim == 'fail') or (header_from and header_from != domain):
+        return 'FAILED', 'uwierzytelnienie nieudane — ' + basis + ('' if not header_from or header_from == domain else ', inna domena nadawcy')
+    if dmarc == 'pass' and domain and header_from == domain and (spf_ok or dkim_ok):
+        return 'VERIFIED', basis
+    return 'UNVERIFIED', 'niepełne lub niewyrównane uwierzytelnienie — ' + basis
 
 
 class SyntheticMailProvider:
@@ -131,13 +192,14 @@ class GraphMailProvider:
         sender = str(((m.get('from') or {}).get('emailAddress') or {}).get('address') or '').strip()
         recipients = [str((r.get('emailAddress') or {}).get('address') or '') for r in (m.get('toRecipients') or []) + (m.get('ccRecipients') or [])]
         body = str((m.get('body') or {}).get('content') or '')
-        headers = ''
+        headers: list[str] = []
         try:
             detail = self.client.get_json(f"/users/{self.mailbox}/messages/{m['id']}?$select=internetMessageHeaders")
-            headers = ' '.join(str(h.get('value', '')) for h in detail.get('internetMessageHeaders') or []
-                               if str(h.get('name', '')).casefold() == 'authentication-results')
+            # PF-003: every Authentication-Results header separately (never merged): only the trusted server's one counts
+            headers = [str(h.get('value', '')) for h in detail.get('internetMessageHeaders') or []
+                       if str(h.get('name', '')).casefold() == 'authentication-results']
         except graph.GraphError:
-            headers = ''  # unverifiable -> UNVERIFIED, never trusted by default
+            headers = []  # unverifiable -> UNVERIFIED, never trusted by default
         subject = str(m.get('subject') or '')
         return MailItem('graph', self.mailbox, str(m['id']), m.get('internetMessageId') or None, str(m.get('conversationId') or ''), sender,
                         [r for r in recipients if r], subject, body, str(m.get('receivedDateTime') or ''), bool(m.get('hasAttachments')),
