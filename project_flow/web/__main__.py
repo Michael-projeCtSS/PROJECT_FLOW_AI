@@ -18,6 +18,7 @@ from .app import WebConfig, create_app
 from .demo_setup import prepare_demo
 
 LOCAL_HOSTS = ('127.0.0.1', 'localhost', '::1')
+DEFAULT_PORT = 8765
 print = functools.partial(print, flush=True)  # visible immediately when stdout is a pipe
 
 
@@ -31,7 +32,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument('--auth-db', type=Path, default=Path('runtime/web_auth.sqlite'))
     p.add_argument('--root', type=Path, default=Path('fixtures'))
     p.add_argument('--host', default='127.0.0.1')
-    p.add_argument('--port', type=int, default=8765)
+    p.add_argument('--port', type=int, default=None, help='port (default 8765; LOCAL/TEST: config.json)')
     p.add_argument('--allow-remote', action='store_true', help='required to listen on a non-loopback address')
     p.add_argument('--add-user', metavar='USERNAME', help='create a local user (password prompted or PROJECTFLOW_NEW_PASSWORD)')
     p.add_argument('--display-name', default='')
@@ -71,9 +72,10 @@ def main(argv: list[str] | None = None) -> int:
                 print(f'  {user:10s} {password}')
     else:
         cfg = WebConfig(data_db=args.data_db, auth_db=args.auth_db, root=args.root, bind_host=args.host)
-    print(f'Otwórz w przeglądarce: http://{args.host}:{args.port}/')
+    port = args.port or DEFAULT_PORT
+    print(f'Otwórz w przeglądarce: http://{args.host}:{port}/')
     import uvicorn
-    uvicorn.run(create_app(cfg), host=args.host, port=args.port, log_level='warning')
+    uvicorn.run(create_app(cfg), host=args.host, port=port, log_level='warning')
     return 0
 
 
@@ -105,9 +107,10 @@ def run_local(args) -> int:
     print(f'Tryb {mode} — dane trwałe w {lay.home} (kopie: {lay.backups}, dziennik: {lay.logs})')
     if token:
         print(f'Pierwsze uruchomienie: otwórz stronę i podaj kod {token} (ważny do utworzenia administratora).')
-    print(f"Otwórz w przeglądarce: http://{conf['host']}:{conf['port']}/")
+    port = args.port or conf['port']  # Sprint 09: an explicit --port wins over config.json (it was silently ignored)
+    print(f"Otwórz w przeglądarce: http://{conf['host']}:{port}/")
     import uvicorn
-    uvicorn.run(create_app(cfg), host=conf['host'], port=conf['port'], log_level='warning')
+    uvicorn.run(create_app(cfg), host=conf['host'], port=port, log_level='warning')
     return 0
 
 
