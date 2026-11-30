@@ -22,6 +22,7 @@ restore every session is invalidated.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import logging
@@ -32,6 +33,7 @@ import secrets
 import shutil
 import sqlite3
 import sys
+import threading
 import time
 import zipfile
 from dataclasses import dataclass
@@ -236,6 +238,82 @@ def mark_running(lay: Layout) -> None:
     _atomic_write(lay.lock, str(os.getpid()))
 
 
+# --- PF-007: one inter-process lock per home ---------------------------------------------------------------------------
+# An OS file lock (msvcrt on Windows, flock elsewhere) on home/home.lock, held by the LOCAL application for its whole
+# lifetime and by maintenance operations (start-up preparation with restore recovery and migrations, restore). Re-entrant
+# within the process; released only by the owning process — or by the OS when that process dies, so the next process
+# takes over and completes an interrupted restore journal. app.lock (PID) stays for diagnostics only.
+_HELD: dict[str, list] = {}
+_HELD_GUARD = threading.Lock()
+BUSY = ('Katalog danych jest używany przez inny proces ProjectFlow (uruchomiona aplikacja, odtwarzanie lub migracja) — '
+        'zatrzymaj go i spróbuj ponownie.')
+
+
+def _os_lock(handle) -> None:
+    if sys.platform == 'win32':
+        import msvcrt
+        handle.seek(0)
+        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+    else:
+        import fcntl
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def _os_unlock(handle) -> None:
+    if sys.platform == 'win32':
+        import msvcrt
+        handle.seek(0)
+        msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+    else:
+        import fcntl
+        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+
+def acquire_home(lay: Layout) -> None:
+    """Take the home lock without waiting (OpsError when another process holds it)."""
+    key = str(Path(lay.home).resolve())
+    with _HELD_GUARD:
+        if key in _HELD:
+            _HELD[key][1] += 1
+            return
+        Path(lay.home).mkdir(parents=True, exist_ok=True)
+        handle = open(Path(lay.home) / 'home.lock', 'a+b')  # noqa: SIM115 - kept open while the lock is held
+        try:
+            _os_lock(handle)
+        except OSError as exc:
+            handle.close()
+            raise OpsError(BUSY) from exc
+        _HELD[key] = [handle, 1]
+
+
+def release_home(lay: Layout) -> None:
+    key = str(Path(lay.home).resolve())
+    with _HELD_GUARD:
+        held = _HELD.get(key)
+        if held is None:
+            return
+        held[1] -= 1
+        if held[1] == 0:
+            del _HELD[key]
+            try:
+                _os_unlock(held[0])
+            finally:
+                held[0].close()
+
+
+def holds_home(lay: Layout) -> bool:
+    return str(Path(lay.home).resolve()) in _HELD
+
+
+@contextlib.contextmanager
+def home_lock(lay: Layout):
+    acquire_home(lay)
+    try:
+        yield
+    finally:
+        release_home(lay)
+
+
 # --- backup -----------------------------------------------------------------------------------------------------
 
 def _sha256(path: Path) -> str:
@@ -265,6 +343,8 @@ def backups(lay: Layout) -> list[dict]:
 
 def backup(lay: Layout, reason: str = 'MANUAL', keep: int | None = None) -> Path:
     """Consistent backup of both databases (frozen together), the config and projects/; atomic, verified manifest."""
+    if lay.journal.exists() and not holds_home(lay):
+        raise OpsError('Trwa odtwarzanie kopii w tym katalogu — kopia zapasowa wstrzymana do jego zakończenia.')
     now = clock()
     lay.backups.mkdir(parents=True, exist_ok=True)
     cleanup_partial(lay)
@@ -415,9 +495,17 @@ def verify_backup(path: Path) -> dict:
 
 
 def restore(lay: Layout, archive_path: Path, hook=None) -> dict:
-    """Restore while the application is stopped. Verified staging, PRE_RESTORE backup, journaled swap."""
-    if running(lay):
+    """Restore while the application is stopped. Verified staging, PRE_RESTORE backup, journaled swap — the whole
+    operation under the home lock (PF-007): no start-up, migration or second restore can touch the home meanwhile."""
+    if running(lay) and not holds_home(lay):
         raise OpsError('Zatrzymaj aplikację przed odtworzeniem kopii (app.lock).')
+    with home_lock(lay):
+        if running(lay):
+            raise OpsError('Zatrzymaj aplikację przed odtworzeniem kopii (app.lock).')
+        return _restore(lay, archive_path, hook)
+
+
+def _restore(lay: Layout, archive_path: Path, hook=None) -> dict:
     recover_restore(lay)
     manifest = verify_backup(archive_path)
     now = clock()
@@ -485,6 +573,13 @@ def recover_restore(lay: Layout) -> dict | None:
     """Complete an interrupted restore (roll forward from the verified staging) before anything opens the databases."""
     if not lay.journal.exists():
         return None
+    with home_lock(lay):
+        return _recover_restore(lay)
+
+
+def _recover_restore(lay: Layout) -> dict | None:
+    if not lay.journal.exists():  # completed by another process before this one got the lock
+        return None
     journal = json.loads(lay.journal.read_text(encoding='utf-8'))
     for item in SWAP_ITEMS:
         staged, current = lay.home / journal['staging'] / item, lay.home / item
@@ -501,6 +596,11 @@ def prepare(home: Path, mode: str = 'LOCAL') -> tuple[Layout, dict]:
     """Startup sequence of LOCAL/TEST mode: finish an interrupted restore, create the home, validate the config, back up
     before a schema migration, open (migrate) both databases."""
     lay = Layout(Path(home))
+    with home_lock(lay):  # PF-007: restore recovery, home creation and migrations exclusively
+        return _prepare(lay, home, mode)
+
+
+def _prepare(lay: Layout, home: Path, mode: str) -> tuple[Layout, dict]:
     if lay.journal.exists():
         recover_restore(lay)
     lay = init_home(home, mode)

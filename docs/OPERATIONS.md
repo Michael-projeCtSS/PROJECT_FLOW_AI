@@ -17,10 +17,11 @@ Moduł `project_flow/ops.py`, widoki `web/ops_views.py`, launcher `start_local.p
 `mode` (LOCAL/TEST), `host` (tylko 127.0.0.1/localhost/::1), `port` (1024–65535), `scheduler_thread` (pętla harmonogramu w tle — domyślnie **wyłączona**; zadania i tak są domyślnie wyłączone, a kill switch włączony), `auto_backup_hours` (24; 0 = brak), `backup_keep` (10), `retention_days_logs` (365), `log_max_bytes`, `log_backups`. Walidacja odrzuca klucze wyglądające na sekrety, adresy inne niż pętla zwrotna i tryb PRODUCTION. Zmiany wymagają ponownego uruchomienia.
 
 ## Sekwencja startu (LOCAL/TEST)
+0. **Blokada katalogu (audyt PF-007):** systemowa blokada pliku `home.lock` (msvcrt w Windows, flock w innych systemach) zakładana przed krokami 1–3. Aplikacja LOCAL trzyma ją przez cały czas działania, a odtwarzanie (`restore`, `--recover`) i przygotowanie katalogu (`init`, start, migracje) na czas operacji. Drugi proces na tym samym katalogu kończy się błędem „katalog danych jest używany przez inny proces”. Blokadę zwalnia wyłącznie proces, który ją założył, albo system operacyjny po jego śmierci — wtedy następny proces przejmuje ją i dokańcza dziennik odtwarzania. Kopia zapasowa z innego procesu w trakcie odtwarzania jest wstrzymywana. Testy: `tests/test_home_lock.py` (prawdziwe procesy z barierami).
 1. Dokończenie przerwanego odtwarzania (dziennik `restore.journal.json`) — zanim cokolwiek otworzy bazy.
 2. Utworzenie katalogu i domyślnej konfiguracji; walidacja.
 3. Kontrola zgodności schematów: baza nowsza niż kod → start wstrzymany; starsza → **kopia PRE_MIGRATION**, potem migracje.
-4. Blokada `app.lock` (druga instancja na tym samym katalogu jest odrzucana; martwy PID nie blokuje).
+4. Znacznik `app.lock` z PID (diagnostyka; martwy PID nie blokuje). O wyłączności decyduje blokada z kroku 0.
 5. Kopia automatyczna, gdy najnowsza jest starsza niż `auto_backup_hours`; retencja dzienników operacyjnych.
 6. Gdy nie ma aktywnego administratora — **kreator pierwszego uruchomienia**: jednorazowy kod w konsoli, organizacja, login, hasło (min. 12 znaków, dwukrotnie). Utworzenie konta jest atomowe (jedna transakcja — równoczesne próby nie utworzą dwóch administratorów); 5 błędnych kodów blokuje kreator do restartu; po utworzeniu kreator jest zamknięty na stałe. Każda strona do tego czasu prowadzi do `/setup`.
 
