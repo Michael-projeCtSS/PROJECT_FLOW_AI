@@ -56,7 +56,14 @@ COLUMNS = {'task_id': 'Zadanie', 'title': 'Nazwa', 'department': 'Dział', 'stat
            'at_local': 'Czas', 'previous_revision': 'Poprzednia rewizja', 'recorded_at_local': 'Zarejestrowano',
            'completed_at_local': 'Zakończono', 'added_at_local': 'Dodano', 'change_id': 'Zmiana', 'detail': 'Szczegóły',
            'finding': 'Problem', 'depends_on': 'Zależy od', 'summary': 'Informacja', 'approved_due_date': 'Zatwierdzony termin',
-           'hours': 'Godziny', 'days': 'Dni', 'count': 'Liczba', 'min': 'Min', 'max': 'Max', 'mean': 'Średnia'}
+           'hours': 'Godziny', 'days': 'Dni', 'count': 'Liczba', 'min': 'Min', 'max': 'Max', 'mean': 'Średnia',
+           # Sprint 09: mapped fields of additional sources (Excel Connect, simple mode)
+           'tag': 'Oznaczenie urządzenia', 'name': 'Nazwa urządzenia', 'serial': 'Nr seryjny', 'cabinet': 'Szafa', 'location': 'Lokalizacja',
+           'io_tag': 'Tag sygnału', 'device': 'Urządzenie', 'signal': 'Typ sygnału', 'channel': 'Kanał', 'address': 'Adres',
+           'test_id': 'Nr testu', 'test_type': 'Rodzaj testu (FAT/SAT)', 'planned_date': 'Planowany termin', 'test_result': 'Wynik testu',
+           'performed_by': 'Wykonawca', 'executed_date': 'Data wykonania', 'remarks': 'Uwagi', 'protocol': 'Protokół',
+           'nonconformity': 'Niezgodności', 'quantity': 'Ilość', 'owner': 'Osoba odpowiedzialna', 'updated_at': 'Data aktualizacji',
+           'approved_at': 'Data zatwierdzenia', 'locator': 'Lokalizacja dokumentu'}
 TONES = {'ok': ('DONE', 'ACCEPTED', 'APPROVED', 'AVAILABLE', 'DELIVERED', 'IMPLEMENTED', 'DATA', 'FUTURE'),
          'warn': ('WAITING', 'PENDING', 'TODAY', 'STALE', 'ORDERED', 'PROPOSED', 'REQUESTED', 'NORMAL', 'IN_PROGRESS'),
          'danger': ('BLOCKED', 'AT_RISK', 'REJECTED', 'OVERDUE', 'UNAVAILABLE', 'SHORTAGE', 'FAILED', 'HIGH'),

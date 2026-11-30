@@ -89,7 +89,7 @@ def test_wizard_keeps_the_self_grant_refusal(plant):
     r = step(admin, {'step': '1', 'action': 'next', 'template': 'custom', 'project_id': 'ZK-L6', 'name': 'Linia L6'})
     draft = draft_of(r.text)
     step(admin, {'step': '3', 'action': 'save', 'manager_user_id': str(uid['admin'])}, draft)  # crafted: the form does not offer self
-    step(admin, {'step': '4', 'action': 'save', 'departments': [re.search(r'name="departments" value="(\d+)"', r.text) and '1']}, draft)
+    step(admin, {'step': '4', 'action': 'save', 'departments': ['1']}, draft)
     step(admin, {'step': '5', 'action': 'save', 'source_path': 'projects/ZK-L6/harmonogram.xlsx'}, draft)
     refused = step(admin, {'step': '6', 'action': 'create'}, draft)
     assert refused.status_code == 400 and control.SELF_GRANT in refused.text

@@ -112,6 +112,7 @@ def create_app(cfg: WebConfig) -> FastAPI:
     templates.env.globals.update(t=t, project_nav=project_nav, more_nav=MORE_NAV, admin_nav=ADMIN_NAV, tone=tone, dept_tone=dept_tone,
                                  initials=initials, column=column)
     templates.env.filters['label'] = t
+    templates.env.filters['col'] = lambda v: f'{column(v)} ({v})' if column(v) != v else str(v)  # field name + its label
     templates.env.filters['local'] = lambda v: reports.local_text(v) if v else ''  # UTC text -> Europe/Warsaw
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=list(cfg.allowed_hosts))
     app.mount('/static', StaticFiles(directory=str(HERE / 'static')), name='static')
