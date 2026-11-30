@@ -40,12 +40,14 @@ Moduł `project_flow/ops.py`, widoki `web/ops_views.py`, launcher `start_local.p
 ```powershell
 .venv\Scripts\python.exe -m project_flow.ops restore C:\ścieżka\pf-backup-....zip
 ```
-1. Odmowa, gdy aplikacja działa (`app.lock` z żywym PID).
-2. Weryfikacja archiwum: dozwolone ścieżki (bez `..`, ścieżek bezwzględnych i spoza `data/`, `projects/`, `config.json`), SHA-256 każdego pliku, format, schemat nie nowszy niż kod.
-3. Rozpakowanie do katalogu tymczasowego, ponowna weryfikacja skrótów, `PRAGMA integrity_check` obu baz.
+1. Odmowa, gdy aplikacja działa (`app.lock` z żywym PID) lub katalog trzyma inny proces (blokada `home.lock`, PF-007).
+2. Weryfikacja archiwum (audyt PF-012): dozwolone ścieżki (bez `..`, ścieżek bezwzględnych i spoza `data/`, `projects/`, `config.json`), brak katalogów i **zduplikowanych nazw**, schemat manifestu (format, wersje jako liczby, SHA-256 jako 64 znaki hex), zgodność listy plików z manifestem i obecność obu baz, **budżet zasobów** (`MAX_MEMBERS` 20 000 elementów, manifest do 4 MiB, element do 4 GiB, razem do 16 GiB — sprawdzane z deklaracji archiwum przed rozpakowaniem i ponownie podczas odczytu), schemat nie nowszy niż kod, SHA-256 każdego elementu liczony **strumieniowo** (pamięć nie rośnie z rozmiarem kopii).
+3. Kontrola wolnego miejsca (rozpakowanie + kopia PRE_RESTORE z zapasem), strumieniowe rozpakowanie do katalogu tymczasowego z liczeniem skrótów w tym samym przebiegu, `PRAGMA integrity_check` obu baz. Każde odrzucenie następuje przed jakąkolwiek zmianą danych.
 4. Kopia PRE_RESTORE bieżącego stanu.
 5. Zamiana `data/`, `projects/`, `config.json` pod dziennikiem (poprzednia zawartość trafia do `pre-restore-<UTC>/`).
 6. Unieważnienie wszystkich sesji, wpis audytu `BACKUP_RESTORED`.
+
+**Zaufanie do kopii:** skróty w manifeście wykrywają uszkodzenie, ale nie dowodzą pochodzenia (manifest można podmienić razem z plikami). Kopie trzymaj na nośniku z ograniczonym dostępem i szyfrowaniem; podpis kopii kluczem z Menedżera poświadczeń to decyzja IT/PO na etap pilotażu.
 
 **Przerwanie** (awaria zasilania, zamknięcie okna) w trakcie zamiany: przy następnym starcie lub `python -m project_flow.ops restore --recover` dziennik jest dokańczany z zweryfikowanego katalogu tymczasowego (roll-forward) — wynik to w całości stan z kopii, nigdy mieszanka. Diagnostyka pokazuje przerwane odtwarzanie jako błąd.
 

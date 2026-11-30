@@ -472,25 +472,88 @@ def _safe_name(name: str) -> bool:
         and (name in ('manifest.json', 'config.json') or parts[0] in ('data', 'projects'))
 
 
+# PF-012: resource budget of an archive check (module values; tests lower them). Members are streamed in CHUNK-sized
+# pieces — memory does not grow with the archive — and the budget is enforced before anything is unpacked or swapped.
+CHUNK = 1 << 20
+MAX_MEMBERS = 20_000
+MAX_MANIFEST_BYTES = 4 << 20
+MAX_MEMBER_BYTES = 4 << 30
+MAX_TOTAL_BYTES = 16 << 30
+REQUIRED = ('data/data.sqlite', 'data/control.sqlite')
+SHA256_HEX = re.compile(r'[0-9a-f]{64}')
+
+
+def _manifest_ok(manifest) -> bool:
+    """Schema of manifest.json written by backup()."""
+    if not isinstance(manifest, dict) or manifest.get('format') != FORMAT:
+        return False
+    schema, files = manifest.get('schema'), manifest.get('files')
+    return (isinstance(schema, dict) and set(schema) == {'data', 'control'}
+            and all(isinstance(v, int) and not isinstance(v, bool) and v >= 0 for v in schema.values())
+            and isinstance(files, dict) and all(isinstance(k, str) and isinstance(v, str) and SHA256_HEX.fullmatch(v) for k, v in files.items())
+            and all(isinstance(manifest.get(k, ''), str) for k in ('app_version', 'created_at', 'reason'))
+            and isinstance(manifest.get('excluded', []), list))
+
+
+def _stream(archive: zipfile.ZipFile, info: zipfile.ZipInfo, sink=None) -> str:
+    """SHA-256 of one member read in CHUNK pieces (optionally written to `sink`); never more than its declared size."""
+    h, total = hashlib.sha256(), 0
+    with archive.open(info) as member:
+        for chunk in iter(lambda: member.read(CHUNK), b''):
+            total += len(chunk)
+            if total > info.file_size or total > MAX_MEMBER_BYTES:
+                raise OpsError(f'Element {info.filename} przekracza zadeklarowany rozmiar lub limit kopii.')
+            h.update(chunk)
+            if sink is not None:
+                sink.write(chunk)
+    return h.hexdigest()
+
+
+def _checked_members(archive: zipfile.ZipFile) -> tuple[dict, dict[str, zipfile.ZipInfo]]:
+    """Structure, budget and manifest contract of an open archive (no member is hashed yet)."""
+    infos = archive.infolist()
+    names = [i.filename for i in infos]
+    if len(infos) > MAX_MEMBERS:
+        raise OpsError(f'Kopia ma więcej niż {MAX_MEMBERS} elementów — odrzucona przed rozpakowaniem.')
+    if len(set(names)) != len(names):
+        raise OpsError('Kopia zawiera zduplikowane nazwy elementów — odrzucona.')
+    if 'manifest.json' not in names or any(not _safe_name(n) or i.is_dir() for n, i in zip(names, infos)):
+        raise OpsError('Kopia zawiera niedozwolone ścieżki lub nie ma manifestu.')
+    by_name = {i.filename: i for i in infos}
+    if by_name['manifest.json'].file_size > MAX_MANIFEST_BYTES:
+        raise OpsError('Manifest kopii przekracza dopuszczalny rozmiar.')
+    total = sum(i.file_size for i in infos)
+    if total > MAX_TOTAL_BYTES or any(i.file_size > MAX_MEMBER_BYTES for i in infos):
+        raise OpsError('Kopia przekracza dopuszczalny rozmiar po rozpakowaniu — odrzucona przed rozpakowaniem.')
+    try:
+        manifest = json.loads(archive.read('manifest.json'))
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise OpsError('Nieznany format kopii lub manifest niezgodny z zawartością.') from exc
+    if not _manifest_ok(manifest) or set(manifest['files']) != set(names) - {'manifest.json'} \
+            or any(r not in manifest['files'] for r in REQUIRED):
+        raise OpsError('Nieznany format kopii lub manifest niezgodny z zawartością.')
+    expected = expected_versions()
+    if manifest['schema']['data'] > expected['data'] or manifest['schema']['control'] > expected['control']:
+        raise OpsError('Kopia pochodzi z nowszej wersji aplikacji — zaktualizuj aplikację przed odtworzeniem.')
+    return manifest, by_name
+
+
 def verify_backup(path: Path) -> dict:
-    """Archive paths (no traversal), SHA-256 of every member, format and schema compatibility."""
+    """Archive paths (no traversal), unique names, manifest schema and required files, resource budget, SHA-256 of
+    every member (streamed — bounded memory), format and schema compatibility (PF-012)."""
     try:
         archive = zipfile.ZipFile(path)
     except (OSError, zipfile.BadZipFile) as exc:
         raise OpsError('Plik nie jest poprawną kopią zapasową (ZIP).') from exc
     with archive:
-        names = archive.namelist()
-        if 'manifest.json' not in names or any(not _safe_name(n) for n in names):
-            raise OpsError('Kopia zawiera niedozwolone ścieżki lub nie ma manifestu.')
-        manifest = json.loads(archive.read('manifest.json'))
-        if manifest.get('format') != FORMAT or set(manifest.get('files', {})) != set(names) - {'manifest.json'}:
-            raise OpsError('Nieznany format kopii lub manifest niezgodny z zawartością.')
+        manifest, infos = _checked_members(archive)
         for name, digest in manifest['files'].items():
-            if hashlib.sha256(archive.read(name)).hexdigest() != digest:
+            try:
+                actual = _stream(archive, infos[name])
+            except (zipfile.BadZipFile, OSError, EOFError) as exc:
+                raise OpsError(f'Element {name} jest uszkodzony — kopia odrzucona.') from exc
+            if actual != digest:
                 raise OpsError(f'Suma kontrolna niezgodna: {name} — kopia uszkodzona.')
-    expected = expected_versions()
-    if manifest['schema']['data'] > expected['data'] or manifest['schema']['control'] > expected['control']:
-        raise OpsError('Kopia pochodzi z nowszej wersji aplikacji — zaktualizuj aplikację przed odtworzeniem.')
     return manifest
 
 
@@ -512,13 +575,17 @@ def _restore(lay: Layout, archive_path: Path, hook=None) -> dict:
     staging = lay.home / f'restore-staging-{_stamp(now)}'
     shutil.rmtree(staging, ignore_errors=True)
     with zipfile.ZipFile(archive_path) as archive:
-        for name in manifest['files']:
+        manifest, infos = _checked_members(archive)  # the same contract again on the file actually unpacked
+        needed = sum(infos[n].file_size for n in manifest['files'])
+        free = shutil.disk_usage(lay.home).free
+        if free < 2 * needed + (64 << 20):  # staging + the PRE_RESTORE backup, with a margin
+            raise OpsError('Za mało miejsca na dysku do odtworzenia tej kopii — dane bez zmian.')
+        for name, digest in manifest['files'].items():  # streamed copy, hashed on the way (PF-012)
             target = staging / name
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(archive.read(name))
-    for name, digest in manifest['files'].items():
-        if _sha256(staging / name) != digest:
-            raise OpsError(f'Rozpakowany plik niezgodny z manifestem: {name}.')
+            with target.open('wb') as sink:
+                if _stream(archive, infos[name], sink) != digest:
+                    raise OpsError(f'Rozpakowany plik niezgodny z manifestem: {name}.')
     for db in ('data/data.sqlite', 'data/control.sqlite'):
         conn = sqlite3.connect(staging / db)
         try:
