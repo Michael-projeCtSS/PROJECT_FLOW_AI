@@ -7,6 +7,7 @@ no journal, same data). A large valid backup is verified and restored with bound
 import hashlib
 import json
 import shutil
+import sqlite3
 import tracemalloc
 import warnings
 import zipfile
@@ -65,6 +66,17 @@ def test_archives_outside_the_budget_or_contract_are_rejected_before_any_change(
     untouched(home, before)
 
 
+def real_db(tmp_path, name, version) -> bytes:
+    """A05: a valid backup carries real databases (verification also checks their content), here tiny ones."""
+    path = tmp_path / name
+    conn = sqlite3.connect(path)
+    conn.execute('CREATE TABLE t (x INTEGER)')
+    conn.execute(f'PRAGMA user_version = {version}')
+    conn.commit()
+    conn.close()
+    return path.read_bytes()
+
+
 @pytest.mark.parametrize('broken', [
     lambda m: {**m, 'files': {**m['files'], 'data/data.sqlite': 'not-a-sha256'}},
     lambda m: {**m, 'schema': {'data': 1}},
@@ -73,11 +85,12 @@ def test_archives_outside_the_budget_or_contract_are_rejected_before_any_change(
     lambda m: [m],
 ], ids=['digest-not-hex', 'schema-key-missing', 'schema-not-int', 'entry-missing-in-manifest', 'manifest-not-object'])
 def test_manifest_schema_is_validated(tmp_path, broken):
+    members = {**VALID, 'data/data.sqlite': real_db(tmp_path, 'd.sqlite', 1), 'data/control.sqlite': real_db(tmp_path, 'c.sqlite', 1)}
     good = {'format': ops.FORMAT, 'app_version': 't', 'created_at': 't', 'reason': 'TEST', 'schema': {'data': 1, 'control': 1},
-            'files': {n: hashlib.sha256(b).hexdigest() for n, b in VALID.items()}, 'excluded': []}
-    ops.verify_backup(craft(tmp_path / 'good.zip', VALID, good))
+            'files': {n: hashlib.sha256(b).hexdigest() for n, b in members.items()}, 'excluded': []}
+    ops.verify_backup(craft(tmp_path / 'good.zip', members, good))
     with pytest.raises(ops.OpsError, match='manifest niezgodny'):
-        ops.verify_backup(craft(tmp_path / 'broken.zip', VALID, broken(good)))
+        ops.verify_backup(craft(tmp_path / 'broken.zip', members, broken(good)))
 
 
 def test_restore_checks_free_disk_space_before_unpacking(home, monkeypatch):

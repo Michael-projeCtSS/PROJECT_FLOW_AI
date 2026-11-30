@@ -33,6 +33,7 @@ import secrets
 import shutil
 import sqlite3
 import sys
+import tempfile
 import threading
 import time
 import zipfile
@@ -551,21 +552,47 @@ def _checked_members(archive: zipfile.ZipFile) -> tuple[dict, dict[str, zipfile.
 
 def verify_backup(path: Path) -> dict:
     """Archive paths (no traversal), unique names, manifest schema and required files, resource budget, SHA-256 of
-    every member (streamed — bounded memory), format and schema compatibility (PF-012)."""
+    every member (streamed — bounded memory), format and schema compatibility (PF-012) — and (A05) the CONTENT of both
+    databases: matching hashes only prove the bytes are the ones the manifest names, so each database is unpacked while
+    it is hashed and must pass PRAGMA integrity_check and foreign_key_check, with user_version equal to the manifest."""
     try:
         archive = zipfile.ZipFile(path)
     except (OSError, zipfile.BadZipFile) as exc:
         raise OpsError('Plik nie jest poprawną kopią zapasową (ZIP).') from exc
-    with archive:
+    with archive, tempfile.TemporaryDirectory(prefix='.verify-', dir=Path(path).parent) as scratch:
         manifest, infos = _checked_members(archive)
         for name, digest in manifest['files'].items():
             try:
-                actual = _stream(archive, infos[name])
+                if name in REQUIRED:
+                    with (Path(scratch) / Path(name).name).open('wb') as sink:
+                        actual = _stream(archive, infos[name], sink)
+                else:
+                    actual = _stream(archive, infos[name])
             except (zipfile.BadZipFile, OSError, EOFError) as exc:
                 raise OpsError(f'Element {name} jest uszkodzony — kopia odrzucona.') from exc
             if actual != digest:
                 raise OpsError(f'Suma kontrolna niezgodna: {name} — kopia uszkodzona.')
+        for name, key in (('data/data.sqlite', 'data'), ('data/control.sqlite', 'control')):
+            _check_database(Path(scratch) / Path(name).name, name, manifest['schema'][key])
     return manifest
+
+
+def _check_database(path: Path, name: str, expected_version: int) -> None:
+    try:
+        conn = sqlite3.connect(f'file:{path.as_posix()}?mode=ro', uri=True)
+    except sqlite3.Error as exc:
+        raise OpsError(f'Baza {name} w kopii nie otwiera się — kopia odrzucona.') from exc
+    try:
+        if conn.execute('PRAGMA integrity_check').fetchone()[0] != 'ok':
+            raise OpsError(f'Kontrola integralności nieudana: {name} — kopia odrzucona mimo zgodnych sum kontrolnych.')
+        if conn.execute('PRAGMA foreign_key_check').fetchone() is not None:
+            raise OpsError(f'Naruszone powiązania danych (klucze obce) w {name} — kopia odrzucona.')
+        if conn.execute('PRAGMA user_version').fetchone()[0] != expected_version:
+            raise OpsError(f'Wersja schematu {name} niezgodna z manifestem — kopia odrzucona.')
+    except sqlite3.DatabaseError as exc:
+        raise OpsError(f'Baza {name} w kopii jest uszkodzona — kopia odrzucona.') from exc
+    finally:
+        conn.close()
 
 
 def restore(lay: Layout, archive_path: Path, hook=None) -> dict:
