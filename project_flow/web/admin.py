@@ -216,7 +216,10 @@ def install(app, cfg, dbs, user_of, render) -> None:
     def admin_projects(request: Request):
         with dbs() as (_, aconn):
             admin_of(request, aconn)
-            return page(request, 'admin_projects.html', {'active': 'admin-projects', 'projects': control.projects(aconn)})
+            from .. import project_templates
+            actor = user_of(request, aconn)
+            return page(request, 'admin_projects.html', {'active': 'admin-projects', 'projects': control.projects(aconn),
+                                                         'drafts': project_templates.drafts(aconn, actor)})
 
     def wizard(request, aconn, values=None, error=''):
         return page(request, 'admin_project_new.html', {'active': 'admin-projects', 'values': values or {},
@@ -257,9 +260,11 @@ def install(app, cfg, dbs, user_of, render) -> None:
                     400 if extra.get('error') else 200)
 
     @app.get('/admin/projects/{pid}')
-    def admin_project(request: Request, pid: str):
+    def admin_project(request: Request, pid: str, created: str = '', note: str = ''):
         with dbs() as (_, aconn):
             admin_of(request, aconn)
+            if created:  # Sprint 09: after the wizard
+                return project_page(request, aconn, pid, message=('Utworzono projekt. ' + note[:400]).strip())
             return project_page(request, aconn, pid)
 
     @app.post('/admin/projects/{pid}/ai-policy')

@@ -446,6 +446,8 @@ def create_app(cfg: WebConfig) -> FastAPI:
                                        for p in data.registry_projects(cfg.root)]}
         return render(request, 'settings.html', {'system': system, 'active': 'settings'})
 
+    from .project_wizard_views import install as install_wizard
+    install_wizard(app, cfg, dbs, user_of, render)  # before /admin/projects/{pid}: '/wizard' is not a project code
     from .admin import install as install_admin
     install_admin(app, cfg, dbs, user_of, render)
     from .workspace_views import install as install_workspace
