@@ -22,6 +22,7 @@ restore every session is invalidated.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import logging
@@ -32,6 +33,8 @@ import secrets
 import shutil
 import sqlite3
 import sys
+import threading
+import time
 import zipfile
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -235,6 +238,82 @@ def mark_running(lay: Layout) -> None:
     _atomic_write(lay.lock, str(os.getpid()))
 
 
+# --- PF-007: one inter-process lock per home ---------------------------------------------------------------------------
+# An OS file lock (msvcrt on Windows, flock elsewhere) on home/home.lock, held by the LOCAL application for its whole
+# lifetime and by maintenance operations (start-up preparation with restore recovery and migrations, restore). Re-entrant
+# within the process; released only by the owning process — or by the OS when that process dies, so the next process
+# takes over and completes an interrupted restore journal. app.lock (PID) stays for diagnostics only.
+_HELD: dict[str, list] = {}
+_HELD_GUARD = threading.Lock()
+BUSY = ('Katalog danych jest używany przez inny proces ProjectFlow (uruchomiona aplikacja, odtwarzanie lub migracja) — '
+        'zatrzymaj go i spróbuj ponownie.')
+
+
+def _os_lock(handle) -> None:
+    if sys.platform == 'win32':
+        import msvcrt
+        handle.seek(0)
+        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+    else:
+        import fcntl
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def _os_unlock(handle) -> None:
+    if sys.platform == 'win32':
+        import msvcrt
+        handle.seek(0)
+        msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+    else:
+        import fcntl
+        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+
+def acquire_home(lay: Layout) -> None:
+    """Take the home lock without waiting (OpsError when another process holds it)."""
+    key = str(Path(lay.home).resolve())
+    with _HELD_GUARD:
+        if key in _HELD:
+            _HELD[key][1] += 1
+            return
+        Path(lay.home).mkdir(parents=True, exist_ok=True)
+        handle = open(Path(lay.home) / 'home.lock', 'a+b')  # noqa: SIM115 - kept open while the lock is held
+        try:
+            _os_lock(handle)
+        except OSError as exc:
+            handle.close()
+            raise OpsError(BUSY) from exc
+        _HELD[key] = [handle, 1]
+
+
+def release_home(lay: Layout) -> None:
+    key = str(Path(lay.home).resolve())
+    with _HELD_GUARD:
+        held = _HELD.get(key)
+        if held is None:
+            return
+        held[1] -= 1
+        if held[1] == 0:
+            del _HELD[key]
+            try:
+                _os_unlock(held[0])
+            finally:
+                held[0].close()
+
+
+def holds_home(lay: Layout) -> bool:
+    return str(Path(lay.home).resolve()) in _HELD
+
+
+@contextlib.contextmanager
+def home_lock(lay: Layout):
+    acquire_home(lay)
+    try:
+        yield
+    finally:
+        release_home(lay)
+
+
 # --- backup -----------------------------------------------------------------------------------------------------
 
 def _sha256(path: Path) -> str:
@@ -245,17 +324,30 @@ def _sha256(path: Path) -> str:
     return h.hexdigest()
 
 
+def _newest_first(lay: Layout) -> list[Path]:
+    """Published archives, newest first: the creation stamp in the name, then the file time (same-second backups)."""
+    def order(p: Path):
+        try:
+            return p.name.split('-')[2], p.stat().st_mtime_ns
+        except (IndexError, FileNotFoundError):
+            return '', 0
+    return sorted(lay.backups.glob('pf-backup-*.zip'), key=order, reverse=True)
+
+
 def backups(lay: Layout) -> list[dict]:
     out = []
-    for p in sorted(lay.backups.glob('pf-backup-*.zip'), reverse=True):
+    for p in _newest_first(lay):
         out.append({'name': p.name, 'size': p.stat().st_size, 'created': p.stem.removeprefix('pf-backup-').split('-')[0]})
     return out
 
 
 def backup(lay: Layout, reason: str = 'MANUAL', keep: int | None = None) -> Path:
     """Consistent backup of both databases (frozen together), the config and projects/; atomic, verified manifest."""
+    if lay.journal.exists() and not holds_home(lay):
+        raise OpsError('Trwa odtwarzanie kopii w tym katalogu — kopia zapasowa wstrzymana do jego zakończenia.')
     now = clock()
     lay.backups.mkdir(parents=True, exist_ok=True)
+    cleanup_partial(lay)
     work = lay.backups / f'.work-{_stamp(now)}-{secrets.token_hex(3)}'
     work.mkdir()
     try:
@@ -282,33 +374,100 @@ def backup(lay: Layout, reason: str = 'MANUAL', keep: int | None = None) -> Path
                 h.close()
             for s in sources:
                 s.close()
+        # PF-005: every live file is read ONCE into the work directory and hashed while it is copied — the archive is
+        # packed only from these stable copies, so the manifest describes exactly the stored bytes
+        digests = {'data/data.sqlite': _sha256(work / 'data.sqlite'), 'data/control.sqlite': _sha256(work / 'control.sqlite')}
         files = {'data/data.sqlite': work / 'data.sqlite', 'data/control.sqlite': work / 'control.sqlite'}
+        live = []
         if lay.config.exists():
             _no_secrets(json.loads(lay.config.read_text(encoding='utf-8')))
-            files['config.json'] = lay.config
+            live.append(('config.json', lay.config))
         for path in sorted(lay.projects.rglob('*')) if lay.projects.exists() else []:
             if path.is_file() and not path.is_symlink():
-                files['projects/' + path.relative_to(lay.projects).as_posix()] = path
+                live.append(('projects/' + path.relative_to(lay.projects).as_posix(), path))
+        for name, path in live:
+            copy = work / 'files' / name
+            digests[name] = _stable_copy(path, copy, name)
+            files[name] = copy
         from .web.admin import APP_VERSION
         manifest = {'format': FORMAT, 'app_version': APP_VERSION, 'created_at': now.isoformat(), 'reason': reason[:40], 'schema': versions,
-                    'files': {name: _sha256(path) for name, path in files.items()},
+                    'files': digests,
                     'excluded': ['klucze API i sekret klienta Graph (Menedżer poświadczeń Windows / zmienne środowiskowe)',
                                  'źródła sieciowe i SharePoint (tylko odczyt, poza aplikacją)', 'sesje (unieważniane po odtworzeniu)']}
-        target = lay.backups / f"pf-backup-{_stamp(now)}-{re.sub(r'[^a-z0-9_]', '', reason.lower())[:20]}.zip"
-        part = target.with_name(target.name + '.part')
-        with zipfile.ZipFile(part, 'w', compression=zipfile.ZIP_DEFLATED) as archive:
-            for name, path in files.items():
-                archive.write(path, name)
-            archive.writestr('manifest.json', json.dumps(manifest, indent=2, ensure_ascii=False))
-        os.replace(part, target)  # only a complete archive ever has the .zip name
+        # PF-005: the usual name is deterministic (pf-backup-<UTC>-<reason>.zip); a backup made in the same second gets
+        # -2-, -3-, ... before the reason — claimed by creating the .part exclusively, so two attempts never share a file
+        label = re.sub(r'[^a-z0-9_]', '', reason.lower())[:20]
+        for n in range(1, 1000):
+            target = lay.backups / (f'pf-backup-{_stamp(now)}-{label}.zip' if n == 1 else f'pf-backup-{_stamp(now)}-{n}-{label}.zip')
+            part = target.with_name(target.name + '.part')
+            if target.exists():
+                continue
+            try:
+                part.open('xb').close()
+                break
+            except FileExistsError:
+                continue
+        else:
+            raise OpsError('Zbyt wiele kopii zapasowych w tej samej sekundzie — ponów za chwilę.')
+        try:
+            with zipfile.ZipFile(part, 'w', compression=zipfile.ZIP_DEFLATED) as archive:  # our own claimed .part
+                for name, path in files.items():
+                    archive.write(path, name)
+                archive.writestr('manifest.json', json.dumps(manifest, indent=2, ensure_ascii=False))
+            try:
+                verify_backup(part)  # PF-005: never publish an archive that does not verify
+            except OpsError as exc:
+                raise OpsError(f'Kopia nie przeszła weryfikacji przed publikacją ({exc}) — poprzednie kopie bez zmian.') from exc
+            os.replace(part, target)  # only a complete, verified archive ever has the .zip name
+        finally:
+            part.unlink(missing_ok=True)  # a failed or interrupted attempt leaves no .part behind
     finally:
         shutil.rmtree(work, ignore_errors=True)
-    keep = keep if keep is not None else _keep(lay)
-    for old in sorted(lay.backups.glob('pf-backup-*.zip'), reverse=True)[keep:]:
-        if '-pre_restore' not in old.name:
-            old.unlink()
+    keep = max(1, keep if keep is not None else _keep(lay))
+    for old in _newest_first(lay)[keep:]:  # retention only after a verified publish
+        if '-pre_restore' not in old.name and old != target:
+            old.unlink(missing_ok=True)
     LOG.info('backup created %s (%s)', target.name, reason)
     return target
+
+
+STABLE_READ_ATTEMPTS = 3
+STALE_PARTIAL_SECONDS = 3600
+
+
+def _stable_copy(src: Path, dst: Path, name: str) -> str:
+    """One read of a live file into `dst`, hashing exactly the bytes written. The file must not change while it is read
+    (size and modification time before == after, copy complete); retried, then a clear error instead of a torn copy."""
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    for _ in range(STABLE_READ_ATTEMPTS):
+        try:
+            before = src.stat()
+            h = hashlib.sha256()
+            with src.open('rb') as fin, dst.open('wb') as fout:
+                for chunk in iter(lambda: fin.read(1 << 20), b''):
+                    h.update(chunk)
+                    fout.write(chunk)
+            after = src.stat()
+        except FileNotFoundError as exc:
+            raise OpsError(f'Plik {name} zniknął podczas tworzenia kopii — ponów kopię.') from exc
+        if (before.st_size, before.st_mtime_ns) == (after.st_size, after.st_mtime_ns) == (dst.stat().st_size, after.st_mtime_ns):
+            return h.hexdigest()
+    raise OpsError(f'Plik {name} zmieniał się podczas tworzenia kopii — ponów kopię, gdy zapis się zakończy.')
+
+
+def cleanup_partial(lay: Layout) -> int:
+    """Remove leftovers of interrupted backups (.part archives, .work- directories) older than an hour (file time,
+    real clock) — never an attempt that may still be running."""
+    limit = time.time() - STALE_PARTIAL_SECONDS
+    removed = 0
+    for path in list(lay.backups.glob('*.zip.part')) + list(lay.backups.glob('.work-*')) if lay.backups.exists() else []:
+        try:
+            if path.stat().st_mtime < limit:
+                shutil.rmtree(path) if path.is_dir() else path.unlink()
+                removed += 1
+        except FileNotFoundError:
+            continue
+    return removed
 
 
 def _keep(lay: Layout) -> int:
@@ -324,45 +483,120 @@ def _safe_name(name: str) -> bool:
         and (name in ('manifest.json', 'config.json') or parts[0] in ('data', 'projects'))
 
 
+# PF-012: resource budget of an archive check (module values; tests lower them). Members are streamed in CHUNK-sized
+# pieces — memory does not grow with the archive — and the budget is enforced before anything is unpacked or swapped.
+CHUNK = 1 << 20
+MAX_MEMBERS = 20_000
+MAX_MANIFEST_BYTES = 4 << 20
+MAX_MEMBER_BYTES = 4 << 30
+MAX_TOTAL_BYTES = 16 << 30
+REQUIRED = ('data/data.sqlite', 'data/control.sqlite')
+SHA256_HEX = re.compile(r'[0-9a-f]{64}')
+
+
+def _manifest_ok(manifest) -> bool:
+    """Schema of manifest.json written by backup()."""
+    if not isinstance(manifest, dict) or manifest.get('format') != FORMAT:
+        return False
+    schema, files = manifest.get('schema'), manifest.get('files')
+    return (isinstance(schema, dict) and set(schema) == {'data', 'control'}
+            and all(isinstance(v, int) and not isinstance(v, bool) and v >= 0 for v in schema.values())
+            and isinstance(files, dict) and all(isinstance(k, str) and isinstance(v, str) and SHA256_HEX.fullmatch(v) for k, v in files.items())
+            and all(isinstance(manifest.get(k, ''), str) for k in ('app_version', 'created_at', 'reason'))
+            and isinstance(manifest.get('excluded', []), list))
+
+
+def _stream(archive: zipfile.ZipFile, info: zipfile.ZipInfo, sink=None) -> str:
+    """SHA-256 of one member read in CHUNK pieces (optionally written to `sink`); never more than its declared size."""
+    h, total = hashlib.sha256(), 0
+    with archive.open(info) as member:
+        for chunk in iter(lambda: member.read(CHUNK), b''):
+            total += len(chunk)
+            if total > info.file_size or total > MAX_MEMBER_BYTES:
+                raise OpsError(f'Element {info.filename} przekracza zadeklarowany rozmiar lub limit kopii.')
+            h.update(chunk)
+            if sink is not None:
+                sink.write(chunk)
+    return h.hexdigest()
+
+
+def _checked_members(archive: zipfile.ZipFile) -> tuple[dict, dict[str, zipfile.ZipInfo]]:
+    """Structure, budget and manifest contract of an open archive (no member is hashed yet)."""
+    infos = archive.infolist()
+    names = [i.filename for i in infos]
+    if len(infos) > MAX_MEMBERS:
+        raise OpsError(f'Kopia ma więcej niż {MAX_MEMBERS} elementów — odrzucona przed rozpakowaniem.')
+    if len(set(names)) != len(names):
+        raise OpsError('Kopia zawiera zduplikowane nazwy elementów — odrzucona.')
+    if 'manifest.json' not in names or any(not _safe_name(n) or i.is_dir() for n, i in zip(names, infos)):
+        raise OpsError('Kopia zawiera niedozwolone ścieżki lub nie ma manifestu.')
+    by_name = {i.filename: i for i in infos}
+    if by_name['manifest.json'].file_size > MAX_MANIFEST_BYTES:
+        raise OpsError('Manifest kopii przekracza dopuszczalny rozmiar.')
+    total = sum(i.file_size for i in infos)
+    if total > MAX_TOTAL_BYTES or any(i.file_size > MAX_MEMBER_BYTES for i in infos):
+        raise OpsError('Kopia przekracza dopuszczalny rozmiar po rozpakowaniu — odrzucona przed rozpakowaniem.')
+    try:
+        manifest = json.loads(archive.read('manifest.json'))
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise OpsError('Nieznany format kopii lub manifest niezgodny z zawartością.') from exc
+    if not _manifest_ok(manifest) or set(manifest['files']) != set(names) - {'manifest.json'} \
+            or any(r not in manifest['files'] for r in REQUIRED):
+        raise OpsError('Nieznany format kopii lub manifest niezgodny z zawartością.')
+    expected = expected_versions()
+    if manifest['schema']['data'] > expected['data'] or manifest['schema']['control'] > expected['control']:
+        raise OpsError('Kopia pochodzi z nowszej wersji aplikacji — zaktualizuj aplikację przed odtworzeniem.')
+    return manifest, by_name
+
+
 def verify_backup(path: Path) -> dict:
-    """Archive paths (no traversal), SHA-256 of every member, format and schema compatibility."""
+    """Archive paths (no traversal), unique names, manifest schema and required files, resource budget, SHA-256 of
+    every member (streamed — bounded memory), format and schema compatibility (PF-012)."""
     try:
         archive = zipfile.ZipFile(path)
     except (OSError, zipfile.BadZipFile) as exc:
         raise OpsError('Plik nie jest poprawną kopią zapasową (ZIP).') from exc
     with archive:
-        names = archive.namelist()
-        if 'manifest.json' not in names or any(not _safe_name(n) for n in names):
-            raise OpsError('Kopia zawiera niedozwolone ścieżki lub nie ma manifestu.')
-        manifest = json.loads(archive.read('manifest.json'))
-        if manifest.get('format') != FORMAT or set(manifest.get('files', {})) != set(names) - {'manifest.json'}:
-            raise OpsError('Nieznany format kopii lub manifest niezgodny z zawartością.')
+        manifest, infos = _checked_members(archive)
         for name, digest in manifest['files'].items():
-            if hashlib.sha256(archive.read(name)).hexdigest() != digest:
+            try:
+                actual = _stream(archive, infos[name])
+            except (zipfile.BadZipFile, OSError, EOFError) as exc:
+                raise OpsError(f'Element {name} jest uszkodzony — kopia odrzucona.') from exc
+            if actual != digest:
                 raise OpsError(f'Suma kontrolna niezgodna: {name} — kopia uszkodzona.')
-    expected = expected_versions()
-    if manifest['schema']['data'] > expected['data'] or manifest['schema']['control'] > expected['control']:
-        raise OpsError('Kopia pochodzi z nowszej wersji aplikacji — zaktualizuj aplikację przed odtworzeniem.')
     return manifest
 
 
 def restore(lay: Layout, archive_path: Path, hook=None) -> dict:
-    """Restore while the application is stopped. Verified staging, PRE_RESTORE backup, journaled swap."""
-    if running(lay):
+    """Restore while the application is stopped. Verified staging, PRE_RESTORE backup, journaled swap — the whole
+    operation under the home lock (PF-007): no start-up, migration or second restore can touch the home meanwhile."""
+    if running(lay) and not holds_home(lay):
         raise OpsError('Zatrzymaj aplikację przed odtworzeniem kopii (app.lock).')
+    with home_lock(lay):
+        if running(lay):
+            raise OpsError('Zatrzymaj aplikację przed odtworzeniem kopii (app.lock).')
+        return _restore(lay, archive_path, hook)
+
+
+def _restore(lay: Layout, archive_path: Path, hook=None) -> dict:
     recover_restore(lay)
     manifest = verify_backup(archive_path)
     now = clock()
     staging = lay.home / f'restore-staging-{_stamp(now)}'
     shutil.rmtree(staging, ignore_errors=True)
     with zipfile.ZipFile(archive_path) as archive:
-        for name in manifest['files']:
+        manifest, infos = _checked_members(archive)  # the same contract again on the file actually unpacked
+        needed = sum(infos[n].file_size for n in manifest['files'])
+        free = shutil.disk_usage(lay.home).free
+        if free < 2 * needed + (64 << 20):  # staging + the PRE_RESTORE backup, with a margin
+            raise OpsError('Za mało miejsca na dysku do odtworzenia tej kopii — dane bez zmian.')
+        for name, digest in manifest['files'].items():  # streamed copy, hashed on the way (PF-012)
             target = staging / name
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(archive.read(name))
-    for name, digest in manifest['files'].items():
-        if _sha256(staging / name) != digest:
-            raise OpsError(f'Rozpakowany plik niezgodny z manifestem: {name}.')
+            with target.open('wb') as sink:
+                if _stream(archive, infos[name], sink) != digest:
+                    raise OpsError(f'Rozpakowany plik niezgodny z manifestem: {name}.')
     for db in ('data/data.sqlite', 'data/control.sqlite'):
         conn = sqlite3.connect(staging / db)
         try:
@@ -417,6 +651,13 @@ def recover_restore(lay: Layout) -> dict | None:
     """Complete an interrupted restore (roll forward from the verified staging) before anything opens the databases."""
     if not lay.journal.exists():
         return None
+    with home_lock(lay):
+        return _recover_restore(lay)
+
+
+def _recover_restore(lay: Layout) -> dict | None:
+    if not lay.journal.exists():  # completed by another process before this one got the lock
+        return None
     journal = json.loads(lay.journal.read_text(encoding='utf-8'))
     for item in SWAP_ITEMS:
         staged, current = lay.home / journal['staging'] / item, lay.home / item
@@ -433,6 +674,11 @@ def prepare(home: Path, mode: str = 'LOCAL') -> tuple[Layout, dict]:
     """Startup sequence of LOCAL/TEST mode: finish an interrupted restore, create the home, validate the config, back up
     before a schema migration, open (migrate) both databases."""
     lay = Layout(Path(home))
+    with home_lock(lay):  # PF-007: restore recovery, home creation and migrations exclusively
+        return _prepare(lay, home, mode)
+
+
+def _prepare(lay: Layout, home: Path, mode: str) -> tuple[Layout, dict]:
     if lay.journal.exists():
         recover_restore(lay)
     lay = init_home(home, mode)

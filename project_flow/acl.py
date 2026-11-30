@@ -5,6 +5,10 @@ Coordinator (PROJECT_MANAGER) sees everything. A department role sees: its own t
 dependencies or incoming handoffs; documents it owns or receives; handoffs it sends or receives; materials, changes and
 mapped records (equipment, I/O points, commissioning) of its departments or of its visible tasks. Everything else is
 invisible — and "invisible" must look exactly like "does not exist" to the caller.
+
+Field level (PF-001): a visible record keeps only links to tasks the scope may see — a material linked to an invisible
+task looks like a material without a linked task, a change lists only the visible affected tasks. Anything derived from
+records (risks, counts, readiness explanations) must be computed on this projection, never on the full state.
 """
 from __future__ import annotations
 
@@ -45,37 +49,114 @@ def visible_tasks(state: dict, scope: Scope) -> set[str]:
     return (mine | related) & set(tasks)
 
 
-def visible(state: dict, kind: str, key: str, scope: Scope | None) -> bool:
-    """None scope = the system itself (deterministic generators); a missing role sees nothing."""
+def visible(state: dict, kind: str, key: str, scope: Scope | None, tasks: set[str] | None = None) -> bool:
+    """None scope = the system itself (deterministic generators); a missing role sees nothing.
+    `tasks` may pass visible_tasks(state, scope) precomputed by a caller that checks many records."""
     if scope is None:
         return True
     if scope.is_pm:
         return (kind, key) in state
     if scope.role is None or (kind, key) not in state:
         return False
-    e, depts = state[(kind, key)], scope.departments
+    return visible_record(state, kind, key, state[(kind, key)], scope, tasks)
+
+
+def visible_record(state: dict, kind: str, key: str, e: dict, scope: Scope, tasks: set[str] | None = None) -> bool:
+    """The record rule applied to given fields `e` (e.g. a source's own record shown next to the model's value)."""
+    if scope.is_pm:
+        return True
+    if scope.role is None:
+        return False
+    depts = scope.departments
+    if kind in ('Task', 'Readiness', 'Dependency', 'Material', 'Change') and tasks is None:
+        tasks = visible_tasks(state, scope)
     if kind in ('Task', 'Readiness'):
-        return key in visible_tasks(state, scope)
+        return key in tasks
     if kind == 'Document':
         return e.get('department') in depts or any(h.get('doc_id') == key and h.get('to_department') in depts
                                                    for h in _of(state, 'Handoff').values())
     if kind in ('Handoff', 'HandoffState'):
         return e.get('from_department') in depts or e.get('to_department') in depts
     if kind == 'Dependency':
-        tasks = visible_tasks(state, scope)
         return e.get('task_id') in tasks or e.get('depends_on_task_id') in tasks
     if kind == 'Material':
-        return e.get('department') in depts or e.get('task_id') in visible_tasks(state, scope)
+        return e.get('department') in depts or e.get('task_id') in tasks
     if kind == 'Change':
-        tasks = visible_tasks(state, scope)
-        return e.get('department') in depts or any(t.strip() in tasks for t in e.get('affected_task_ids', '').split(','))
+        return e.get('department') in depts or any(t.strip() in tasks for t in (e.get('affected_task_ids') or '').split(','))
     if kind in ('Equipment', 'IOPoint', 'Commissioning'):
         return e.get('department') in depts
     return False
 
 
+def redact(kind: str, fields: dict, tasks: set[str]) -> dict:
+    """Fields of a visible record without links to tasks outside `tasks` (the scope's visible tasks)."""
+    if kind == 'Material' and fields.get('task_id') and fields['task_id'] not in tasks:
+        return {**fields, 'task_id': ''}
+    if kind == 'Change' and fields.get('affected_task_ids'):
+        ids = [t.strip() for t in fields['affected_task_ids'].split(',') if t.strip()]
+        kept = [t for t in ids if t in tasks]
+        if kept != ids:
+            return {**fields, 'affected_task_ids': ', '.join(kept)}
+    return fields
+
+
 def filter_state(state: dict, scope: Scope | None) -> dict:
-    """The authorised view of a state: only entities the scope may see (findings only for the coordinator)."""
+    """The authorised view of a state: only entities the scope may see (findings only for the coordinator), each with
+    only the fields the scope may see (see redact)."""
     if scope is None or scope.is_pm:
         return dict(state)
-    return {k: v for k, v in state.items() if k[0] != 'Finding' and visible(state, k[0], k[1], scope)}
+    tasks = visible_tasks(state, scope) if scope.role is not None else set()
+    return {k: redact(k[0], v, tasks) for k, v in state.items()
+            if k[0] != 'Finding' and visible(state, k[0], k[1], scope, tasks)}
+
+
+# PF-006: the one explicit cross-department exception. On a device card (records joined ONLY by relations an
+# administrator configured), a record of another department that is linked to a card the scope may see is shown with
+# these fields and the relation's join field — enough for the I/O signal and FAT/SAT context of a device, without
+# serial numbers, quantities, dates of deliveries, owners or task links. Pilot default until the Product Owner
+# confirms the field list per department (docs/ACL.md); everything not listed stays hidden.
+RELATION_FIELDS = {
+    'Equipment': ('tag', 'name', 'description', 'cabinet'),
+    'IOPoint': ('io_tag', 'device', 'signal', 'cabinet', 'channel', 'doc_id'),
+    'Commissioning': ('test_id', 'device', 'test_type', 'planned_date', 'test_result'),
+    'Change': ('change_id', 'title', 'status', 'device'),
+    'Document': ('doc_id', 'title', 'revision', 'status'),
+    'Material': ('material_id', 'description', 'status'),
+}
+
+
+def relation_fields(kind: str, fields: dict, join_field: str) -> dict:
+    allowed = set(RELATION_FIELDS.get(kind, ())) | {join_field}
+    return {f: v for f, v in fields.items() if f in allowed}
+
+
+def project_cards(cards: list[dict], state: dict, scope: Scope | None) -> list[dict]:
+    """Device cards under the shared rule (PF-006), record by record: a card is shown when at least one of its records
+    is visible to the scope; visible records keep their fields (with task links redacted), records of other departments
+    keep only relation_fields and are marked as shared. The coordinator (and the system) sees the full cards."""
+    if scope is None or scope.is_pm:
+        return cards
+    tasks = visible_tasks(state, scope) if scope.role is not None else set()
+    out = []
+    for card in cards:
+        records, meta, own_any = {}, {}, False
+        for sid, fields in card['records'].items():
+            m = dict(card['meta'][sid])
+            own = visible_record(state, m['kind'], m['record_key'], fields, scope, tasks)
+            own_any |= own
+            records[sid] = redact(m['kind'], fields, tasks) if own else relation_fields(m['kind'], fields, m['join_field'])
+            meta[sid] = {**m, 'shared': not own}
+        links = {}
+        for name, link in card['links'].items():
+            matches, link_meta = [], {}
+            for match in link['matches']:
+                key, fields = match['key'], {f: v for f, v in match.items() if f != 'key'}
+                own = visible_record(state, link['kind'], key, fields, scope, tasks)
+                own_any |= own
+                shown = redact(link['kind'], fields, tasks) if own else relation_fields(link['kind'], fields, link['field'])
+                matches.append({'key': key, **shown})
+                link_meta[key] = {**link['meta'].get(key, {}), 'shared': not own}
+            links[name] = {**link, 'matches': matches, 'meta': link_meta}
+        if own_any:
+            out.append({**card, 'records': records, 'meta': meta, 'links': links})
+    return out

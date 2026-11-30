@@ -84,8 +84,10 @@ def run_local(args) -> int:
 
     from .. import ops
     mode = 'TEST' if args.test_mode else 'LOCAL'
+    home = args.home or (ops.default_home() if mode == 'LOCAL' else ops.default_home() / 'test')
     try:
-        lay, conf = ops.prepare(args.home or (ops.default_home() if mode == 'LOCAL' else ops.default_home() / 'test'), mode)
+        ops.acquire_home(ops.Layout(home))  # PF-007: held for the process lifetime (released by the OS on exit)
+        lay, conf = ops.prepare(home, mode)
         ops.mark_running(lay)
     except ops.OpsError as exc:
         print(f'Uruchomienie wstrzymane: {exc}', file=sys.stderr)

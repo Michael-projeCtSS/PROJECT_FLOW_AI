@@ -203,14 +203,19 @@ def _daily(c: _Ctx) -> dict:
 
 
 def _materials(c: _Ctx) -> list[dict]:
+    return material_risks(c.of('Material'), c.of('Task'), c.today)
+
+
+def material_risks(materials: dict[str, dict], tasks: dict[str, dict], today: date) -> list[dict]:
+    """Material risks over the given records only. A caller with a department scope passes the ACL projection
+    (acl.filter_state), so no risk can be derived from a record the scope may not see (PF-001)."""
     items = []
-    tasks = c.of('Task')
-    for mid, m in sorted(c.of('Material').items()):
+    for mid, m in sorted(materials.items()):
         if m.get('status') == 'DELIVERED':
             continue
-        due, eta = tasks.get(m.get('task_id', ''), {}).get('due_date', ''), m.get('eta', '')
+        due, eta = (tasks.get(m.get('task_id') or '') or {}).get('due_date') or '', m.get('eta') or ''
         reasons = (['SHORTAGE'] if m.get('status') == 'SHORTAGE' else []) + \
-            (['ETA_PASSED'] if eta and eta < c.today.isoformat() else []) + \
+            (['ETA_PASSED'] if eta and eta < today.isoformat() else []) + \
             (['ETA_AFTER_TASK_DUE'] if eta and due and eta > due else []) + (['ETA_UNKNOWN'] if not eta else [])
         if reasons:
             items.append({'material_id': mid, 'task_id': m.get('task_id'), 'description': m.get('description', ''),
@@ -354,8 +359,10 @@ def _section_status(value: Any) -> str:
 
 
 def build(conn: sqlite3.Connection, root: Path, project_id: str, report_type: str, now: datetime,
-          role: str | None = None, thresholds: dict | None = None, allowed: bool = True) -> dict:
-    """allowed=False (decided by the caller's ACL) yields an explicit FORBIDDEN report without reading data."""
+          role: str | None = None, thresholds: dict | None = None, allowed: bool = True, projection: dict | None = None) -> dict:
+    """allowed=False (decided by the caller's ACL) yields an explicit FORBIDDEN report without reading data.
+    `projection`: model.project_state() the caller already computed for this project and moment with the project's own
+    thresholds (PF-008: one projection per request) — ignored when custom thresholds are given."""
     if report_type not in TITLES:
         raise ValueError('UNKNOWN_REPORT_TYPE')
     matches = registered(root, project_id)
@@ -370,7 +377,10 @@ def build(conn: sqlite3.Connection, root: Path, project_id: str, report_type: st
         return {'report_type': report_type, 'title': TITLES[report_type], 'project_id': project_id, 'audience': 'external',
                 'generated_at_local': local.strftime('%Y-%m-%d %H:%M'), 'report_date_local': today.isoformat(),
                 'timezone': TIMEZONE, **_external(conn, project, today)}
-    ps = model.project_state(conn, project, _utc(now), today, t['source_max_age_days'])
+    if projection is not None and thresholds is None:
+        ps = projection
+    else:
+        ps = model.project_state(conn, project, _utc(now), today, t['source_max_age_days'])
     src = ps['primary']
     report: dict[str, Any] = {
         'report_type': report_type, 'title': TITLES[report_type], 'project_id': project_id,

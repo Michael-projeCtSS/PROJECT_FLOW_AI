@@ -18,9 +18,12 @@ from .workflow import derive
 
 
 def source_status(conn: sqlite3.Connection, project_id: str, source_id: str, today: date, max_age: int, moment: str) -> dict:
+    # PF-008: the latest check and the latest successful one only (not the whole check history of the source)
     rows = conn.execute('SELECT outcome, as_of, checked_at, error_code FROM source_checks WHERE project_id = ? '
-                        'AND source_id = ? AND checked_at <= ? ORDER BY id DESC', (project_id, source_id, moment)).fetchall()
-    last_ok = next((r for r in rows if r[0] != 'FAILED'), None)
+                        'AND source_id = ? AND checked_at <= ? ORDER BY id DESC LIMIT 1', (project_id, source_id, moment)).fetchall()
+    last_ok = rows[0] if rows and rows[0][0] != 'FAILED' else conn.execute(
+        "SELECT outcome, as_of, checked_at, error_code FROM source_checks WHERE project_id = ? AND source_id = ? AND checked_at <= ? "
+        "AND outcome <> 'FAILED' ORDER BY id DESC LIMIT 1", (project_id, source_id, moment)).fetchone()
     out = {'source_id': source_id, 'status': 'AVAILABLE', 'error_code': None,
            'last_checked_utc': rows[0][2] if rows else None, 'last_valid_as_of': last_ok[1] if last_ok else None}
     if not rows:
@@ -30,6 +33,31 @@ def source_status(conn: sqlite3.Connection, project_id: str, source_id: str, tod
     elif not 0 <= (today - date.fromisoformat(rows[0][1])).days <= max_age:
         out['status'] = 'STALE'
     return out
+
+
+BUSINESS_MAX_AGE_DAYS = 14  # PF-013 default policy: business data older than this needs confirmation by its owner
+
+
+def business_max_age(entry: dict) -> int:
+    """Per-project policy `workflow.freshness.business_max_age_days` (0-365), default BUSINESS_MAX_AGE_DAYS."""
+    value = ((entry.get('workflow') or {}).get('freshness') or {}).get('business_max_age_days', BUSINESS_MAX_AGE_DAYS)
+    return value if isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 365 else BUSINESS_MAX_AGE_DAYS
+
+
+def business_freshness(conn: sqlite3.Connection, project_id: str, source_id: str, today: date, max_age: int, moment: str) -> dict:
+    """PF-013: when the OWNER last updated the data — distinct from when the file was last read correctly (source_status).
+    The primary schedule carries `updated_at` per task (the snapshot keeps the latest); mapped sources carry no business
+    date. CURRENT / OLD (older than the policy: confirm with the owner) / NO_BUSINESS_DATE / NOT_INGESTED."""
+    row = conn.execute("SELECT s.business_updated_at FROM source_checks c JOIN snapshots s ON s.id = c.snapshot_id "
+                       "WHERE c.project_id = ? AND c.source_id = ? AND c.checked_at <= ? AND c.outcome <> 'FAILED' "
+                       'ORDER BY c.id DESC LIMIT 1', (project_id, source_id, moment)).fetchone()
+    if row is None:
+        return {'business_updated_at': None, 'business_age_days': None, 'business_state': 'NOT_INGESTED', 'business_max_age_days': max_age}
+    if not row[0]:
+        return {'business_updated_at': None, 'business_age_days': None, 'business_state': 'NO_BUSINESS_DATE', 'business_max_age_days': max_age}
+    age = (today - date.fromisoformat(row[0][:10])).days
+    return {'business_updated_at': row[0][:10], 'business_age_days': age, 'business_state': 'OLD' if age > max_age else 'CURRENT',
+            'business_max_age_days': max_age}
 
 
 def project_state(conn: sqlite3.Connection, entry: dict, moment: str, today: date, max_age: int,

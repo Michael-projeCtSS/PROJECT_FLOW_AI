@@ -38,7 +38,7 @@ SYNTHETIC_INBOX = (  # fictional senders on reserved example domains; no real pe
      'body': 'Dzień dobry, proszę o aktualny status projektu.'},
     {'message_key': 'SYN-002', 'auth': 'mx.example.com; spf=pass smtp.mailfrom=example.com; dkim=pass header.d=example.com; dmarc=pass header.from=example.com', 'sender': 'customer-c@example.com', 'subject': 'Project status update', 'language': 'en',
      'body': 'Hello, could you send the current project status?'},
-    {'message_key': 'SYN-003', 'auth': 'mx.example.com; spf=pass dkim=pass dmarc=pass header.from=example.org', 'sender': 'unknown@example.org', 'subject': '[DEMO-A] status', 'language': 'pl',
+    {'message_key': 'SYN-003', 'auth': 'mx.example.com; spf=pass smtp.mailfrom=example.org; dkim=pass header.d=example.org; dmarc=pass header.from=example.org', 'sender': 'unknown@example.org', 'subject': '[DEMO-A] status', 'language': 'pl',
      'body': 'Proszę o status projektu.'},
     {'message_key': 'SYN-004', 'auth': 'mx.example.com; spf=pass smtp.mailfrom=example.com; dkim=pass header.d=example.com; dmarc=pass header.from=example.com', 'sender': 'customer-a@example.com', 'subject': '[DEMO-A] [DEMO-C] dokumentacja', 'language': 'pl',
      'body': 'Proszę o listę dokumentacji obu projektów.'},
@@ -93,7 +93,8 @@ def receive(conn_ctl, message, now: datetime) -> bool:
     and sender trust. Returns False for a duplicate (redelivery)."""
     item = _item(message)
     project, assignment, candidates = assign_auto(conn_ctl, item.sender, item.subject)
-    level, detail = mail_providers.trust(item.sender, item.auth_results)
+    ingress = mail_providers.SYNTHETIC_INGRESS if item.provider == 'synthetic' else settings(conn_ctl)['trusted_authserv_id']
+    level, detail = mail_providers.trust(item.sender, item.auth_results, ingress)  # PF-003: only the trusted server's result
     received = item.received_at.replace('+00:00', 'Z') if item.received_at else store.utc_stamp(now)
     with control._tx(conn_ctl):
         if conn_ctl.execute('INSERT INTO mail_messages (message_key, sender, subject, body, language, received_at, synthetic, project_id, '
@@ -254,7 +255,8 @@ def draft(conn_data, conn_ctl, user: dict, key: str, now: datetime) -> str:
     case_key = copilot.create_client_reply_case(conn_ctl, conn_data, user, m['project_id'], m['language'], now, recipients=[m['sender']],
                                                 origin=f'mail:{key}', subject=f"Re: {m['subject']}",
                                                 config={'authorized_senders': sorted(authorised)},
-                                                mail={'mail': key, 'assignment_version': m['assignment_version']},
+                                                mail={'mail': key, 'assignment_version': m['assignment_version'],
+                                                      'sender_trust': m['trust'], 'sender_trust_basis': m['trust_detail']},  # PF-003
                                                 dedup_key=store.key('mail-reply', key, m['assignment_version'], attempt))
     with control._tx(conn_ctl):
         if conn_ctl.execute('UPDATE mail_messages SET case_key = ? WHERE message_key = ? AND assignment_version = ? AND project_id = ?',
@@ -269,7 +271,8 @@ def draft(conn_data, conn_ctl, user: dict, key: str, now: datetime) -> str:
 # --- Sprint 08 / ETAP E: live sync, sender confirmation, summaries, retention, settings -------------------------------
 
 clock = lambda: datetime.now(timezone.utc)  # noqa: E731 - real clock for retention; replaced in tests
-SETTINGS_KEYS = ('provider', 'mailbox', 'enabled', 'retention_days', 'last_sync_at', 'last_outcome', 'last_error', 'updated_at', 'updated_by')
+SETTINGS_KEYS = ('provider', 'mailbox', 'enabled', 'retention_days', 'last_sync_at', 'last_outcome', 'last_error', 'updated_at', 'updated_by',
+                 'trusted_authserv_id')
 
 
 def settings(conn_ctl) -> dict:
@@ -291,11 +294,16 @@ def save_settings(conn_ctl, actor: dict, form: dict, now: datetime) -> None:
     if not 1 <= retention <= 3650:
         raise MailError('Retencja treści: 1–3650 dni.')
     enabled = 1 if str(form.get('enabled', '0')) in ('1', 'on') else 0
+    ingress = str(form.get('trusted_authserv_id') or '').strip().casefold()
+    if ingress and not mail_providers.AUTHSERV_ID.fullmatch(ingress):
+        raise MailError('Zaufany serwer odbiorczy: nazwa hosta (authserv-id) z nagłówka Authentication-Results.')
     with control._tx(conn_ctl, actor):
-        conn_ctl.execute('UPDATE mail_settings SET provider = ?, mailbox = ?, enabled = ?, retention_days = ?, updated_at = ?, updated_by = ? WHERE id = 1',
-                         (provider, mailbox if provider == 'graph' else '', enabled, retention, store.utc_stamp(now), actor['username']))
+        conn_ctl.execute('UPDATE mail_settings SET provider = ?, mailbox = ?, enabled = ?, retention_days = ?, updated_at = ?, updated_by = ?, '
+                         'trusted_authserv_id = ? WHERE id = 1',
+                         (provider, mailbox if provider == 'graph' else '', enabled, retention, store.utc_stamp(now), actor['username'],
+                          ingress if provider == 'graph' else ''))
         control.audit(conn_ctl, actor, 'MAIL_SETTINGS_CHANGED', new={'provider': provider, 'mailbox': mailbox, 'enabled': bool(enabled),
-                                                                     'retention_days': retention})
+                                                                     'retention_days': retention, 'trusted_authserv_id': ingress})
 
 
 def _provider(conn_ctl, s: dict):
@@ -306,35 +314,93 @@ def _provider(conn_ctl, s: dict):
     return mail_providers.GraphMailProvider(source_io._graph_client(conn_ctl), s['mailbox'])
 
 
-def sync(conn_ctl, now: datetime, provider=None) -> dict:
-    """Incremental, read-only sync. The cursor is advanced only after every fetched message is stored (a crash means a
-    re-fetch, and dedup makes it harmless); an expired delta cursor triggers a full resync with dedup."""
+CHECKPOINT = 'inbox:checkpoint'  # mail_cursors.folder of the paging checkpoint (PF-010)
+PAGES_PER_RUN = mail_providers.MAX_PAGES
+
+
+def _put_cursor(conn_ctl, provider: str, mailbox: str, folder: str, value: str | None) -> None:
+    if value is None:
+        conn_ctl.execute('DELETE FROM mail_cursors WHERE provider = ? AND mailbox = ? AND folder = ?', (provider, mailbox, folder))
+    else:
+        conn_ctl.execute('INSERT INTO mail_cursors VALUES (?, ?, ?, ?, ?) ON CONFLICT (provider, mailbox, folder) DO UPDATE SET '
+                         'cursor = excluded.cursor, updated_at = excluded.updated_at', (provider, mailbox, folder, value, store.utc_stamp(clock())))
+
+
+def _get_cursor(conn_ctl, provider: str, mailbox: str, folder: str) -> str | None:
+    row = conn_ctl.execute('SELECT cursor FROM mail_cursors WHERE provider = ? AND mailbox = ? AND folder = ?',
+                           (provider, mailbox, folder)).fetchone()
+    return row[0] if row else None
+
+
+def _sync_status(conn_ctl, outcome: str, error: str = '') -> None:
+    with control._tx(conn_ctl):
+        conn_ctl.execute('UPDATE mail_settings SET last_sync_at = ?, last_outcome = ?, last_error = ? WHERE id = 1',
+                         (store.utc_stamp(clock()), outcome, error))
+
+
+def sync(conn_ctl, now: datetime, provider=None, pages: int | None = None) -> dict:
+    """Incremental, read-only sync in batches (PF-010). Each delta page is stored (idempotent by provider id and
+    Internet-Message-ID) and then a persistent checkpoint (the page's nextLink, bound to the provider, the mailbox and
+    the delta cursor the cycle started from) is saved — so a mailbox larger than the page budget of one run completes
+    over several runs (outcome PARTIAL), and a crash or a repeated page only re-fetches what dedup ignores. The delta
+    cursor moves only with the final deltaLink. An expired checkpoint restarts the cycle from its base cursor, an expired
+    delta cursor triggers a full resync; a checkpoint of another mailbox or configuration is discarded."""
     s = settings(conn_ctl)
     if not s['enabled'] and provider is None:
         raise MailError('Synchronizacja poczty jest wyłączona.')
     prov = provider or _provider(conn_ctl, s)
-    mailbox = getattr(prov, 'mailbox', '')
-    row = conn_ctl.execute("SELECT cursor FROM mail_cursors WHERE provider = ? AND mailbox = ? AND folder = 'inbox'", (prov.name, mailbox)).fetchone()
-    resync = False
-    try:
-        try:
-            items, cursor = prov.fetch(row[0] if row else None)
-        except MailProviderError as exc:
-            if exc.code != 'CURSOR_EXPIRED':
-                raise
-            items, cursor, resync = *prov.fetch(None), True
-    except (MailProviderError, source_io.SourceError) as exc:
+    name, mailbox = prov.name, getattr(prov, 'mailbox', '')
+    binding = store.key('mail-sync', name, mailbox, getattr(prov, 'initial', lambda: '')())
+    cursor = _get_cursor(conn_ctl, name, mailbox, 'inbox')
+    saved = _get_cursor(conn_ctl, name, mailbox, CHECKPOINT)
+    checkpoint = json.loads(saved) if saved else None
+    if checkpoint and (checkpoint.get('binding') != binding or checkpoint.get('base') != (cursor or '')):
         with control._tx(conn_ctl):
-            conn_ctl.execute("UPDATE mail_settings SET last_sync_at = ?, last_outcome = 'FAILED', last_error = ? WHERE id = 1",
-                             (store.utc_stamp(clock()), getattr(exc, 'code', 'ERROR')))
-        return {'outcome': 'FAILED', 'code': getattr(exc, 'code', 'ERROR'), 'new': 0, 'duplicates': 0}
-    new = sum(receive(conn_ctl, item, now) for item in items)
-    with control._tx(conn_ctl):
-        conn_ctl.execute("INSERT INTO mail_cursors VALUES (?, ?, 'inbox', ?, ?) ON CONFLICT (provider, mailbox, folder) DO UPDATE SET "
-                         'cursor = excluded.cursor, updated_at = excluded.updated_at', (prov.name, mailbox, cursor, store.utc_stamp(clock())))
-        conn_ctl.execute("UPDATE mail_settings SET last_sync_at = ?, last_outcome = 'OK', last_error = '' WHERE id = 1", (store.utc_stamp(clock()),))
-    purged = apply_retention(conn_ctl, now)
-    return {'outcome': 'OK', 'new': new, 'duplicates': len(items) - new, 'resync': resync, 'purged': purged}
+            _put_cursor(conn_ctl, name, mailbox, CHECKPOINT, None)  # another mailbox/configuration or cursor: start over
+        checkpoint = None
+    url = checkpoint['next_link'] if checkpoint else cursor
+    resync, new, duplicates, done, restarts = False, 0, 0, 0, 0
+    try:
+        while done < (pages or PAGES_PER_RUN):
+            try:
+                items, next_link, delta_link = prov.page(url)
+            except MailProviderError as exc:
+                if exc.code != 'CURSOR_EXPIRED' or url is None or restarts >= 2:
+                    raise
+                restarts += 1
+                with control._tx(conn_ctl):
+                    _put_cursor(conn_ctl, name, mailbox, CHECKPOINT, None)
+                    if checkpoint is not None and url == checkpoint['next_link']:
+                        url = cursor  # expired paging link: again from the cycle's base cursor (dedup)
+                    else:
+                        _put_cursor(conn_ctl, name, mailbox, 'inbox', None)  # expired delta cursor: full resync
+                        url, cursor, resync = None, None, True
+                checkpoint = None
+                continue
+            for item in items:
+                if receive(conn_ctl, item, now):
+                    new += 1
+                else:
+                    duplicates += 1
+            done += 1
+            with control._tx(conn_ctl):
+                if delta_link:
+                    _put_cursor(conn_ctl, name, mailbox, 'inbox', delta_link)
+                    _put_cursor(conn_ctl, name, mailbox, CHECKPOINT, None)
+                else:
+                    checkpoint = {'next_link': next_link, 'base': cursor or '', 'binding': binding,
+                                  'pages': (checkpoint or {}).get('pages', 0) + 1}
+                    _put_cursor(conn_ctl, name, mailbox, CHECKPOINT, json.dumps(checkpoint))
+            if delta_link:
+                _sync_status(conn_ctl, 'OK')
+                return {'outcome': 'OK', 'new': new, 'duplicates': duplicates, 'resync': resync, 'pages': done,
+                        'purged': apply_retention(conn_ctl, now)}
+            url = next_link
+    except (MailProviderError, source_io.SourceError) as exc:
+        _sync_status(conn_ctl, 'FAILED', getattr(exc, 'code', 'ERROR'))  # stored pages and the checkpoint stay
+        return {'outcome': 'FAILED', 'code': getattr(exc, 'code', 'ERROR'), 'new': new, 'duplicates': duplicates, 'pages': done}
+    _sync_status(conn_ctl, 'PARTIAL')  # page budget of this run used up: the next run continues from the checkpoint
+    return {'outcome': 'PARTIAL', 'new': new, 'duplicates': duplicates, 'resync': resync, 'pages': done, 'purged': 0}
 
 
 def apply_retention(conn_ctl, now: datetime) -> int:

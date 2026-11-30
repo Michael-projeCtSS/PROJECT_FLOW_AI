@@ -9,12 +9,12 @@ from email.parser import BytesParser
 from email.policy import HTTP
 from urllib.parse import quote
 
-from fastapi import Request
+from fastapi import Depends, Request
 from fastapi.responses import RedirectResponse
 
-from .. import connect, control, maintenance, reports, source_io, store
+from .. import acl, connect, control, maintenance, reports, source_io, store
 from ..core import MAX_FILE
-from . import auth, data
+from . import auth, data, forms
 
 STEPS = ('Projekt', 'Typ źródła', 'Plik', 'Arkusz', 'Wiersz nagłówków', 'Kolumny i identyfikator', 'Typy i pola wymagane',
          'Normalizacja statusów', 'Podgląd i walidacja', 'Zatwierdzenie importu')
@@ -105,15 +105,19 @@ def install(app, cfg, dbs, user_of, render, read_form, one, admin_of) -> None:
     def source_page(request, dconn, aconn, sid: str, **extra):
         src = connect.source(aconn, sid)
         project = project_of(aconn, src['project_id'])
+        operator = control.source_operator(aconn, user_of(request, aconn), src['project_id'])
         row = next(r for r in source_rows(dconn, project) if r['source_id'] == sid)
         checks = [dict(zip(('checked_at', 'outcome', 'error_code', 'recovered'), r)) for r in dconn.execute(
             'SELECT checked_at, outcome, error_code, recovered FROM source_checks WHERE project_id = ? AND source_id = ? '
             'ORDER BY id DESC LIMIT 20', (src['project_id'], connect.engine_id(src)))]
-        live = {'fetch': source_io.status(aconn, sid), 'location_text': source_io.describe(aconn, src), 'roots': source_io.roots(aconn, active_only=True),
+        fetch = source_io.status(aconn, sid)
+        if fetch and not operator:  # PF-002: details may name sheets/columns of the file; the code says what happened
+            fetch = {**fetch, 'detail': source_io.CODES.get(fetch.get('code') or '', '')}
+        live = {'fetch': fetch, 'location_text': source_io.describe(aconn, src), 'roots': source_io.roots(aconn, active_only=True),
                 'codes': source_io.CODES, 'access': source_io.access(aconn, src)}
         return render(request, 'source.html', {'active': 'admin-sources', 'project': project, 'src': {**row, **{k: src[k] for k in (
                                                    'location_kind', 'location', 'refresh_minutes', 'monitored')}}, 'checks': checks, **live,
-                                               'departments': control.departments(aconn, active_only=True), **extra},
+                                               'departments': control.departments(aconn, active_only=True), 'operator': operator, **extra},
                       400 if extra.get('error') else 200)
 
     @app.get('/admin/sources/{sid}')
@@ -155,11 +159,11 @@ def install(app, cfg, dbs, user_of, render, read_form, one, admin_of) -> None:
         return f'{src["name"]}: {outcome}' + (f' ({code})' if code else '')
 
     @app.post('/admin/sources/{sid}/verify-access')
-    async def admin_source_verify(request: Request, sid: str):
+    def admin_source_verify(request: Request, sid: str, body: bytes = Depends(forms.body_of)):
         """L06: verify access to the site, the library and the file of a SharePoint source (administrator, CSRF, audited)."""
         with dbs() as (dconn, aconn):
             actor = admin_of(request, aconn)
-            await read_form(request, actor)
+            forms.parse_form(body, actor)
             try:
                 result = source_io.verify_access(aconn, actor, sid, cfg.security_clock())
                 return source_page(request, dconn, aconn, sid, message=f"Weryfikacja dostępu: {result['label']}.")
@@ -167,20 +171,20 @@ def install(app, cfg, dbs, user_of, render, read_form, one, admin_of) -> None:
                 return source_page(request, dconn, aconn, sid, error=exc.message)
 
     @app.post('/admin/sources/{sid}/refresh')
-    async def admin_source_refresh(request: Request, sid: str):
+    def admin_source_refresh(request: Request, sid: str, body: bytes = Depends(forms.body_of)):
         with dbs() as (dconn, aconn):
             actor = admin_of(request, aconn)
-            await read_form(request, actor)
+            forms.parse_form(body, actor)
             try:
                 return source_page(request, dconn, aconn, sid, message=refresh(dconn, aconn, actor, connect.source(aconn, sid)))
             except connect.ConnectError as exc:
                 return source_page(request, dconn, aconn, sid, error=str(exc))
 
     @app.post('/admin/projects/{pid}/refresh')
-    async def admin_project_refresh(request: Request, pid: str):
+    def admin_project_refresh(request: Request, pid: str, body: bytes = Depends(forms.body_of)):
         with dbs() as (dconn, aconn):
             actor = admin_of(request, aconn)
-            await read_form(request, actor)
+            forms.parse_form(body, actor)
             results = []
             for src in project_of(aconn, pid)['sources']:
                 if src['active'] and (src['is_primary'] or (src['monitored'] and src['config'])):
@@ -233,10 +237,10 @@ def install(app, cfg, dbs, user_of, render, read_form, one, admin_of) -> None:
             return locations_page(request, aconn, message='Zapisano konfigurację Microsoft Graph.')
 
     @app.post('/admin/source-locations/graph/test')
-    async def admin_graph_test(request: Request):
+    def admin_graph_test(request: Request, body: bytes = Depends(forms.body_of)):
         with dbs() as (_, aconn):
             actor = admin_of(request, aconn)
-            await read_form(request, actor)
+            forms.parse_form(body, actor)
             state = source_io.test_graph(aconn, actor, cfg.security_clock())
             return locations_page(request, aconn, message=f"Test połączenia: {state['state']}.")
 
@@ -277,11 +281,12 @@ def install(app, cfg, dbs, user_of, render, read_form, one, admin_of) -> None:
     @app.get('/admin/sources/{sid}/import')
     def import_start(request: Request, sid: str):
         with dbs() as (_, aconn):
-            admin_of(request, aconn)
+            actor = admin_of(request, aconn)
             try:
                 src = editable(aconn, sid)
             except connect.ConnectError as exc:
                 raise control.ControlError(str(exc)) from exc
+            control.require_source_operator(aconn, actor, src['project_id'])  # PF-002: content only for the data operator
             return wizard(request, aconn, src, 3, {})
 
     def after_upload(request, aconn, src, raw: bytes):
@@ -293,11 +298,11 @@ def install(app, cfg, dbs, user_of, render, read_form, one, admin_of) -> None:
                                                           'header_row': src['config'].get('header_row', 1)}})
 
     @app.post('/admin/sources/{sid}/import/upload')
-    async def import_upload(request: Request, sid: str):
+    def import_upload(request: Request, sid: str, body: bytes = Depends(forms.body_of)):
         with dbs() as (_, aconn):
             actor = admin_of(request, aconn)
             src = editable(aconn, sid)
-            body = await request.body()
+            control.require_source_operator(aconn, actor, src['project_id'])  # PF-002, before reading the file
             try:
                 if len(body) > cfg.max_upload:
                     raise connect.ConnectError('Plik jest większy niż dopuszczalne 5 MB.')
@@ -312,11 +317,12 @@ def install(app, cfg, dbs, user_of, render, read_form, one, admin_of) -> None:
                 return wizard(request, aconn, src, 3, {}, error=str(exc))
 
     @app.post('/admin/sources/{sid}/import')
-    async def import_step(request: Request, sid: str):
+    def import_step(request: Request, sid: str, body: bytes = Depends(forms.body_of)):
         with dbs() as (dconn, aconn):
             actor = admin_of(request, aconn)
-            form = await read_form(request, actor)
+            form = forms.parse_form(body, actor)
             src = editable(aconn, sid)
+            control.require_source_operator(aconn, actor, src['project_id'])  # PF-002: every step, also refresh/resume
             step = int(one(form, 'step', '3')) if one(form, 'step', '3').isdigit() else 3
             try:
                 if one(form, 'action') == 'monitored':
@@ -479,10 +485,7 @@ def install(app, cfg, dbs, user_of, render, read_form, one, admin_of) -> None:
             user = user_of(request, aconn)
             access = data.access_for(user, pid, cfg.root)
             src = data.snapshot(dconn, access, cfg.clock())[0]
-            view = connect.device_cards(dconn, aconn, access.entry, reports.utc_text(cfg.clock()))
-            if not access.is_pm:  # department users see only cards that contain their department's records
-                def mine(card):
-                    records = list(card['records'].values()) + [m for link in card['links'].values() for m in link['matches']]
-                    return any(r.get('department') in access.departments for r in records)
-                view = {**view, 'cards': [c for c in view['cards'] if mine(c)], 'diagnostics': []}
+            # PF-006: the shared rule record by record (acl.project_cards), not a whole-card filter
+            view = connect.device_cards(dconn, aconn, access.entry, reports.utc_text(cfg.clock()),
+                                        scope=acl.scope_for(access.entry, access.role))
         return render(request, 'cards.html', {'access': access, 'active': 'cards', 'source': src, 'view': view})

@@ -16,7 +16,7 @@
     <button class="btn" type="button" data-pf-view="dates" aria-pressed="false">{{ icon('calendar','i-sm') }} Terminy</button>
   </div>
   <div data-pf-panel="list">{{ task_table(rows, departments) }}</div>
-  {% macro pf_task(r) %}<button class="pf-task-card" type="button" data-pf-task="{{ r.task_id }}"><span class="pf-task-meta">{{ r.task_id }} · {{ r.department }}</span><strong>{{ r.title }}</strong><span class="pf-task-meta">{{ badge(r.readiness,'readiness') }}<span>{{ r.due_date or 'Brak terminu' }}</span></span></button>{% endmacro %}
+  {% macro pf_task(r) %}<button class="pf-task-card" type="button" data-pf-task="{{ r.task_id }}"><span class="pf-task-meta">{{ r.task_id }} · {{ r.department }}</span><strong>{{ r.title }}</strong><span class="pf-task-meta">{{ badge(r.readiness,'readiness') }}<span>{{ r.due_date or 'Brak terminu' }}</span>{% if r.needs_confirmation %}<span class="badge warn plain" title="Rekord nieaktualizowany przez właściciela od {{ r.business_age_days }} d.">dane sprzed {{ r.business_age_days }} d. — potwierdź</span>{% endif %}</span></button>{% endmacro %}
   <div data-pf-panel="board" hidden><p class="pf-subtle u-mb16">Tablica tylko do odczytu. Wybierz zadanie, aby otworzyć szczegóły.</p><div class="pf-kanban">
     {% for status in ('TODO','IN_PROGRESS','BLOCKED','DONE') %}{% set items = rows|selectattr('status','equalto',status)|list %}
     <section class="pf-lane"><div class="pf-lane-head">{{ badge(status) }}<strong>{{ items|length }}</strong></div>{% for r in items %}{{ pf_task(r) }}{% else %}<p class="pf-subtle">Brak zadań</p>{% endfor %}</section>{% endfor %}

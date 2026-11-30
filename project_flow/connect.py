@@ -16,9 +16,10 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from . import control, model, reports
+from . import acl, control, model, reports
 from .core import MAX_FILE, InputError, Snapshot, day, safe_workbook
-from .store import is_consolidated, raw_state_at, record_consolidated, record_source, record_source_failure, utc_stamp
+from .store import (begin_observation, is_consolidated, raw_state_at, record_consolidated, record_source, record_source_failure,
+                    utc_stamp)
 from .workflow import derive
 
 KIND_BY_TYPE = {'Documents': 'Document', 'Materials': 'Material', 'Dependencies': 'Dependency', 'Handoffs': 'Handoff',
@@ -310,7 +311,10 @@ def _next_mapping_version(source: dict, cfg: dict) -> int:
 def preview(conn_data, conn_ctl, source: dict, raw: bytes, config: dict, now: datetime, actor: dict | None = None,
             security_now: datetime | None = None) -> dict:
     """Validation and impact without touching the active project state. Returns a one-time approval token bound to
-    the user, the source settings version, the mapping version, the source state used for the impact and a TTL."""
+    the user, the source settings version, the mapping version, the source state used for the impact and a TTL.
+    PF-002: only the project's data operator (a system actor when `actor` is None)."""
+    if actor is not None:
+        control.require_source_operator(conn_ctl, actor, source['project_id'])
     cfg = validate_config(config, source['type'])
     entities, errors = parse(raw, cfg, source.get('owner') or '')
     moment = utc_stamp(now)
@@ -430,6 +434,7 @@ def commit(conn_data, conn_ctl, root: Path, source: dict, token: str, raw: bytes
     record the snapshot (idempotent by identity) -> finalize config + token + audit in one control transaction.
     A failure is never reported as success; an interrupted import is completed or released by recover_imports()."""
     control.require_admin(actor)
+    control.require_source_operator(conn_ctl, actor, source['project_id'])  # PF-002 (again in the reservation below)
     recover_imports(conn_data, conn_ctl)
     row = conn_ctl.execute('SELECT sha256, mapping_hash, config_json, state, actor, source_version, mapping_version, state_ref, '
                            'expires_at, identity, project_id FROM import_previews WHERE token = ? AND source_id = ?',
@@ -458,6 +463,8 @@ def commit(conn_data, conn_ctl, root: Path, source: dict, token: str, raw: bytes
     except (OSError, ConnectError) as exc:
         raise ConnectError('Import nie został zapisany: nie udało się zachować kopii pliku. Stan projektu bez zmian.') from exc
     with control._tx(conn_ctl, actor):
+        # PF-002: a designation withdrawn after the preview wins — checked in the same transaction as the reservation
+        control.require_source_operator(conn_ctl, actor, fresh['project_id'])
         if conn_ctl.execute("UPDATE import_previews SET state = 'COMMITTING' WHERE token = ? AND state = 'PENDING'", (token,)).rowcount != 1:
             raise ConnectError('Podgląd został już użyty — wykonaj nowy podgląd.')
     snapshot = Snapshot(fresh['project_id'], fresh['source_id'], row[9], (), tuple(entities), row[0], row[6], row[1])
@@ -479,9 +486,13 @@ def commit(conn_data, conn_ctl, root: Path, source: dict, token: str, raw: bytes
 
 
 def ingest(conn_data, root: Path, source: dict, as_of: date, now: datetime, workflow: dict | None,
-           entry: dict | None = None, raw: bytes | None = None) -> dict:
+           entry: dict | None = None, raw: bytes | None = None, observation: int | None = None) -> dict:
     """Re-read a monitored source with its approved mapping. A failure never removes the source's history.
-    `raw`: content already fetched and checked by a source adapter (source_io); otherwise the local file is read."""
+    `raw`: content already fetched and checked by a source adapter (source_io); otherwise the local file is read.
+    PF-004: `observation` is reserved before the read (by the adapter when it fetched `raw`); a result older than an
+    already persisted read of the source has no effect (outcome SUPERSEDED)."""
+    if observation is None:
+        observation = begin_observation(conn_data, source['project_id'], source['source_id'])
     try:
         raw = read_monitored(root, source) if raw is None else raw
         cfg = validate_config(source.get('config') or {}, source['type'])
@@ -492,13 +503,16 @@ def ingest(conn_data, root: Path, source: dict, as_of: date, now: datetime, work
     except (OSError, ConnectError, control.ControlError):
         code = 'IMPORT_REJECTED'
     if code:
-        record_source_failure(conn_data, source['project_id'], source['source_id'], code, as_of, now, workflow)
+        if not record_source_failure(conn_data, source['project_id'], source['source_id'], code, as_of, now, workflow, observation):
+            return {'outcome': 'SUPERSEDED', 'error_code': None}
         return {'outcome': 'FAILED', 'error_code': code}
     sha, mh = file_sha(raw), mapping_hash(cfg)
     snapshot = Snapshot(source['project_id'], source['source_id'], snapshot_identity(sha, mh, source.get('owner') or '', source['type']),
                         (), tuple(entities), sha, source['mapping_version'], mh)
-    result = record_source(conn_data, snapshot, as_of, now, workflow, routing_context(conn_data, entry, source['source_id'], utc_stamp(now)))
-    detect_consolidated(conn_data, entry, now)
+    result = record_source(conn_data, snapshot, as_of, now, workflow, routing_context(conn_data, entry, source['source_id'], utc_stamp(now)),
+                           observation=observation)
+    if result['outcome'] != 'SUPERSEDED':
+        detect_consolidated(conn_data, entry, now)
     return result
 
 
@@ -553,11 +567,25 @@ def cleanup(conn_ctl, root: Path, now: datetime) -> dict:
     return {'previews': previews, 'files': files}
 
 
-def device_cards(conn_data, conn_ctl, entry: dict, moment: str) -> dict:
+def device_cards(conn_data, conn_ctl, entry: dict, moment: str, scope: acl.Scope | None = None) -> dict:
     """Cards joined only through explicitly configured relations; diagnostics for missing keys, duplicates,
-    ambiguous 1:1 matches and orphans. Unavailable sources are reported, never filled with older data."""
-    usable = {s['source_id'] for s in project_state(conn_data, entry, moment)['sources'] if s['usable']}
-    srcs = {s['source_id']: s for s in control.sources(conn_ctl, entry['project_id']) if s['active'] and s['source_id'] in usable}
+    ambiguous 1:1 matches and orphans. Unavailable sources are reported, never filled with older data.
+
+    PF-006: every record carries its provenance (`meta`: source, kind, record key) and, when the consolidated model keeps
+    another source's record for the same key (source priority), that winning source — a card never silently shows a
+    value other screens do not use. With a department `scope` the cards are projected record by record by
+    acl.project_cards (diagnostics are for the coordinator only)."""
+    ps = project_state(conn_data, entry, moment)
+    usable = {s['source_id'] for s in ps['sources'] if s['usable']}
+    every = control.sources(conn_ctl, entry['project_id'])
+    kinds = {s['source_id']: KIND_BY_TYPE.get(s['type'], '') for s in every}
+    srcs = {s['source_id']: s for s in every if s['active'] and s['source_id'] in usable}
+    origin = ps.get('origin') or {}
+
+    def provenance(sid: str, kind: str, key: str, join: str) -> dict:
+        winner = origin.get((kind, key))
+        return {'source_id': sid, 'kind': kind, 'record_key': key, 'join_field': join,
+                'model_source': winner if winner and winner != sid else None}
     relations = conn_ctl.execute('SELECT name, from_source_id, from_field, to_source_id, to_field, cardinality FROM source_relations '
                                  'WHERE project_id = ? AND active = 1 ORDER BY id', (entry['project_id'],)).fetchall()
     cache: dict[str, dict | None] = {}
@@ -588,16 +616,24 @@ def device_cards(conn_data, conn_ctl, entry: dict, moment: str) -> dict:
         for value, keys in by_value.items():
             if len(keys) > 1:
                 diagnostics.append({'kind': 'DUPLICATE', 'relation': name, 'detail': f'{fsrc}: {value} w rekordach {", ".join(keys)}'})
-            c = cards.setdefault(value, {'key': value, 'records': {fsrc: anchors[keys[0]]}, 'links': {}})
+            c = cards.setdefault(value, {'key': value, 'records': {}, 'meta': {}, 'links': {}})
+            if fsrc not in c['records']:
+                c['records'][fsrc] = anchors[keys[0]]
+                c['meta'][fsrc] = provenance(fsrc, kinds.get(fsrc, ''), keys[0], ffield)
             matches = [] if targets is None else [{'key': k, **f} for k, f in sorted(targets.items()) if f.get(tfield) == value]
             if card == '1:1' and len(matches) > 1:
                 diagnostics.append({'kind': 'AMBIGUOUS', 'relation': name, 'detail': f'{value}: {len(matches)} dopasowania w {tsrc}'})
-            c['links'][name] = {'source': tsrc, 'available': targets is not None, 'matches': matches}
+            c['links'][name] = {'source': tsrc, 'kind': kinds.get(tsrc, ''), 'field': tfield, 'available': targets is not None,
+                                'matches': matches,
+                                'meta': {m['key']: provenance(tsrc, kinds.get(tsrc, ''), m['key'], tfield) for m in matches}}
         if targets is not None:
             for key, f in sorted(targets.items()):
                 if f.get(tfield) and f.get(tfield) not in by_value:
                     diagnostics.append({'kind': 'ORPHAN', 'relation': name, 'detail': f'{tsrc} {key}: {tfield}={f.get(tfield)} bez rekordu w {fsrc}'})
-    return {'cards': [cards[k] for k in sorted(cards)], 'diagnostics': diagnostics,
+    result = [cards[k] for k in sorted(cards)]
+    if scope is not None and not scope.is_pm:
+        result, diagnostics = acl.project_cards(result, ps['state'] or {}, scope), []
+    return {'cards': result, 'diagnostics': diagnostics,
             'relations': [{'name': r[0], 'from': f'{r[1]}.{r[2]}', 'to': f'{r[3]}.{r[4]}', 'cardinality': r[5]} for r in relations]}
 
 

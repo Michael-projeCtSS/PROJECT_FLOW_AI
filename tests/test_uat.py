@@ -19,6 +19,7 @@ from project_flow.web.app import WebConfig, create_app
 PID = uat_project.PROJECT
 ADMIN_PASSWORD = 'Admin-UAT-Haslo-2026'
 USER_PASSWORD = 'Uzytkownik-UAT-2026'
+OPERATOR = 'uat-operator'  # data operator of ZK-L3 (PF-002)
 
 
 def csrf(page: str) -> str:
@@ -74,6 +75,17 @@ def plant(tmp_path_factory):
     for username, (_, _, role) in uat_project.USERS.items():
         r = admin.post(f"/admin/users/{uid[username]}", {'action': 'grant', 'project_id': PID, 'role': role})
         assert r.status_code == 200 and 'Zmieniono dostęp' in r.text
+    # PF-002: the source content (import wizard) is handled by a data operator designated by ANOTHER administrator
+    created = admin.post('/admin/users', {'username': OPERATOR, 'display_name': 'Operator danych L3', 'system_role': 'ADMIN',
+                                          'department_id': str(depts['Kierownictwo projektu'])}).text
+    op_temporary = re.search(r'Hasło tymczasowe \(pokazywane jednorazowo\): <code>([^<]+)</code>', created).group(1)
+    op_id = conn.execute('SELECT id FROM users WHERE username = ?', (OPERATOR,)).fetchone()[0]
+    r = admin.post(f'/admin/users/{op_id}', {'action': 'operator_on', 'project_id': PID})
+    assert r.status_code == 200 and 'operatora danych' in r.text
+    operator = Browser(app)
+    operator.login(OPERATOR, op_temporary)
+    r = operator.post('/account/password', {'current': op_temporary, 'new': ADMIN_PASSWORD, 'confirm': ADMIN_PASSWORD}, follow_redirects=False)
+    assert r.status_code in (200, 303), r.text[:300]
     sids = {}
     for key, spec in uat_project.WORKBOOKS.items():
         r = admin.post('/admin/sources', {'project_id': PID, 'type': spec['type'], 'name': spec['name'], 'owner': spec['owner'], 'path': spec['path'],
@@ -81,8 +93,8 @@ def plant(tmp_path_factory):
                        follow_redirects=False)
         assert r.status_code == 303, r.text[:500]
         sids[key] = r.headers['location'].rsplit('/', 1)[1].replace('%3A', ':')
-        token = csrf(admin.get(f'/admin/sources?project={PID}').text)
-        run_wizard(admin.c, token, sids[key], uat_project.workbook_bytes(spec), spec['sheet'], spec['config'])
+        token = csrf(operator.get(f'/admin/sources?project={PID}').text)
+        run_wizard(operator.c, token, sids[key], uat_project.workbook_bytes(spec), spec['sheet'], spec['config'])
         assert f"wersja v1 · arkusz „{spec['sheet']}”" in admin.get(f"/admin/sources/{sids[key]}").text  # mapping approved in step 10
     for rel in uat_project.RELATIONS:
         r = admin.post(f'/admin/projects/{PID}/relations', {'name': rel['name'], 'cardinality': rel['cardinality'], 'from_source': sids[rel['from']],
@@ -100,7 +112,7 @@ def plant(tmp_path_factory):
         assert r.status_code in (200, 303), r.text[:300]
         users[username] = b
     conn.close()
-    return {'app': app, 'lay': lay, 'admin': admin, 'users': users, 'sids': sids}
+    return {'app': app, 'lay': lay, 'admin': admin, 'operator': operator, 'users': users, 'sids': sids}
 
 
 def page(plant, user, view):
@@ -156,7 +168,8 @@ def test_uat_05_purchasing_delay_becomes_an_assembly_risk(plant):
     uat_project.write_files(plant['lay'].root, electrical_done=True, doc_revision='B', eta_falownik='15.12.2026')  # delivery moved
     plant['admin'].post(f'/admin/projects/{PID}/refresh', {}, page_url=f'/admin/sources?project={PID}')
     montaz = page(plant, 'uat-montaz', 'my-tasks')
-    assert 'ZK-AS-01' in montaz
+    row = re.search(r'<tr id="task-ZK-AS-01".*?</tr>', montaz, re.S)  # PF-011: the readiness itself, not only presence
+    assert row and 'data-value="AT_RISK"' in row.group(0) and 'Zagrożone' in row.group(0)
     answer = plant['users']['uat-kierownik'].post(f'/p/{PID}/assistant', {'question': 'Jakich materiałów brakuje?'}, follow_redirects=True).text
     assert '007101' in answer
 
@@ -173,7 +186,9 @@ def test_uat_07_client_message_draft_and_approval(plant):
     from project_flow import control
     control.set_authorized_senders(conn, {'id': None, 'username': 'admin', 'system_role': 'ADMIN'}, PID, [uat_project.CLIENT])
     mailcenter.receive(conn, {'message_key': 'SYN-UAT-001', 'sender': uat_project.CLIENT, 'subject': f'[{PID}] status montażu', 'language': 'pl',
-                              'auth': 'mx.example.com; spf=pass dkim=pass dmarc=pass', 'body': 'Dzień dobry, proszę o status montażu linii L3.'},
+                              # complete result of the (mock) trusted receiving server — PF-003 refuses incomplete ones
+                              'auth': 'mx.example.com; spf=pass smtp.mailfrom=example.com; dkim=pass header.d=example.com; dmarc=pass header.from=example.com',
+                              'body': 'Dzień dobry, proszę o status montażu linii L3.'},
                        datetime.now(timezone.utc))  # delivered by the mail provider (no form by design)
     conn.close()
     pm = plant['users']['uat-kierownik']

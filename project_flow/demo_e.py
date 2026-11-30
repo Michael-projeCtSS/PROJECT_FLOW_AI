@@ -221,7 +221,8 @@ def scenario(workdir: Path, clock: list) -> tuple[list[dict], list[dict]]:
 
     # 7. a message from the mail provider (Graph simulator, read-only)
     control.set_authorized_senders(ctl, admin, pid, [CLIENT])
-    mailcenter.save_settings(ctl, admin, {'provider': 'graph', 'mailbox': MAILBOX, 'enabled': '1', 'retention_days': '90'}, tick())
+    mailcenter.save_settings(ctl, admin, {'provider': 'graph', 'mailbox': MAILBOX, 'enabled': '1', 'retention_days': '90',
+                                          'trusted_authserv_id': 'mx.example.com'}, tick())  # PF-003: IT-attested ingress (simulated)
     sync = mailcenter.sync(ctl, clock[0])
     key = ctl.execute("SELECT message_key FROM mail_messages WHERE provider_id = 'M1'").fetchone()[0]
     row = ctl.execute('SELECT project_id, assignment, trust FROM mail_messages WHERE message_key = ?', (key,)).fetchone()

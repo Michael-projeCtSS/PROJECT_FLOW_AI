@@ -221,6 +221,10 @@ def set_project_role(conn: sqlite3.Connection, actor: dict, user_id: int, projec
         raise ControlError('Wybierz rolę projektową z listy.')
     if not conn.execute('SELECT 1 FROM projects WHERE project_id = ?', (project_id,)).fetchone():
         raise ControlError('Nie znaleziono projektu.')
+    if role is not None and _self(actor, user_id):  # PF-002: no self-granted access to project content
+        audit(conn, actor, 'PROJECT_ACCESS_SELF_GRANT_DENIED', project_id=project_id, target=old['username'], new={'role': role},
+              result='DENIED')
+        raise ControlError(SELF_GRANT)
     with _tx(conn, actor):
         if role is None:
             conn.execute('DELETE FROM user_projects WHERE user_id = ? AND project_id = ?', (user_id, project_id))
@@ -229,6 +233,72 @@ def set_project_role(conn: sqlite3.Connection, actor: dict, user_id: int, projec
                          (user_id, project_id, role))
         audit(conn, actor, 'PROJECT_ACCESS_REVOKED' if role is None else 'PROJECT_ACCESS_GRANTED', project_id=project_id,
               target=old['username'], old={'role': old['projects'].get(project_id)}, new={'role': role})
+
+
+SELF_GRANT = 'Nie można nadać dostępu do treści projektu własnemu kontu — zrobi to inny administrator (rozdział obowiązków).'
+
+
+def _self(actor: dict, user_id: int | None) -> bool:
+    return actor.get('id') is not None and user_id is not None and actor['id'] == user_id
+
+
+# --- PF-002: data operators — the only administrators who may read source CONTENT ---------------------------------
+
+def source_operator(conn: sqlite3.Connection, actor: dict | None, project_id: str) -> bool:
+    """May this actor read the content of the project's source files (sheet names, cells, samples, status values,
+    previews, invalid-row details) and approve their imports? Only an active administrator designated as the
+    project's data operator by ANOTHER administrator. Technical administration (sources, locations, relations,
+    refresh, diagnostics) does not need it. A system actor (id None: setup scripts, demos, library tests) is trusted."""
+    if not actor or actor.get('system_role') != 'ADMIN':
+        return False
+    if actor.get('id') is None:
+        return True
+    return conn.execute("SELECT 1 FROM source_operators o JOIN users u ON u.id = o.user_id WHERE o.user_id = ? AND o.project_id = ? "
+                        "AND u.active = 1 AND u.system_role = 'ADMIN'", (actor['id'], project_id)).fetchone() is not None
+
+
+def require_source_operator(conn: sqlite3.Connection, actor: dict | None, project_id: str) -> None:
+    if not source_operator(conn, actor, project_id):
+        raise ControlError(f'Treść arkuszy projektu {project_id} widzi i import zatwierdza tylko wyznaczony operator danych '
+                           'tego projektu. Administrator techniczny konfiguruje źródła bez dostępu do ich zawartości.')
+
+
+def set_source_operator(conn: sqlite3.Connection, actor: dict, user_id: int, project_id: str, enabled: bool,
+                        now: datetime | None = None) -> None:
+    """Designate (or withdraw) a data operator of a project. Never for one's own account; only active administrators."""
+    require_admin(actor)
+    target = user(conn, user_id)
+    if not conn.execute('SELECT 1 FROM projects WHERE project_id = ?', (project_id,)).fetchone():
+        raise ControlError('Nie znaleziono projektu.')
+    if enabled:
+        if _self(actor, user_id):
+            audit(conn, actor, 'SOURCE_OPERATOR_SELF_GRANT_DENIED', project_id=project_id, target=target['username'], result='DENIED')
+            raise ControlError(SELF_GRANT)
+        if target['system_role'] != 'ADMIN' or not target['active']:
+            raise ControlError('Operatorem danych może zostać tylko aktywne konto administratora.')
+    with _tx(conn, actor):
+        if enabled:
+            conn.execute('INSERT INTO source_operators VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING',
+                         (project_id, user_id, actor['username'], (now or datetime.now(timezone.utc)).strftime('%Y-%m-%dT%H:%M:%SZ')))
+        else:
+            conn.execute('DELETE FROM source_operators WHERE project_id = ? AND user_id = ?', (project_id, user_id))
+        audit(conn, actor, 'SOURCE_OPERATOR_GRANTED' if enabled else 'SOURCE_OPERATOR_REVOKED', project_id=project_id,
+              target=target['username'])
+
+
+def seed_source_operator(conn: sqlite3.Connection, user_id: int, project_id: str, by: str) -> None:
+    """Synthetic setups only (demo accounts created by a setup script): designate a data operator without an
+    administrator actor. Audited like a grant."""
+    with _tx(conn):
+        conn.execute('INSERT INTO source_operators VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING', (project_id, user_id, by, _now()))
+        audit(conn, {'username': by}, 'SOURCE_OPERATOR_GRANTED', project_id=project_id, target=str(user_id))
+
+
+def source_operators(conn: sqlite3.Connection, user_id: int | None = None) -> list[dict]:
+    rows = conn.execute('SELECT o.project_id, o.user_id, u.username, o.granted_by, o.granted_at FROM source_operators o '
+                        'JOIN users u ON u.id = o.user_id' + (' WHERE o.user_id = ?' if user_id is not None else '')
+                        + ' ORDER BY o.project_id, u.username', (user_id,) if user_id is not None else ()).fetchall()
+    return [dict(zip(('project_id', 'user_id', 'username', 'granted_by', 'granted_at'), r)) for r in rows]
 
 
 def reset_password(conn: sqlite3.Connection, actor: dict, user_id: int) -> str:
@@ -373,6 +443,8 @@ def create_project(conn: sqlite3.Connection, actor: dict, root: Path, form: dict
     manager_id = int(manager) if str(manager).isdigit() else None
     if manager_id is not None and not conn.execute('SELECT 1 FROM users WHERE id = ? AND active = 1', (manager_id,)).fetchone():
         errors.append('Kierownik projektu musi być aktywnym użytkownikiem.')
+    if _self(actor, manager_id):  # PF-002: the manager role grants all project content
+        errors.append(SELF_GRANT)
     if errors:
         raise ControlError(' '.join(errors))
     workflow = _default_workflow([known[d] for d in dept_ids])

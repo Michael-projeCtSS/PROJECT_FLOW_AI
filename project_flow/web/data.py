@@ -10,7 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-from .. import connect, reports
+from .. import acl, connect, model, reports
 
 PM = 'PROJECT_MANAGER'
 OPEN_HANDOFF = ('PENDING', 'READY', 'REJECTED')
@@ -75,10 +75,26 @@ def of(state: dict, kind: str) -> dict[str, dict]:
     return {k: f for (kd, k), f in state.items() if kd == kind}
 
 
+def projection(conn: sqlite3.Connection, access: Access, now: datetime) -> dict:
+    moment = reports.utc_text(now)
+    ps = connect.project_state(conn, access.entry, moment)
+    today, limit = reports.warsaw(now).date(), model.business_max_age(access.entry)
+    ps['business'] = {s['source_id']: model.business_freshness(conn, access.project_id, s['source_id'], today, limit, moment)
+                      for s in [ps['primary'], *ps['sources']]}  # PF-013: owner's update date, separate from the read date
+    return ps
+
+
+def source_of(ps: dict) -> dict:
+    business = ps.get('business') or {}
+    return {**ps['primary'], **business.get(ps['primary']['source_id'], {}),
+            'extra': [{**s, **business.get(s['source_id'], {})} for s in ps['sources']], 'conflicts': ps['conflicts'],
+            'completeness': ps['status']}
+
+
 def snapshot(conn: sqlite3.Connection, access: Access, now: datetime) -> tuple[dict, dict | None]:
     """The authoritative consolidated project model (C04): primary workbook + usable additional sources."""
-    ps = connect.project_state(conn, access.entry, reports.utc_text(now))
-    return {**ps['primary'], 'extra': ps['sources'], 'conflicts': ps['conflicts'], 'completeness': ps['status']}, ps['state']
+    ps = projection(conn, access, now)
+    return source_of(ps), ps['state']
 
 
 def visible_tasks(state: dict, access: Access) -> set[str]:
@@ -93,13 +109,18 @@ def visible_tasks(state: dict, access: Access) -> set[str]:
 
 
 def task_rows(state: dict, ids: set[str], today: date, access: Access) -> list[dict]:
+    limit = model.business_max_age(access.entry)
     rows = []
     for tid in ids:
         t, r = state[('Task', tid)], state.get(('Readiness', tid), {})
+        updated = (t.get('updated_at') or '')[:10]
+        age = (today - date.fromisoformat(updated)).days if updated else None
         rows.append({'task_id': tid, 'title': t.get('title', ''), 'department': t.get('department', ''),
                      'owner': t.get('owner', ''), 'status': t.get('status', ''), 'due_date': t.get('due_date'),
                      'date_class': reports.date_class(t.get('due_date'), today), 'readiness': r.get('readiness', 'UNKNOWN'),
-                     'waiting_on': r.get('waiting_on', ''), 'mine': t.get('department') in access.departments})
+                     'waiting_on': r.get('waiting_on', ''), 'mine': t.get('department') in access.departments,
+                     'updated_at': updated or None, 'business_age_days': age,
+                     'needs_confirmation': age is None or age > limit})  # PF-013: the record itself is old
     order = {'OVERDUE': 0, 'TODAY': 1, 'FUTURE': 2, 'UNKNOWN': 3}
     return sorted(rows, key=lambda r: (r['status'] == 'DONE', order[r['date_class']], r['due_date'] or '', r['task_id']))
 
@@ -139,13 +160,14 @@ def recent_events(conn: sqlite3.Connection, state: dict | None, access: Access, 
 
 
 def dashboard(conn: sqlite3.Connection, root: Path, access: Access, now: datetime) -> dict:
-    src, state = snapshot(conn, access, now)
+    ps = projection(conn, access, now)  # PF-008: computed once for the whole page (report included)
+    src, state = source_of(ps), ps['state']
     today = reports.warsaw(now).date()
     view: dict[str, Any] = {'source': src, 'available': state is not None, 'today': today}
     if state is None:
         return view
     rtype = 'daily' if access.is_pm else 'department'
-    report = reports.build(conn, root, access.project_id, rtype, now, role=None if access.is_pm else access.role)
+    report = reports.build(conn, root, access.project_id, rtype, now, role=None if access.is_pm else access.role, projection=ps)
     s = report['sections']
     if access.is_pm:
         kpis = [('Po terminie', len(s['overdue']), 'danger' if s['overdue'] else 'ok', 'overdue'),
@@ -187,20 +209,24 @@ def dashboard(conn: sqlite3.Connection, root: Path, access: Access, now: datetim
                 handoffs=[h for h in handoff_rows(state, access) if h['status'] in OPEN_HANDOFF][:6],
                 events=recent_events(conn, state, access, now, 8))
     if access.role == 'PURCHASING' or access.is_pm:
-        daily = report if access.is_pm else reports.build(conn, root, access.project_id, 'daily', now)
-        view['materials'] = materials(state, daily['sections']['material_shortages'])
+        view['materials'] = materials(state, acl.scope_for(access.entry, access.role), today)
     if access.role == 'ASSEMBLY':
         view['missing_documents'] = [h for h in handoff_rows(state, access, only_mine=True)
                                      if h['incoming'] and h['status'] != 'ACCEPTED']
     return view
 
 
-def materials(state: dict, risks: list[dict]) -> list[dict]:
-    reasons = {m['material_id']: m['reasons'] for m in risks}
-    tasks = of(state, 'Task')
-    return [{'material_id': mid, **m, 'task_title': tasks.get(m.get('task_id', ''), {}).get('title', ''),
-             'task_due': tasks.get(m.get('task_id', ''), {}).get('due_date', ''), 'reasons': reasons.get(mid, [])}
-            for mid, m in sorted(of(state, 'Material').items())]
+def materials(state: dict, scope: acl.Scope, today: date) -> list[dict]:
+    """Materials table (PF-001) on the shared ACL projection: only materials the scope may see, with the linked task's
+    id, title and due date only when the scope may also see that task (otherwise the row looks like a material without
+    a linked task). Risks are computed on the same projection, so a risk derived from an invisible task cannot appear.
+    The coordinator's projection is the full state."""
+    view = acl.filter_state(state, scope)
+    tasks, items = of(view, 'Task'), of(view, 'Material')
+    reasons = {m['material_id']: m['reasons'] for m in reports.material_risks(items, tasks, today)}
+    return [{'material_id': mid, **m, 'task_title': tasks.get(m.get('task_id') or '', {}).get('title', ''),
+             'task_due': tasks.get(m.get('task_id') or '', {}).get('due_date', ''), 'reasons': reasons.get(mid, [])}
+            for mid, m in sorted(items.items())]
 
 
 def flow(state: dict, access: Access) -> dict:

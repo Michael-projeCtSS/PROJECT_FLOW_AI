@@ -70,5 +70,5 @@ Projekt syntetyczny, bez danych firmowych i prawdziwych osób. Powiadomienia maj
 ## 16. Żadna wiadomość nie została wysłana
 - **notifications_planned**: 22
 - **notifications_sent**: 0
-- **reply_operation**: "{\"type\": \"SEND_EMAIL_DRAFT_ONLY\", \"send_enabled\": false, \"mail\": \"SYN-L2-001\", \"assignment_version\": 1}"
+- **reply_operation**: "{\"type\": \"SEND_EMAIL_DRAFT_ONLY\", \"send_enabled\": false, \"mail\": \"SYN-L2-001\", \"assignment_version\": 1, \"sender_trust\": \"VERIFIED\", \"sender_trust_basis\": \"serwer mx.example.com: dmarc=pass (header.from=example.com), spf=pass wyrównane, dkim=pass wyrównane\"}"
 

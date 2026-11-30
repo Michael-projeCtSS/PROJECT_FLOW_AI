@@ -14,7 +14,7 @@ from .. import connect, control, reports
 from ..workflow import ROLES
 from . import auth, data
 
-APP_VERSION = '0.1.0-alpha'
+APP_VERSION = '0.1.0-alpha.2'
 
 
 def install(app, cfg, dbs, user_of, render) -> None:
@@ -130,6 +130,7 @@ def install(app, cfg, dbs, user_of, render) -> None:
         return page(request, 'admin_user.html', {'active': 'admin-users', 'account': control.user(aconn, user_id),
                                                  'departments': control.departments(aconn, active_only=True), 'roles': ROLES,
                                                  'projects': control.projects(aconn, include_archived=False),
+                                                 'operator_of': [o['project_id'] for o in control.source_operators(aconn, user_id)],
                                                  'triage': aconn.execute("SELECT 1 FROM user_permissions WHERE user_id = ? AND permission = 'MAIL_TRIAGE'",
                                                                          (user_id,)).fetchone() is not None,
                                                  'ai_external': aconn.execute("SELECT 1 FROM user_permissions WHERE user_id = ? AND permission = "
@@ -161,6 +162,9 @@ def install(app, cfg, dbs, user_of, render) -> None:
                     control.set_project_role(aconn, actor, user_id, one(form, 'project_id'),
                                              one(form, 'role') if action == 'grant' else None)
                     extra['message'] = 'Zmieniono dostęp do projektu (obowiązuje także w otwartych sesjach).'
+                elif action in ('operator_on', 'operator_off'):  # PF-002: data operator of one project
+                    control.set_source_operator(aconn, actor, user_id, one(form, 'project_id'), action == 'operator_on', cfg.security_clock())
+                    extra['message'] = 'Zmieniono wyznaczenie operatora danych (dostęp do treści źródeł w kreatorze importu).'
                 elif action == 'reset':
                     extra['temporary'] = control.reset_password(aconn, actor, user_id)
                 elif action in ('triage_on', 'triage_off'):

@@ -1,5 +1,22 @@
 # Raport weryfikacyjny
 
+## 2026-11-30 — Audit hardening: 13 znalezisk audytu Codex (`fix/audit-hardening`)
+
+| Obszar | Test | Wynik |
+|---|---|---|
+| Odtworzenie | każdy błąd na audytowanym `5a241cb` (worktree): PF-001 5/7, PF-002 komórki dla ADMIN, PF-003 3× VERIFIED, PF-004 NEW zamiast SUPERSEDED, PF-005 nieweryfikowalny ZIP, PF-006 4/4, PF-007 brak wyłączności, PF-008 4/4, PF-009 1/1, PF-010 0 wiadomości, PF-012 12/14, PF-013 6/6 | błędy potwierdzone |
+| ACL działów i pól | `test_purchasing_acl` (HTTP na dwóch działach, nieingerencja, Copilot, odebranie roli), `test_device_cards_acl` (UAT ZK-L3, proweniencja, konflikt źródeł) | PASS |
+| Administrator a treść | `test_admin_content_isolation` (kroki kreatora, wznowienie z hashem, samonadanie, odwołanie po podglądzie, transakcja) | PASS |
+| Chronologia | `test_import_chronology` (dwa połączenia SQLite, bariera po parsowaniu, spóźniony błąd/sukces, B→C→B, źródło monitorowane) | PASS |
+| Kopie | `test_backup_integrity`, `test_backup_verification` (limity, duplikaty, schemat manifestu, miejsce, pamięć < 16 MiB dla 48 MiB) | PASS |
+| Wyłączność LOCAL | `test_home_lock` (prawdziwe procesy, zabity proces, przejęcie dziennika) | PASS |
+| Poczta | `test_sender_trust` (15 przypadków kontraktu, brak szkicu, podstawa w sprawie), `test_mail_sync_batches` (25 stron, awaria, powtórzenie, wygasły checkpoint) | PASS |
+| Wydajność | `test_performance_paths` + `tools/bench_http.py` (`docs/PERFORMANCE.md`) | 4 użytk. 1523 → 149 ms |
+| Aktualność | `test_business_freshness` | PASS |
+| Przeglądarka | Chromium, DEMO-D, kreator 3–10 @ 320/390/535 px | scrollWidth = clientWidth |
+| Demonstracje | core CLI, DEMO, DEMO-D (scenariusz, e2e, harmonogram), DEMO-E — dwa przebiegi identyczne | PASS |
+| Regresja | Windows `python -X warn_default_encoding -m pytest -q` | **624 passed, 5 skipped** |
+
 ## 2026-11-30 — Sprint 08 kontynuacja / ETAP C: UAT (`feature/uat`)
 
 | Obszar | Test | Wynik |

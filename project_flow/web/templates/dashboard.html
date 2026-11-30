@@ -77,7 +77,7 @@
       <thead><tr><th>Materiał</th><th>Dział</th><th>Status</th><th>ETA</th><th>Zadanie</th><th>Wpływ</th></tr></thead>
       <tbody>{% for m in view.materials %}
         <tr><td><div class="cell-title"><strong>{{ m.description }}</strong><span>{{ m.material_id }}</span></div></td><td>{{ dept(m.department, True) }}</td>
-          <td>{{ badge(m.status) }}</td><td>{{ m.eta or 'brak' }}</td><td class="faint">{{ m.task_id }} · {{ m.task_title }} (termin {{ m.task_due or 'brak' }})</td>
+          <td>{{ badge(m.status) }}</td><td>{{ m.eta or 'brak' }}</td><td class="faint">{% if m.task_id %}{{ m.task_id }} · {{ m.task_title }} (termin {{ m.task_due or 'brak' }}){% else %}—{% endif %}</td>
           <td>{% if m.reasons %}{% for r in m.reasons %}<span class="badge danger plain">{{ {'SHORTAGE': 'Brak materiału', 'ETA_PASSED': 'ETA minęła', 'ETA_AFTER_TASK_DUE': 'ETA po terminie zadania', 'ETA_UNKNOWN': 'Brak ETA'}[r] }}</span> {% endfor %}{% else %}<span class="faint">bez wpływu</span>{% endif %}</td></tr>{% endfor %}
       </tbody></table></div>
     {% if not view.materials %}{{ empty('Brak materiałów w arkuszu projektu', '', 'package') }}{% endif %}
@@ -96,7 +96,8 @@
   {% endif %}
   <section class="card {{ 'span-2' if view.materials is not defined and view.missing_documents is not defined }}" id="source-health">
     <div class="card-head"><h2>{{ icon('database') }}Dostępność danych</h2>{{ badge(view.source.status) }}</div>
-    <div class="card-body"><p class="muted">Źródło <code>{{ view.source.source_id }}</code> · ostatnia poprawna walidacja {{ view.source.last_valid_as_of or 'brak' }} · ostatni odczyt {{ view.source.last_checked_utc or 'brak' }} (UTC).</p></div>
+    <div class="card-body"><p class="muted">Źródło <code>{{ view.source.source_id }}</code> · ostatnia poprawna walidacja {{ view.source.last_valid_as_of or 'brak' }} · ostatni odczyt pliku {{ view.source.last_checked_utc|local or 'brak' }} (aktualność techniczna).</p>
+      <p class="muted">Aktualizacja danych przez właściciela: {{ view.source.business_updated_at or 'brak daty w arkuszu' }}{% if view.source.business_state == 'OLD' %} — <strong>starsze niż {{ view.source.business_max_age_days }} dni, wymagają potwierdzenia</strong>{% endif %} (aktualność biznesowa).</p></div>
   </section>
 </div>
 {% if view.handoffs %}
