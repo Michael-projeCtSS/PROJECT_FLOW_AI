@@ -76,5 +76,14 @@ Stan etapów prowadzony w tabeli poniżej i w STATUS.md. Po przerwie: `git log -
 
 | Etap | Stan | Commit |
 |---|---|---|
-| 0 | CI PR #32: Linux zielony; Windows w toku w chwili startu | — |
-| A–M | do zrobienia | — |
+| 0 | CI PR #32 @ `804fc08`: Linux i Windows zielone — brak regresji blokującej | — |
+| A | zrobione — `docs/UX_AUDIT.md` (16 znalezisk, pomiar 202 widoków), naprawa `--port` w LOCAL | `de6442d` |
+| B, C, F, G, H | zrobione — menu, pulpity ról, FAT/SAT, rejestr zmian, materiały, źródła danych, zadania dodatkowe | `f4bd347` |
+| I | zrobione — Centrum informacji, wnioski o dostęp dla administratorów, wygasanie dostępu awaryjnego | `3fe4858` |
+| D | zrobione — kreator projektu (6 kroków, szkice, 5 szablonów) | `dc47395` |
+| E | zrobione — tryb prosty Excel Connect | `f568821` |
+| J | zrobione — asystent kontekstowy (reguła rekordu, A06) | `f2ff254` |
+| K | zrobione — DEMO-F (odtwarzalny raport, krok CI) | `bab2cdd` |
+| L | zrobione — przeglądarka rzeczywista (728 widoków), krok CI, zrzuty | `cce0a4d` |
+| M | zrobione — pomiar względem Alpha 2 | `d16f110` |
+| Raport | `SPRINT_09_REPORT.md`, STATUS/TASKS/VERIFY | ostatni commit gałęzi |
