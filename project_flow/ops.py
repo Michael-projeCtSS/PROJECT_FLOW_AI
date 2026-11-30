@@ -32,6 +32,7 @@ import secrets
 import shutil
 import sqlite3
 import sys
+import time
 import zipfile
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -245,9 +246,19 @@ def _sha256(path: Path) -> str:
     return h.hexdigest()
 
 
+def _newest_first(lay: Layout) -> list[Path]:
+    """Published archives, newest first: the creation stamp in the name, then the file time (same-second backups)."""
+    def order(p: Path):
+        try:
+            return p.name.split('-')[2], p.stat().st_mtime_ns
+        except (IndexError, FileNotFoundError):
+            return '', 0
+    return sorted(lay.backups.glob('pf-backup-*.zip'), key=order, reverse=True)
+
+
 def backups(lay: Layout) -> list[dict]:
     out = []
-    for p in sorted(lay.backups.glob('pf-backup-*.zip'), reverse=True):
+    for p in _newest_first(lay):
         out.append({'name': p.name, 'size': p.stat().st_size, 'created': p.stem.removeprefix('pf-backup-').split('-')[0]})
     return out
 
@@ -256,6 +267,7 @@ def backup(lay: Layout, reason: str = 'MANUAL', keep: int | None = None) -> Path
     """Consistent backup of both databases (frozen together), the config and projects/; atomic, verified manifest."""
     now = clock()
     lay.backups.mkdir(parents=True, exist_ok=True)
+    cleanup_partial(lay)
     work = lay.backups / f'.work-{_stamp(now)}-{secrets.token_hex(3)}'
     work.mkdir()
     try:
@@ -282,33 +294,89 @@ def backup(lay: Layout, reason: str = 'MANUAL', keep: int | None = None) -> Path
                 h.close()
             for s in sources:
                 s.close()
+        # PF-005: every live file is read ONCE into the work directory and hashed while it is copied — the archive is
+        # packed only from these stable copies, so the manifest describes exactly the stored bytes
+        digests = {'data/data.sqlite': _sha256(work / 'data.sqlite'), 'data/control.sqlite': _sha256(work / 'control.sqlite')}
         files = {'data/data.sqlite': work / 'data.sqlite', 'data/control.sqlite': work / 'control.sqlite'}
+        live = []
         if lay.config.exists():
             _no_secrets(json.loads(lay.config.read_text(encoding='utf-8')))
-            files['config.json'] = lay.config
+            live.append(('config.json', lay.config))
         for path in sorted(lay.projects.rglob('*')) if lay.projects.exists() else []:
             if path.is_file() and not path.is_symlink():
-                files['projects/' + path.relative_to(lay.projects).as_posix()] = path
+                live.append(('projects/' + path.relative_to(lay.projects).as_posix(), path))
+        for name, path in live:
+            copy = work / 'files' / name
+            digests[name] = _stable_copy(path, copy, name)
+            files[name] = copy
         from .web.admin import APP_VERSION
         manifest = {'format': FORMAT, 'app_version': APP_VERSION, 'created_at': now.isoformat(), 'reason': reason[:40], 'schema': versions,
-                    'files': {name: _sha256(path) for name, path in files.items()},
+                    'files': digests,
                     'excluded': ['klucze API i sekret klienta Graph (Menedżer poświadczeń Windows / zmienne środowiskowe)',
                                  'źródła sieciowe i SharePoint (tylko odczyt, poza aplikacją)', 'sesje (unieważniane po odtworzeniu)']}
-        target = lay.backups / f"pf-backup-{_stamp(now)}-{re.sub(r'[^a-z0-9_]', '', reason.lower())[:20]}.zip"
+        # unique name (token before the reason, so names still end with -<reason>.zip): two backups in the same second
+        # never share a .part or a target
+        target = lay.backups / f"pf-backup-{_stamp(now)}-{secrets.token_hex(3)}-{re.sub(r'[^a-z0-9_]', '', reason.lower())[:20]}.zip"
         part = target.with_name(target.name + '.part')
-        with zipfile.ZipFile(part, 'w', compression=zipfile.ZIP_DEFLATED) as archive:
-            for name, path in files.items():
-                archive.write(path, name)
-            archive.writestr('manifest.json', json.dumps(manifest, indent=2, ensure_ascii=False))
-        os.replace(part, target)  # only a complete archive ever has the .zip name
+        try:
+            with zipfile.ZipFile(part, 'x', compression=zipfile.ZIP_DEFLATED) as archive:
+                for name, path in files.items():
+                    archive.write(path, name)
+                archive.writestr('manifest.json', json.dumps(manifest, indent=2, ensure_ascii=False))
+            try:
+                verify_backup(part)  # PF-005: never publish an archive that does not verify
+            except OpsError as exc:
+                raise OpsError(f'Kopia nie przeszła weryfikacji przed publikacją ({exc}) — poprzednie kopie bez zmian.') from exc
+            os.replace(part, target)  # only a complete, verified archive ever has the .zip name
+        finally:
+            part.unlink(missing_ok=True)  # a failed or interrupted attempt leaves no .part behind
     finally:
         shutil.rmtree(work, ignore_errors=True)
-    keep = keep if keep is not None else _keep(lay)
-    for old in sorted(lay.backups.glob('pf-backup-*.zip'), reverse=True)[keep:]:
-        if '-pre_restore' not in old.name:
-            old.unlink()
+    keep = max(1, keep if keep is not None else _keep(lay))
+    for old in _newest_first(lay)[keep:]:  # retention only after a verified publish
+        if '-pre_restore' not in old.name and old != target:
+            old.unlink(missing_ok=True)
     LOG.info('backup created %s (%s)', target.name, reason)
     return target
+
+
+STABLE_READ_ATTEMPTS = 3
+STALE_PARTIAL_SECONDS = 3600
+
+
+def _stable_copy(src: Path, dst: Path, name: str) -> str:
+    """One read of a live file into `dst`, hashing exactly the bytes written. The file must not change while it is read
+    (size and modification time before == after, copy complete); retried, then a clear error instead of a torn copy."""
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    for _ in range(STABLE_READ_ATTEMPTS):
+        try:
+            before = src.stat()
+            h = hashlib.sha256()
+            with src.open('rb') as fin, dst.open('wb') as fout:
+                for chunk in iter(lambda: fin.read(1 << 20), b''):
+                    h.update(chunk)
+                    fout.write(chunk)
+            after = src.stat()
+        except FileNotFoundError as exc:
+            raise OpsError(f'Plik {name} zniknął podczas tworzenia kopii — ponów kopię.') from exc
+        if (before.st_size, before.st_mtime_ns) == (after.st_size, after.st_mtime_ns) == (dst.stat().st_size, after.st_mtime_ns):
+            return h.hexdigest()
+    raise OpsError(f'Plik {name} zmieniał się podczas tworzenia kopii — ponów kopię, gdy zapis się zakończy.')
+
+
+def cleanup_partial(lay: Layout) -> int:
+    """Remove leftovers of interrupted backups (.part archives, .work- directories) older than an hour (file time,
+    real clock) — never an attempt that may still be running."""
+    limit = time.time() - STALE_PARTIAL_SECONDS
+    removed = 0
+    for path in list(lay.backups.glob('*.zip.part')) + list(lay.backups.glob('.work-*')) if lay.backups.exists() else []:
+        try:
+            if path.stat().st_mtime < limit:
+                shutil.rmtree(path) if path.is_dir() else path.unlink()
+                removed += 1
+        except FileNotFoundError:
+            continue
+    return removed
 
 
 def _keep(lay: Layout) -> int:

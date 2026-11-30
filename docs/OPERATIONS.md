@@ -26,10 +26,11 @@ Moduł `project_flow/ops.py`, widoki `web/ops_views.py`, launcher `start_local.p
 
 ## Kopie zapasowe
 - Ręcznie: „Operacje → Utwórz kopię zapasową teraz” (administrator, CSRF, audyt) albo `python -m project_flow.ops backup`.
-- Zawartość: obie bazy, konfiguracja, `projects/`, `manifest.json` (SHA-256 każdego pliku, wersje schematów, wersja aplikacji, powód). Plik `pf-backup-<UTC>-<powód>.zip`, zapis do `.part` i zmiana nazwy dopiero po ukończeniu.
+- Zawartość: obie bazy, konfiguracja, `projects/`, `manifest.json` (SHA-256 każdego pliku, wersje schematów, wersja aplikacji, powód). Plik `pf-backup-<UTC>-<losowy znacznik>-<powód>.zip` (dwie kopie w tej samej sekundzie nie kolidują), zapis do `.part` i zmiana nazwy dopiero po ukończeniu **i pozytywnej weryfikacji**.
 - **Spójność obu baz:** osobne połączenia trzymają blokadę zapisu na obu bazach jednocześnie (zapisy czekają, odczyty trwają), a kopia czyta przez inne połączenia API kopii SQLite — para baz pochodzi z jednego momentu. (API kopii nie może czytać przez połączenie, które samo trzyma transakcję zapisu — `SQLITE_LOCKED`.)
 - **Bez sekretów:** klucze API i sekret klienta Graph nie są w bazach ani w konfiguracji (konfiguracja z kluczem wyglądającym na sekret blokuje kopię). Na komputerze docelowym muszą być w Menedżerze poświadczeń Windows / zmiennych procesu. Źródła sieciowe i SharePoint nie są kopiowane (tylko odczyt, poza aplikacją).
-- Retencja kopii: `backup_keep` najnowszych; kopie PRE_RESTORE nie są usuwane automatycznie.
+- **Integralność (audyt PF-005):** każdy plik `config.json` i `projects/**` jest czytany raz do katalogu roboczego, a jego SHA-256 liczony jest z tych samych bajtów, które trafiają do archiwum. Jeśli plik zmienia się podczas odczytu (inny rozmiar lub czas modyfikacji przed i po), kopia ponawia odczyt; po 3 próbach kończy się czytelnym błędem „plik zmieniał się podczas tworzenia kopii”. Gotowy `.part` przechodzi `verify_backup` przed publikacją — archiwum, które się nie weryfikuje, nie zostaje opublikowane. Błąd zapisu lub weryfikacji usuwa `.part`, a poprzednie kopie zostają bez zmian. Pozostałości przerwanych prób (`*.zip.part`, `.work-*`) starsze niż godzina są sprzątane przy kolejnej kopii.
+- Retencja kopii: `backup_keep` najnowszych (co najmniej 1), uruchamiana dopiero po opublikowaniu zweryfikowanej kopii; kopie PRE_RESTORE nie są usuwane automatycznie. Testy: `tests/test_backup_integrity.py`.
 
 ## Odtwarzanie (aplikacja zatrzymana)
 ```powershell
