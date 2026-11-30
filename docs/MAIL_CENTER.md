@@ -22,7 +22,8 @@ Szczegóły Graph:
 Uprawnienie aplikacji: wyłącznie **Mail.Read**, ograniczone przez administratora IT do skrzynki projektu (Exchange Online RBAC for Applications). **Nigdy Mail.Send ani Mail.ReadWrite.** Aplikacja nie ma żadnej ścieżki wysyłki, nie tworzy szkiców w skrzynce, nie pobiera ani nie otwiera załączników (zapisuje tylko informację, że istnieją), a linki pokazuje jako zwykły tekst.
 
 **Synchronizacja (`mailcenter.sync`, zadanie harmonogramu `MAIL_SYNC`, domyślnie wyłączone).**
-- Przyrostowa; kursor jest przesuwany dopiero po zapisaniu wszystkich pobranych wiadomości — awaria oznacza ponowne pobranie, a deduplikacja czyni je nieszkodliwym.
+- Przyrostowa i **partiami (audyt PF-010)**. Każda strona delta jest zapisywana, a po niej trwały checkpoint (`nextLink` w `mail_cursors`, folder `inbox:checkpoint`) powiązany z dostawcą, skrzynką i kursorem bazowym cyklu. Jeden przebieg obsługuje do 20 stron; większa skrzynka kończy się wynikiem `PARTIAL`, a kolejny przebieg (także po restarcie) kontynuuje od checkpointu. Kursor delta jest przesuwany dopiero z końcowym `deltaLink`. Awaria lub powtórzona strona oznacza ponowne pobranie, które deduplikacja czyni nieszkodliwym.
+- Odnośnik strony spoza Microsoft Graph odrzuca całą stronę przed zapisem. Wygasły checkpoint zaczyna cykl od kursora bazowego; checkpoint innej skrzynki lub konfiguracji jest odrzucany. Testy: `tests/test_mail_sync_batches.py` (makieta z 25 stronami).
 - Deduplikacja po identyfikatorze dostawcy oraz po Internet-Message-ID (ponowne dostarczenie).
 - Wygasły kursor delta wywołuje pełną resynchronizację bez duplikatów.
 - Błąd (np. odmowa dostępu) zapisuje stan i kod błędu, a kursor zostaje bez zmian.

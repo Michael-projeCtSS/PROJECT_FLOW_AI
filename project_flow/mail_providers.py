@@ -155,6 +155,10 @@ class SyntheticMailProvider:
                  for m in self.messages[start:]]
         return items, str(len(self.messages))
 
+    def page(self, url: str | None) -> tuple[list[MailItem], str | None, str | None]:
+        items, cursor = self.fetch(url)
+        return items, None, cursor  # one page, always final
+
 
 class GraphMailProvider:
     name = 'graph'
@@ -167,25 +171,34 @@ class GraphMailProvider:
     def initial(self) -> str:
         return f'{graph.GRAPH}/users/{self.mailbox}/mailFolders/inbox/messages/delta?$select={SELECT}'
 
-    def fetch(self, cursor: str | None) -> tuple[list[MailItem], str]:
-        url, items = cursor or self.initial(), []
-        for _ in range(MAX_PAGES):
-            try:
-                page = self.client.get_url(url, prefer=PREFER)
-            except graph.GraphError as exc:
-                if cursor and exc.detail in ('HTTP 410', 'HTTP 400') and url == cursor:  # expired delta token: full resync
-                    raise MailProviderError('CURSOR_EXPIRED', exc.detail) from exc
-                raise MailProviderError(exc.code, exc.detail) from exc
-            for m in page.get('value', []):
-                if '@removed' in m or not m.get('id'):
-                    continue
-                items.append(self._item(m))
-            if page.get('@odata.nextLink'):
-                url = page['@odata.nextLink']
-                continue
-            if page.get('@odata.deltaLink'):
-                return items, page['@odata.deltaLink']
+    def page(self, url: str | None) -> tuple[list[MailItem], str | None, str | None]:
+        """One delta page: (items, nextLink, deltaLink) — exactly one of the links. PF-010: the caller stores each page and
+        a checkpoint, so a large mailbox completes over several runs. A link outside Microsoft Graph rejects the WHOLE
+        page before anything of it is returned; an expired token (410/400 on a saved link) is CURSOR_EXPIRED."""
+        start = url or self.initial()
+        try:
+            page = self.client.get_url(start, prefer=PREFER)
+        except graph.GraphError as exc:
+            if url and exc.detail in ('HTTP 410', 'HTTP 400'):  # expired delta/skip token: start again (dedup)
+                raise MailProviderError('CURSOR_EXPIRED', exc.detail) from exc
+            raise MailProviderError(exc.code, exc.detail) from exc
+        next_link, delta_link = page.get('@odata.nextLink'), page.get('@odata.deltaLink')
+        if bool(next_link) == bool(delta_link):
             raise MailProviderError('GRAPH_ERROR', 'odpowiedź delta bez nextLink/deltaLink')
+        if not str(next_link or delta_link).startswith(graph.GRAPH + '/'):
+            raise MailProviderError('DOWNLOAD_REJECTED', 'odnośnik strony spoza Microsoft Graph')
+        items = [self._item(m) for m in page.get('value', []) if '@removed' not in m and m.get('id')]
+        return items, next_link, delta_link
+
+    def fetch(self, cursor: str | None) -> tuple[list[MailItem], str]:
+        """All pages at once (at most MAX_PAGES) — kept for callers that need a single result; sync uses page()."""
+        url, items = cursor, []
+        for _ in range(MAX_PAGES):
+            got, next_link, delta_link = self.page(url)
+            items += got
+            if delta_link:
+                return items, delta_link
+            url = next_link
         raise MailProviderError('GRAPH_ERROR', 'zbyt wiele stron w jednej synchronizacji')  # the cursor is not advanced
 
     def _item(self, m: dict) -> MailItem:

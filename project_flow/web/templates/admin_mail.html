@@ -15,7 +15,7 @@
         <p class="faint">Oceniany jest wyłącznie nagłówek Authentication-Results wystawiony przez ten serwer. Puste pole: każda wiadomość z Graph pozostaje „niezweryfikowana” (kierownik może potwierdzić nadawcę innym kanałem).</p></div>
       <div class="actions"><button class="btn btn-primary" type="submit">Zapisz</button></div>
     </div></form>
-  <section class="card"><div class="card-head"><h2>{{ icon('refresh') }}Stan synchronizacji</h2><span class="badge {{ 'ok' if s.last_outcome == 'OK' else 'danger' if s.last_outcome == 'FAILED' else 'neutral' }}" id="mail-sync-state">{{ s.last_outcome or 'nie uruchomiono' }}</span></div>
+  <section class="card"><div class="card-head"><h2>{{ icon('refresh') }}Stan synchronizacji</h2><span class="badge {{ 'ok' if s.last_outcome == 'OK' else 'danger' if s.last_outcome == 'FAILED' else 'warn' if s.last_outcome == 'PARTIAL' else 'neutral' }}" id="mail-sync-state">{{ s.last_outcome or 'nie uruchomiono' }}</span></div>
     <div class="card-body"><p class="faint">Ostatnia synchronizacja: {{ s.last_sync_at or '—' }}{% if s.last_error %} · błąd {{ s.last_error }}{% endif %}</p>
       {% if s.provider == 'graph' %}<p>Microsoft Graph: <strong>{{ graph_state.state }}</strong> (konfiguracja w „Lokalizacje źródeł”).</p>{% endif %}
       <p class="faint">Dla Microsoft Graph wymagane jest tylko uprawnienie aplikacji <strong>Mail.Read</strong>, ograniczone przez IT do skrzynki projektu (Exchange Online RBAC for Applications) — nigdy Mail.Send ani Mail.ReadWrite.</p>

@@ -112,7 +112,7 @@ def _mail(conn_ctl, user: dict | None) -> dict:
     elif s['last_outcome'] == 'FAILED':
         code = 'NO_PERMISSION' if s['last_error'] == 'ACCESS_DENIED' else 'ERROR'
     else:
-        code = 'CONNECTED' if s['last_outcome'] == 'OK' else 'READY_TO_TEST'
+        code = 'CONNECTED' if s['last_outcome'] in ('OK', 'PARTIAL') else 'READY_TO_TEST'  # PARTIAL: continues next run
     return _section('mail', 'Poczta (tylko odczyt)', 'mail', code,
                     [f"dostawca: {s['provider']}" + (f", skrzynka {s['mailbox']}" if s['mailbox'] else ''),
                      f"ostatnia synchronizacja: {s['last_sync_at'] or '—'}" + (f" ({s['last_error']})" if s['last_error'] else ''),
