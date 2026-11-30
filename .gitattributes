@@ -4,3 +4,5 @@
 *.xlsx binary
 *.xlsm binary
 *.xls binary
+# Original third-party audit reports are kept byte-for-byte (no line-ending normalisation).
+audits/codex-initial/** -text
