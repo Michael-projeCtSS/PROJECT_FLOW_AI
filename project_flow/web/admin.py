@@ -65,7 +65,8 @@ def install(app, cfg, dbs, user_of, render) -> None:
                                 'data_schema': dconn.execute('PRAGMA user_version').fetchone()[0],
                                 'control_schema': aconn.execute('PRAGMA user_version').fetchone()[0],
                                 'bind': cfg.bind_host, 'demo': cfg.demo},
-                   'audit': control.audit_entries(aconn, limit=10), 'org': control.organization(aconn)}
+                   'audit': control.audit_entries(aconn, limit=10), 'org': control.organization(aconn),
+                   'pending_requests': user.get('pending_access_requests', 0), 'emergency': control.emergency_grants(aconn)}
         return page(request, 'admin.html', ctx)
 
     # --- organisation & departments ---
@@ -110,7 +111,7 @@ def install(app, cfg, dbs, user_of, render) -> None:
     # --- A01: requests for privileged changes, approved by a second, independent administrator ---
 
     def requests_page(request: Request, aconn, **extra):
-        return page(request, 'admin_access_requests.html', {'active': 'admin-users', 'mode': control.duty_mode(aconn),
+        return page(request, 'admin_access_requests.html', {'active': 'admin-access', 'mode': control.duty_mode(aconn),
                                                             'pending': control.access_requests(aconn, 'PENDING'), **extra},
                     400 if extra.get('error') else 200)
 
@@ -215,7 +216,10 @@ def install(app, cfg, dbs, user_of, render) -> None:
     def admin_projects(request: Request):
         with dbs() as (_, aconn):
             admin_of(request, aconn)
-            return page(request, 'admin_projects.html', {'active': 'admin-projects', 'projects': control.projects(aconn)})
+            from .. import project_templates
+            actor = user_of(request, aconn)
+            return page(request, 'admin_projects.html', {'active': 'admin-projects', 'projects': control.projects(aconn),
+                                                         'drafts': project_templates.drafts(aconn, actor)})
 
     def wizard(request, aconn, values=None, error=''):
         return page(request, 'admin_project_new.html', {'active': 'admin-projects', 'values': values or {},
@@ -256,9 +260,11 @@ def install(app, cfg, dbs, user_of, render) -> None:
                     400 if extra.get('error') else 200)
 
     @app.get('/admin/projects/{pid}')
-    def admin_project(request: Request, pid: str):
+    def admin_project(request: Request, pid: str, created: str = '', note: str = ''):
         with dbs() as (_, aconn):
             admin_of(request, aconn)
+            if created:  # Sprint 09: after the wizard
+                return project_page(request, aconn, pid, message=('Utworzono projekt. ' + note[:400]).strip())
             return project_page(request, aconn, pid)
 
     @app.post('/admin/projects/{pid}/ai-policy')

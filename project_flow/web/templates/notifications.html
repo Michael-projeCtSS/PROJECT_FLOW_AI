@@ -1,9 +1,24 @@
 {% extends 'base.html' %}{% from '_ui.html' import icon, empty, page_head, badge %}
-{% block title %}Powiadomienia{% endblock %}
+{% block title %}Centrum informacji{% endblock %}
 {% block content %}
-{{ page_head('Powiadomienia', ((access.project_id, '/p/' ~ access.project_id ~ '/dashboard'), ('Powiadomienia', '')),
-             'Wszystkie zaplanowane powiadomienia projektu.' if access.is_pm else 'Powiadomienia zaplanowane dla roli ' ~ (access.role|label) ~ '.') }}
-<div class="banner info">{{ icon('info') }}<div><strong>Kolejka bez wysyłki</strong><p>Powiadomienia mają status „Zaplanowane”. W tej wersji nic nie jest wysyłane — transport wiadomości to osobny etap (P09) wymagający akceptacji IT.</p></div></div>
+<header class="ws-head"><div><h1>Centrum informacji <span class="ws-sub">· {{ access.project_id }}</span></h1>
+  <p class="faint">Co się zmieniło, dlaczego Cię to dotyczy, czy musisz coś zrobić, do kiedy, kto odpowiada i skąd pochodzi informacja. Powtarzające się zdarzenia o tym samym rekordzie są zgrupowane.</p></div></header>
+<nav class="ws-summary" aria-label="Kategorie">
+  <a class="ws-counter {{ 'info' if not category else 'quiet' }}" href="?"><strong>{{ counts.values()|sum }}</strong><span>wszystkie</span></a>
+  {% for key, name in categories.items() %}<a class="ws-counter {{ ('danger' if key == 'DEADLINE' else 'warn' if key in ('ACTION', 'WARNING') else 'info') if counts[key] else 'quiet' }}" href="?category={{ key }}" {% if category == key %}aria-current="true"{% endif %}><strong>{{ counts[key] }}</strong><span>{{ name }}</span></a>{% endfor %}
+</nav>
+<section class="card" aria-label="Informacje">
+  {% if groups %}<ul class="list ws-list">{% for g in groups %}
+    <li><span class="attention-mark {{ g.tone }}"></span><div class="grow">
+      <div class="title"><span class="badge {{ g.tone }} plain">{{ g.label }}</span> {% if g.href %}<a href="{{ g.href }}">{{ g.subject }}</a>{% else %}{{ g.subject }}{% endif %}{% if g.count > 1 %} <span class="faint">· {{ g.count }} zdarzenia</span>{% endif %}</div>
+      <div class="sub"><strong>Co:</strong> {{ g.what|join('; ') }}</div>
+      <div class="sub"><strong>Dlaczego Ty:</strong> {{ g.why }}{% if g.step %} · <strong>Do zrobienia:</strong> {{ g.step }}{% else %} · nie wymaga działania{% endif %}</div>
+      <div class="ws-origin">{% if g.deadline %}do {{ g.deadline }} · {% endif %}{% if g.who %}odpowiada: {{ g.who }} · {% endif %}źródło: {{ g.origin }}{% if g.at %} · {{ g.at }}{% endif %}</div>
+    </div></li>{% endfor %}</ul>
+  {% else %}{{ empty('Nic nie wymaga Twojej uwagi', 'Nowe informacje z harmonogramu, przypomnień i zatwierdzeń pojawią się tutaj.', 'bell') }}{% endif %}
+  <div class="card-foot ws-foot"><span class="faint">Bez wysyłki — informacje są tylko w aplikacji.</span>{% if not technical %}<a class="faint" href="?technical=1">Pokaż także zdarzenia techniczne</a>{% endif %}</div>
+</section>
+<details class="card ws-section"><summary class="card-head"><h2>{{ icon('bell') }}Kolejka powiadomień (szczegóły techniczne)</h2><span class="faint">{{ items|length }} pozycji</span></summary>
 <div class="card" data-table>
   <div class="toolbar">
     <input class="input grow" type="search" data-filter="text" placeholder="Filtruj powiadomienia…" aria-label="Filtruj powiadomienia">
@@ -25,4 +40,5 @@
     <div data-empty {% if items %}hidden{% endif %}>{{ empty('Brak powiadomień', 'Nowe zdarzenia projektu pojawią się tutaj.', 'bell') }}</div>
   </div>
 </div>
+</details>
 {% endblock %}

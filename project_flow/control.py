@@ -821,18 +821,76 @@ def console_create_user(conn: sqlite3.Connection, username: str, display_name: s
     return user_id
 
 
-def emergency_access(conn: sqlite3.Connection, username: str, project_id: str, role: str, reason: str) -> None:
+EMERGENCY_DEFAULT_HOURS, EMERGENCY_MAX_HOURS = 8, 72
+
+
+def emergency_access(conn: sqlite3.Connection, username: str, project_id: str, role: str, reason: str, hours: int = EMERGENCY_DEFAULT_HOURS,
+                     now: datetime | None = None) -> str:
     """Break-glass from the OS console (python -m project_flow.ops emergency-access): a project role without a second
-    administrator, only with a written reason; audited as EMERGENCY_ACCESS_GRANTED and listed on the admin dashboard."""
+    administrator, only with a written reason; audited as EMERGENCY_ACCESS_GRANTED and listed on the admin dashboard.
+    Sprint 09: the grant EXPIRES (default 8 h, at most 72 h) — it stops counting at that moment (read time) and
+    maintenance restores the previous role, audited as EMERGENCY_ACCESS_EXPIRED. Returns the expiry (UTC)."""
     if len(reason.strip()) < 10:
         raise ControlError('Podaj uzasadnienie dostępu awaryjnego (co najmniej 10 znaków).')
     if role not in ROLES:
         raise ControlError('Nieznana rola projektowa.')
+    if not 1 <= int(hours) <= EMERGENCY_MAX_HOURS:
+        raise ControlError(f'Dostęp awaryjny: od 1 do {EMERGENCY_MAX_HOURS} godzin.')
     row = conn.execute('SELECT id FROM users WHERE username = ? AND active = 1', (username,)).fetchone()
     if row is None or not conn.execute('SELECT 1 FROM projects WHERE project_id = ?', (project_id,)).fetchone():
         raise ControlError('Nie znaleziono aktywnego konta lub projektu.')
+    now = now or datetime.now(timezone.utc)
+    stamp = lambda d: d.astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')  # noqa: E731
+    expires = stamp(now + timedelta(hours=int(hours)))
     with _tx(conn):
+        current = conn.execute('SELECT role FROM user_projects WHERE user_id = ? AND project_id = ?', (row[0], project_id)).fetchone()
+        active = conn.execute('SELECT previous_role FROM emergency_grants WHERE user_id = ? AND project_id = ? AND ended_at IS NULL',
+                              (row[0], project_id)).fetchone()
+        previous = active[0] if active else (current[0] if current else None)  # a renewal keeps the role from before the first grant
+        conn.execute("UPDATE emergency_grants SET ended_at = ?, end_reason = 'RENEWED' WHERE user_id = ? AND project_id = ? AND ended_at IS NULL",
+                     (stamp(now), row[0], project_id))
         conn.execute('INSERT INTO user_projects VALUES (?, ?, ?) ON CONFLICT (user_id, project_id) DO UPDATE SET role = excluded.role',
                      (row[0], project_id, role))
+        conn.execute('INSERT INTO emergency_grants (user_id, project_id, role, previous_role, reason, granted_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+                     (row[0], project_id, role, previous, reason.strip()[:300], stamp(now), expires))
         audit(conn, {'username': 'console'}, 'EMERGENCY_ACCESS_GRANTED', project_id=project_id, target=username,
-              new={'role': role, 'reason': reason.strip()[:300]})
+              new={'role': role, 'reason': reason.strip()[:300], 'expires_at': expires})
+    return expires
+
+
+def expired_grants(conn: sqlite3.Connection, now: datetime) -> list[tuple]:
+    moment = now.astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+    return conn.execute('SELECT id, user_id, project_id, role, previous_role FROM emergency_grants WHERE ended_at IS NULL AND expires_at <= ?',
+                        (moment,)).fetchall()
+
+
+def expire_emergency(conn: sqlite3.Connection, now: datetime) -> int:
+    """End expired break-glass grants: the previous role comes back (or the assignment is removed), audited. A role
+    changed meanwhile through the regular (approved) path is left as it is — the grant just ends."""
+    ended = 0
+    moment = now.astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+    with _tx(conn):
+        for gid, uid, pid, role, previous in expired_grants(conn, now):
+            current = conn.execute('SELECT role FROM user_projects WHERE user_id = ? AND project_id = ?', (uid, pid)).fetchone()
+            reason = 'EXPIRED'
+            if current and current[0] == role:
+                if previous:
+                    conn.execute('UPDATE user_projects SET role = ? WHERE user_id = ? AND project_id = ?', (previous, uid, pid))
+                else:
+                    conn.execute('DELETE FROM user_projects WHERE user_id = ? AND project_id = ?', (uid, pid))
+            else:
+                reason = 'SUPERSEDED'
+            conn.execute('UPDATE emergency_grants SET ended_at = ?, end_reason = ? WHERE id = ?', (moment, reason, gid))
+            name = conn.execute('SELECT username FROM users WHERE id = ?', (uid,)).fetchone()
+            audit(conn, {'username': 'system'}, 'EMERGENCY_ACCESS_EXPIRED', project_id=pid, target=name[0] if name else str(uid),
+                  old={'role': role}, new={'role': previous if reason == 'EXPIRED' else (current[0] if current else None), 'end': reason})
+            ended += 1
+    return ended
+
+
+def emergency_grants(conn: sqlite3.Connection, active_only: bool = True) -> list[dict]:
+    keys = ('id', 'username', 'project_id', 'role', 'previous_role', 'reason', 'granted_at', 'expires_at', 'ended_at', 'end_reason')
+    rows = conn.execute('SELECT g.id, u.username, g.project_id, g.role, g.previous_role, g.reason, g.granted_at, g.expires_at, g.ended_at, g.end_reason '
+                        'FROM emergency_grants g JOIN users u ON u.id = g.user_id' + (' WHERE g.ended_at IS NULL' if active_only else '')
+                        + ' ORDER BY g.id DESC LIMIT 100').fetchall()
+    return [dict(zip(keys, r)) for r in rows]

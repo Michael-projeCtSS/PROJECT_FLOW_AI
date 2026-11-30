@@ -1,0 +1,92 @@
+/* ProjectFlow AI / Workspace 09 — Michał Gomółka. Compact engineering workspace on the Workspace 03 palette.
+   Local, CSP-safe (no inline styles), light and dark through the existing variables. */
+.skip-link { position:absolute; left:12px; top:-60px; z-index:100; padding:8px 14px; border-radius:var(--r-sm); background:var(--accent); color:#fff; font-weight:600; }
+.skip-link:focus { top:10px; }
+:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+
+/* navigation: groups instead of one long list */
+.nav-group > summary { list-style:none; cursor:pointer; display:flex; align-items:center; justify-content:space-between; }
+.nav-group > summary::-webkit-details-marker { display:none; }
+.nav-group > summary::after { content:'+'; font-weight:600; opacity:.7; }
+.nav-group[open] > summary::after { content:'−'; }
+.nav-section { margin-top:6px; color:#9fb0cc; }
+.app.collapsed .nav-group > summary, .app.collapsed .nav-section { display:none; }
+.app.collapsed .nav-group:not([open]) > .nav { display:flex; }
+
+/* page head: one compact line, no hero */
+.ws-head { display:flex; align-items:flex-end; justify-content:space-between; gap:12px; flex-wrap:wrap; margin:0 0 12px; }
+.ws-head h1 { font-size:clamp(19px,1.6vw,23px); line-height:1.25; }
+.ws-head .ws-sub { font-weight:500; color:var(--text-3); font-size:.8em; }
+.ws-head p { margin-top:2px; }
+.ws-head .actions { display:flex; gap:8px; flex-wrap:wrap; }
+
+/* counters: small, quiet when zero */
+.ws-counters { display:flex; flex-wrap:wrap; gap:8px; margin:0 0 14px; }
+.ws-counter { display:inline-flex; align-items:baseline; gap:8px; padding:7px 12px; border:1px solid var(--border); border-radius:var(--r-full);
+  background:var(--surface); color:var(--text-2); text-decoration:none!important; font-size:13px; }
+.ws-counter strong { font-size:16px; color:var(--text); }
+.ws-counter.danger { border-color:var(--danger); } .ws-counter.danger strong { color:var(--danger); }
+.ws-counter.warn { border-color:var(--warn); } .ws-counter.warn strong { color:var(--warn); }
+.ws-counter.info strong { color:var(--info); }
+.ws-counter.quiet { opacity:.75; }
+.ws-counter:hover { border-color:var(--accent); }
+
+/* panels */
+.ws-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,420px),1fr)); gap:12px; align-items:start; }
+.ws-panel .card-head { padding:11px 16px; }
+.ws-panel .card-head h2 { font-size:14px; }
+.ws-list li { padding:9px 16px; }
+.ws-list .title { font-size:13.5px; font-weight:600; overflow-wrap:anywhere; }
+.ws-list .title a { color:var(--text); }
+.ws-list .title a:hover { color:var(--accent-text); text-decoration:underline; }
+.ws-list .sub { font-size:12.5px; color:var(--text-2); overflow-wrap:anywhere; }
+.ws-origin { font-size:11.5px; color:var(--text-3); margin-top:2px; }
+.ws-origin .badge { height:18px; padding:0 7px; font-size:11px; }
+.ws-empty { padding:12px 16px; color:var(--text-3); font-size:13px; }
+.ws-foot { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:8px 16px; }
+.ws-foot form { margin:0; }
+.btn-sm { height:28px; padding:0 10px; font-size:12px; }
+.ws-section { margin-top:12px; }
+.ws-progress > summary { cursor:pointer; list-style:none; }
+.ws-progress > summary::-webkit-details-marker { display:none; }
+.ws-progress:not([open]) > summary { border-bottom:0; }
+
+/* list views: filters + tables */
+.ws-filters { display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:10px 14px; border-bottom:1px solid var(--border); }
+.ws-filters .input { height:34px; }
+.ws-filters .grow { flex:1 1 220px; min-width:0; }
+.ws-summary { display:flex; flex-wrap:wrap; gap:8px; margin:0 0 12px; }
+.ws-note { font-size:12.5px; color:var(--text-3); margin:0 0 10px; }
+.ws-fact { font-size:11.5px; color:var(--text-3); }
+.ws-impact { display:flex; flex-direction:column; gap:3px; }
+.ws-impact .badge { height:auto; min-height:20px; white-space:normal; line-height:1.3; padding:2px 8px; }
+.ws-new { background:var(--accent-soft); }
+.table td .ws-fact { display:block; }
+.ws-kv { display:grid; grid-template-columns:max-content 1fr; gap:2px 10px; font-size:12.5px; }
+.ws-kv dt { color:var(--text-3); }
+
+@media(max-width:720px){
+  .ws-grid { grid-template-columns:1fr; }
+  .ws-head { margin-bottom:8px; }
+  .ws-head .actions .btn { height:32px; }
+  .ws-counter { padding:6px 10px; font-size:12px; }
+  .table .hide-sm { display:none; }
+}
+.nav-count { display:inline-flex; min-width:18px; height:18px; padding:0 5px; margin-left:4px; align-items:center; justify-content:center;
+  border-radius:var(--r-full); background:var(--warn); color:#1b1300; font-size:11px; font-weight:700; }
+.ws-steps { display:flex; flex-wrap:wrap; gap:6px; list-style:none; padding:0; margin:0 0 12px; font-size:12.5px; }
+.ws-steps li { padding:5px 10px; border:1px solid var(--border); border-radius:var(--r-full); color:var(--text-3); background:var(--surface); }
+.ws-steps li.done { color:var(--ok); border-color:var(--ok); }
+.ws-steps li[aria-current="step"] { color:var(--accent-text); border-color:var(--accent); background:var(--accent-soft); font-weight:600; }
+.form-stack { display:flex; flex-direction:column; gap:12px; padding:16px; max-width:720px; }
+.form-stack label { display:flex; flex-direction:column; gap:4px; font-size:13px; font-weight:550; }
+.ws-row { display:flex; gap:10px; flex-wrap:wrap; } .ws-row > * { flex:1 1 200px; }
+.ws-check { flex-direction:row!important; align-items:center; gap:8px!important; font-weight:500!important; padding:4px 0; }
+.ws-template { text-decoration:none!important; color:var(--text); }
+.ws-template:hover { border-color:var(--accent); }
+fieldset { border:0; padding:0; margin:0; } legend { font-weight:600; margin-bottom:6px; }
+.ws-ask { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin:0 0 12px; }
+.ws-ask form { margin:0; }
+.ws-freshness { margin:0 0 10px; font-size:12.5px; }
+.ws-inline { display:inline; } .ws-inline > summary { display:inline; cursor:pointer; text-decoration:underline dotted; }
+.ws-inline[open] > summary { margin-right:4px; }

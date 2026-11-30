@@ -17,7 +17,7 @@
       {% for a in m.actions %}{% if a.type == 'CREATE_CLIENT_REPLY_CASE' %}<form method="post" action="/p/{{ access.project_id }}/assistant/reply-case"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="lang" value="{{ a.lang }}"><button class="btn btn-primary" type="submit">{{ a.label }}</button></form>{% elif a.type == 'OPEN_VIEW' %}<a class="btn" href="{{ a.href }}">{{ a.label }}</a>{% endif %}{% endfor %}
     </div></div>{% else %}{{ empty('Zadaj pierwsze pytanie', 'Wybierz jedno z proponowanych pytań albo wpisz własne.', 'spark') }}{% endfor %}
   <form class="grid" method="post" action="/p/{{ access.project_id }}/assistant"><input type="hidden" name="csrf" value="{{ csrf }}">
-    <div class="field"><label for="q">Twoje pytanie</label><input class="input" id="q" name="question" maxlength="500" required placeholder="np. Co blokuje montaż?"></div>
+    <div class="field"><label for="q">Twoje pytanie</label><input class="input" id="q" name="question" maxlength="500" required placeholder="np. Co blokuje montaż?" value="{{ q }}" {% if q %}autofocus{% endif %}></div>
     <div class="actions"><button class="btn btn-primary" type="submit">Zapytaj</button>{% if provider.is_llm %}<button class="btn" type="submit" formaction="/p/{{ access.project_id }}/assistant/scope">Pokaż zakres danych dla modelu</button>{% endif %}</div></form>
   <div class="chips" aria-label="Proponowane pytania">{% for s in suggested %}<form method="post" action="/p/{{ access.project_id }}/assistant"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="question" value="{{ s }}"><button class="chip" type="submit">{{ s }}</button></form>{% endfor %}</div>
 </div></section>

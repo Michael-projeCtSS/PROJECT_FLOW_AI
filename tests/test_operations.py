@@ -280,3 +280,14 @@ def test_local_root_contains_projects_like_the_demo_workspace(home):
     (home.projects / 'P1' / 'lista.xlsx').write_bytes(b'PK')
     assert control.validate_source_path(home.root, 'projects/P1/lista.xlsx') == 'projects/P1/lista.xlsx'
     assert not (home.home / 'projects' / 'projects').exists()
+
+
+def test_explicit_port_wins_over_the_configuration_in_local_mode(tmp_path, monkeypatch):
+    """Sprint 09 / UX audit: `--local --port N` was silently ignored (config.json port used) — the message and the
+    listener disagreed with what the operator asked for."""
+    import uvicorn
+    from project_flow.web.__main__ import main as web_main
+    started = []
+    monkeypatch.setattr(uvicorn, 'run', lambda app, host, port, log_level: started.append((host, port)))
+    assert web_main(['--local', '--home', str(tmp_path / 'pf'), '--port', '8799']) == 0
+    assert started == [('127.0.0.1', 8799)]

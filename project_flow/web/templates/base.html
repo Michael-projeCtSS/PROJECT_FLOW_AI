@@ -10,49 +10,48 @@
   <link rel="stylesheet" href="/static/ui-refresh.css">
   <link rel="stylesheet" href="/static/brand-02.css">
   <link rel="stylesheet" href="/static/workspace-03.css">
+  <link rel="stylesheet" href="/static/workspace-09.css">
   <script src="/static/theme.js"></script>
 </head>
 <body>
+<a class="skip-link" href="#content">Przejdź do treści</a>
 {% block body %}
 <div class="app" id="app">
   <aside class="sidebar" aria-label="Nawigacja główna">
     <a class="brand" href="/"><img src="/static/brand-mark.svg" alt="" width="30" height="30"><span class="brand-text"><strong>ProjectFlow <span class="brand-ai">AI</span></strong><small>Engineering. Connected.</small></span></a>
-    {% if access %}
-    <nav class="nav" aria-label="Projekt {{ access.project_id }}">
-      <div class="nav-label">{{ access.project_id }}</div>
-      {% for key, label, ico in nav %}
-      <a href="/p/{{ access.project_id }}/{{ key }}" {% if active == key %}aria-current="page"{% endif %} title="{{ label }}">{{ icon(ico) }}<span class="label">{{ label }}</span></a>
-      {% endfor %}
-    </nav>
-    {% endif %}
-    <nav class="nav" aria-label="Organizacja">
-      <div class="nav-label">Organizacja</div>
-      {% if user and 'PROJECT_MANAGER' in user.projects.values() %}<a href="/organization" {% if active == 'organization' %}aria-current="page"{% endif %} title="Pulpit organizacji">{{ icon('home') }}<span class="label">Pulpit organizacji</span></a>{% endif %}
-      {% if user and user.system_role != 'ADMIN' and 'PROJECT_MANAGER' in user.projects.values() %}<a href="/admin/automation/simulate" {% if active == 'simulator' %}aria-current="page"{% endif %} title="Symulator reguł automatyzacji">{{ icon('chart') }}<span class="label">Symulator reguł</span></a>{% endif %}
-      {% if user and ('PROJECT_MANAGER' in user.projects.values() or user.mail_triage) %}<a href="/mail-center" {% if active == 'mail' %}aria-current="page"{% endif %} title="Centrum korespondencji (wiadomości syntetyczne)">{{ icon('mail') }}<span class="label">Centrum korespondencji</span></a>{% endif %}
+    {% set mail_ok = user and ('PROJECT_MANAGER' in user.projects.values() or user.mail_triage) %}
+    <nav class="nav" aria-label="Praca">
+      {% if access %}<div class="nav-label" title="Bieżący projekt">{{ access.project_id }}</div>
+      {% set p = '/p/' ~ access.project_id %}
+      <a href="{{ p }}/dashboard" {% if active == 'dashboard' %}aria-current="page"{% endif %} title="Mój pulpit">{{ icon('home') }}<span class="label">Mój pulpit</span></a>{% endif %}
+      <a href="/projects" {% if active == 'projects' %}aria-current="page"{% endif %} title="Projekty">{{ icon('folder') }}<span class="label">Projekty</span></a>
+      {% if access %}{% for key, label, ico in project_nav(access.entry)[1:] %}
+      <a href="{{ p }}/{{ key }}" {% if active == key %}aria-current="page"{% endif %} title="{{ label }}">{{ icon(ico) }}<span class="label">{{ label }}</span></a>
+      {% endfor %}{% endif %}
       <a href="/approvals" {% if active == 'approvals' %}aria-current="page"{% endif %} title="Zatwierdzenia — sprawy wymagające decyzji">{{ icon('shield') }}<span class="label">Zatwierdzenia</span></a>
-      <a href="/projects" {% if active == 'projects' %}aria-current="page"{% endif %} title="Projekty">{{ icon('grid') }}<span class="label">Projekty</span></a>
-      {% if user and user.system_role == 'ADMIN' %}
-      <div class="nav-label">Administracja</div>
-      <a href="/admin/projects" {% if active == 'admin-projects' %}aria-current="page"{% endif %} title="Zarządzanie projektami">{{ icon('folder') }}<span class="label">Zarządzanie projektami</span></a>
-      <a href="/admin/users" {% if active == 'admin-users' %}aria-current="page"{% endif %} title="Użytkownicy">{{ icon('user') }}<span class="label">Użytkownicy</span></a>
-      <a href="/admin/access-requests" title="Wnioski o dostęp">{{ icon('check') }}<span class="label">Wnioski o dostęp</span></a>
-      <a href="/admin/organization" {% if active == 'admin-org' %}aria-current="page"{% endif %} title="Organizacja i działy">{{ icon('grid') }}<span class="label">Działy</span></a>
-      <a href="/admin/integrations" {% if active == 'admin-integrations' %}aria-current="page"{% endif %} title="Integration Center — stan wszystkich integracji">{{ icon('grid') }}<span class="label">Integration Center</span></a>
-      <a href="/admin/sources" {% if active == 'admin-sources' %}aria-current="page"{% endif %} title="Źródła danych">{{ icon('file') }}<span class="label">Źródła danych</span></a>
-      <a href="/admin/templates" {% if active == 'admin-templates' %}aria-current="page"{% endif %} title="Szablony importu">{{ icon('copy') }}<span class="label">Szablony importu</span></a>
-      <a href="/admin/automation" {% if active == 'admin-automation' %}aria-current="page"{% endif %} title="Reguły automatyzacji">{{ icon('spark') }}<span class="label">Reguły automatyzacji</span></a>
-      <a href="/admin/source-locations" {% if active == 'admin-locations' %}aria-current="page"{% endif %} title="Lokalizacje źródeł">{{ icon('folder') }}<span class="label">Lokalizacje źródeł</span></a>
-      <a href="/admin/operations" {% if active == 'admin-operations' %}aria-current="page"{% endif %} title="Tryb pracy, diagnostyka, kopie zapasowe">{{ icon('database') }}<span class="label">Operacje</span></a>
-      <a href="/admin/scheduler" {% if active == 'admin-scheduler' %}aria-current="page"{% endif %} title="Harmonogram automatyzacji">{{ icon('calendar') }}<span class="label">Harmonogram automatyzacji</span></a>
-      <a href="/admin/mail" {% if active == 'admin-mail' %}aria-current="page"{% endif %} title="Konfiguracja poczty (tylko odczyt)">{{ icon('mail') }}<span class="label">Poczta — konfiguracja</span></a>
-      <a href="/admin/ai" {% if active == 'admin-ai' %}aria-current="page"{% endif %} title="Konfiguracja dostawców AI">{{ icon('settings') }}<span class="label">Dostawcy AI</span></a>
-      <a href="/admin" {% if active == 'admin' %}aria-current="page"{% endif %} title="Diagnostyka i stan systemu">{{ icon('database') }}<span class="label">Diagnostyka</span></a>
-      <a href="/admin/audit" {% if active == 'admin-audit' %}aria-current="page"{% endif %} title="Historia operacji">{{ icon('clock') }}<span class="label">Historia operacji</span></a>
-      {% endif %}
-      <a href="/settings" {% if active == 'settings' %}aria-current="page"{% endif %} title="Ustawienia">{{ icon('settings') }}<span class="label">Ustawienia</span></a>
-      <div class="nav-label">Wkrótce</div>
+      {% if mail_ok %}<a href="/mail-center" {% if active == 'mail' %}aria-current="page"{% endif %} title="Centrum korespondencji (bez wysyłki)">{{ icon('mail') }}<span class="label">Korespondencja</span></a>{% endif %}
+      {% if access %}<a href="{{ p }}/assistant" {% if active == 'assistant' %}aria-current="page"{% endif %} title="Asystent projektu">{{ icon('spark') }}<span class="label">Asystent</span></a>{% endif %}
     </nav>
+    {% set pm_any = user and 'PROJECT_MANAGER' in user.projects.values() %}
+    {% if access or pm_any %}
+    <details class="nav-group" {% if active in ('project', 'notifications', 'flow', 'reports', 'history', 'reminders', 'data-sources', 'organization', 'simulator') %}open{% endif %}>
+      <summary class="nav-label">Więcej</summary>
+      <nav class="nav" aria-label="Więcej widoków">
+        {% if access %}{% for key, label, ico in more_nav %}<a href="{{ p }}/{{ key }}" {% if active == key %}aria-current="page"{% endif %} title="{{ label }}">{{ icon(ico) }}<span class="label">{{ label }}</span></a>{% endfor %}{% endif %}
+        {% if pm_any %}<a href="/organization" {% if active == 'organization' %}aria-current="page"{% endif %} title="Pulpit organizacji — projekty, którymi kierujesz">{{ icon('grid') }}<span class="label">Pulpit organizacji</span></a>{% endif %}
+        {% if pm_any and user.system_role != 'ADMIN' %}<a href="/admin/automation/simulate" {% if active == 'simulator' %}aria-current="page"{% endif %} title="Symulator reguł automatyzacji">{{ icon('chart') }}<span class="label">Symulator reguł</span></a>{% endif %}
+      </nav>
+    </details>
+    {% endif %}
+    {% if user and user.system_role == 'ADMIN' %}
+    <div class="nav-label nav-section">Administracja</div>
+    {% for group, links in admin_nav %}
+    <details class="nav-group" {% if active in links|map(attribute=3)|list or (group == 'Ludzie i dostęp' and user.pending_access_requests) %}open{% endif %}>
+      <summary class="nav-label">{{ group }}</summary>
+      <nav class="nav" aria-label="{{ group }}">{% for href, label, ico, key in links %}<a href="{{ href }}" {% if active == key %}aria-current="page"{% endif %} title="{{ label }}">{{ icon(ico) }}<span class="label">{{ label }}{% if key == 'admin-access' and user.pending_access_requests %} <span class="nav-count" aria-label="oczekujące wnioski">{{ user.pending_access_requests }}</span>{% endif %}</span></a>{% endfor %}</nav>
+    </details>
+    {% endfor %}
+    {% endif %}
     <div class="sidebar-foot">
       <button class="collapse-btn" type="button" data-action="collapse" aria-expanded="true" title="Zwiń lub rozwiń menu">{{ icon('panel') }}<span class="label">Zwiń menu</span></button>
     </div>

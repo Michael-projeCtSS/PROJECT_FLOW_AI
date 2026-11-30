@@ -1,5 +1,23 @@
 # Raport weryfikacyjny
 
+## 2026-11-30 — Sprint 09: Engineering Workspace & UX (`feature/sprint-09`)
+
+| Obszar | Test | Wynik |
+|---|---|---|
+| Punkt startowy | CI PR #32 @ `804fc08` (Linux, Windows) | zielone |
+| Audyt ergonomii | przeglądarka rzeczywista: 7 ról + administrator, 202 widoki (laptop, 390 px) — `docs/UX_AUDIT.md` | 16 znalezisk |
+| Pulpity ról, menu, widoki | `test_workspace` (panele i odnośniki każdej roli, brak martwych odnośników menu, ACL każdej roli na 5 widokach, FAT/SAT, zmiany + znacznik przeglądu, źródła danych, materiały) | PASS (27) |
+| Zadania dodatkowe | `test_extra_tasks` (klucz aplikacji, model i pliki bez zmian, ACL, `related`, wersje, historia tylko do dopisywania, HTTP, pulpit, raport, asystent) | PASS (5) |
+| Centrum informacji, dostęp awaryjny | `test_information_center` (grupowanie, kategorie, wygasanie przy odczycie i w utrzymaniu, SUPERSEDED, wnioski o dostęp dla administratorów) | PASS (5) |
+| Kreator projektu | `test_project_wizard` (szablony, szkic i wznowienie, walidacja, utworzenie istniejącym API, odmowa samonadania, CSRF, tylko administrator) | PASS (4) |
+| Excel Connect — tryb prosty | `test_connect_simple` (6 skoroszytów UAT dokładnie, nagłówki EN, niejednoznaczność, HTTP: potwierdzenie, lista pól, operator danych, plik bez zmian) | PASS (9) |
+| Asystent | `test_copilot_practical` (urządzenia bez sygnałów w zakresie roli, FAT/SAT, PLC, materiały, tydzień, dokumentacja od wczoraj, akcje kontekstowe) + `test_copilot_consistency` (A06) | PASS |
+| DEMO-F | `test_demo_f` (11 kroków, odtwarzalność, brak haseł w raporcie); `python -m project_flow.demo_f` ×2 → identyczny raport | PASS |
+| Przeglądarka rzeczywista | `tools/browser_smoke.py`: 728 widoków (4 rozdzielczości × 2 motywy), 0 błędów JS/CSP, 0 przepełnień, fokus widoczny; `test_browser_smoke` (`PF_BROWSER_TESTS=1`) | PASS |
+| Wydajność | `tools/bench_http.py --tasks 2000` Alpha 2 vs Sprint 09 (ten sam komputer) — `docs/PERFORMANCE.md` | poniżej 500 ms p95 |
+| Demonstracje | DEMO, DEMO-D ×3, DEMO-E (schemat 12/22), DEMO-F | odtwarzalne |
+| Regresja | Windows `python -X warn_default_encoding -m pytest -q` | **730 passed, 6 skipped (5 testów live + test przeglądarkowy pominięty bez PF_BROWSER_TESTS=1; z nim: 1 passed); pip check bez błędów** |
+
 ## 2026-11-30 — Alpha 2 final hardening (`fix/alpha2-final-hardening`)
 
 | Obszar | Test | Wynik |

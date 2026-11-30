@@ -1,0 +1,104 @@
+# DEMO-F — projekt automatyki przemysłowej (Sprint 09)
+
+Projekt **WTP-P1** — Pompownia wody technologicznej P1 (projekt syntetyczny). Dane wyłącznie syntetyczne; instalacja LOCAL; wszystkie kroki przez formularze WWW (HTTP, CSRF, sesje). Zegar biznesowy: 2026-12-02 08:30 (Europe/Warsaw). Nic nie jest wysyłane.
+
+Uruchomienie: `python -m project_flow.demo_f --report docs/examples/DEMO-F.md` (CI porównuje raport).
+
+## 1. Projekt z kreatora (szablon „Automatyka przemysłowa”), zespół w tym samym kreatorze
+- **utworzono**: True
+- **działy**: 7
+- **role**:
+  - f-akpia: INSTRUMENTATION_ENGINEERING
+  - f-automatyk: AUTOMATION_ENGINEERING
+  - f-elektryk: ELECTRICAL_ENGINEERING
+  - f-kierownik: PROJECT_MANAGER
+  - f-montaz: ASSEMBLY
+  - f-rozruch: COMMISSIONING
+  - f-zakupy: PURCHASING
+
+## 2. Siedem plików Excel o różnych strukturach — tryb prosty Excel Connect (propozycja z pewnością, potwierdzenie operatora danych)
+- **propozycje**:
+  - Lista urządzeń: {'Oznaczenie': 'pewne', 'Nazwa urządzenia': 'pewne', 'Szafa': 'pewne', 'Nr seryjny': 'pewne', 'Lokalizacja': 'pewne'}
+  - Lista I/O: {'Signal tag': 'pewne', 'Device': 'pewne', 'Signal type': 'pewne', 'Cabinet': 'pewne', 'Channel': 'pewne', 'Drawing': 'pewne'}
+  - Lista materiałowa: {'Indeks': 'pewne', 'Opis': 'pewne', 'Zadanie': 'pewne', 'Ilość': 'pewne', 'Status': 'pewne', 'Termin dostawy': 'pewne'}
+  - Rejestr dokumentacji: {'Document no': 'pewne', 'Title': 'pewne', 'Revision': 'pewne', 'Status': 'pewne', 'Discipline': 'pewne'}
+  - Lista testów FAT/SAT: {'Nr testu': 'pewne', 'Urządzenie': 'pewne', 'Rodzaj': 'pewne', 'Planowany termin': 'pewne', 'Wynik': 'pewne', 'Wykonawca': 'pewne', 'Uwagi': 'pewne'}
+  - Rejestr zmian: {'Nr zmiany': 'pewne', 'Opis zmiany': 'pewne', 'Status': 'pewne', 'Urządzenie': 'pewne', 'Zadania': 'pewne'}
+- **źródła_aktualne**: 8
+
+## 3. Aktualizacja dokumentacji: E-102 rew. B zatwierdzona, schematy elektryczne zakończone
+- **asystent**:
+  - Zmiany w dokumentacji od 2026-12-01:
+  - 2026-12-02T07:30:00Z HANDOFF_READY H-P1-1 status: PENDING → READY
+  - 2026-12-02T07:30:00Z DOCUMENT_REVISION_APPROVED E-102 revision: A → B
+
+## 4. Zmiana listy I/O: nowy sygnał AI-2012, zmiana kanału AI-2011 — panel automatyka
+- **zmiany**:
+  - AI-2011
+  - AI-2012
+
+## 5. Opóźniona dostawa falownika (ETA 2026-12-14 po terminie montażu 2026-12-10)
+- **zakupy_dostawy_zagrożone**: True
+- **gotowość_montażu**: AT_RISK
+- **montaż_dostępność_materiałów**: True
+
+## 6. Zadanie dodatkowe dla automatyka (w aplikacji, poza harmonogramem i plikami)
+- **klucz**: LT-1
+- **na_pulpicie_automatyka**: True
+- **w_harmonogramie**: False
+
+## 7. Zmiana projektowa ZM-P1-02 (PROPOSED) — rejestr zmian: fakty ze źródła i wpływ jako wniosek systemu
+- **wpływ**:
+  - wymaga decyzji (status PROPOSED w rejestrze)
+  - otwarte testy FAT/SAT urządzenia: T-SAT-02
+
+## 8. Wyniki FAT ze źródła rozruchu (zaliczony, NOK z uwagą) — widok FAT/SAT
+- **zaliczone**: 1/5
+- **niezaliczone**: 1
+- **uwaga_ze_źródła**: True
+
+## 9. Pytania do asystenta (lokalny, deterministyczny, z dowodami)
+- **automatyk_plc**:
+  - Co wpływa na rozpoczęcie programowania (zadania w Twoim zakresie):
+  - P1-AU-01 Program PLC i ekrany HMI pompowni — TODO, termin 2026-12-16, gotowość WAITING
+  - — czeka na: przekazanie H-P1-1 od Elektryka: READY
+  - — czeka na: zadanie P1-AK-01 (AKPiA): IN_PROGRESS, termin 2026-12-05
+  - Otwarta zmiana ZM-P1-01 Zmiana zakresu pomiaru PT-202 na 0–16 bar: APPROVED — może wpływać na program
+  - Otwarta zmiana ZM-P1-02 Zawór FCV-302: zmiana charakterystyki na stałoprocentową: PROPOSED — może wpływać na program
+- **rozruch_testy**:
+  - Otwarte testy FAT/SAT (4 z 5):
+  - T-FAT-02 FAT urządzenie FC-101: Niezaliczony („NOK”), plan 2026-12-11
+  - T-FAT-03 FAT urządzenie FT-201: Nieprzeprowadzony („oczekuje”), plan 2026-12-12
+  - T-SAT-01 SAT urządzenie XV-301: Nieprzeprowadzony („oczekuje”), plan 2026-12-19
+  - T-SAT-02 SAT urządzenie FCV-302: Brak danych, plan 2026-12-19
+- **automatyk_dzisiaj**:
+  - Nie znaleziono zadań harmonogramu z terminem do 3 dni w danych dostępnych dla Twojej roli.
+  - Zadania dodatkowe przypisane do Ciebie:
+  - LT-1 Uzgodnić z dostawcą parametry falownika FC-101 dla PLC — zadanie w aplikacji (nie z harmonogramu), OPEN, termin 2026-12-04, priorytet HIGH
+
+## 10. Szkic odpowiedzi do klienta z faktów publicznych — sprawa do zatwierdzenia, bez wysyłki
+- **sprawa**: AC-000002
+- **tylko_fakty_publiczne**: True
+- **przycisk_wysyłki**: False
+
+## 11. Raport tygodniowy i podsumowanie dla kierownika; centrum informacji
+- **sekcje_raportu**:
+  - Zakończone zadania
+  - Nowe zadania
+  - Zmiany projektowe
+  - Najważniejsze problemy
+  - Otwarte decyzje
+  - Zagrożenia kolejnego tygodnia
+  - Opóźnienia w przekazywaniu informacji
+  - Zadania dodatkowe (aplikacja)
+- **podsumowanie**:
+  - Podsumowanie tygodnia 2026-11-25 – 2026-12-02 (cały projekt, dane: FULL).
+  - Zakończone w tym tygodniu:
+  - P1-EL-01
+  - Nowe zagrożenia i blokady:
+- **centrum_informacji**:
+  - Wymagane działanie: 1
+  - Zatwierdzenie: 0
+  - Zagrożenie terminowe: 2
+  - Ostrzeżenie: 1
+  - Informacja: 7

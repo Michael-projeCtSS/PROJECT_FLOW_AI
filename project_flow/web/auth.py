@@ -481,7 +481,26 @@ SCHEMA_V21 = """
 ALTER TABLE source_status ADD COLUMN observation INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE source_access ADD COLUMN observation INTEGER NOT NULL DEFAULT 0;
 """
-MIGRATIONS = (SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9, SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15, SCHEMA_V16, SCHEMA_V17, SCHEMA_V18, SCHEMA_V19, SCHEMA_V20, SCHEMA_V21)  # v1 = SCHEMA (created with IF NOT EXISTS, also covers pre-versioned P04 databases)
+# v22 (Sprint 09): workspace state — what a user marked as reviewed (changes since the last review), resumable drafts of
+# the new-project wizard, and break-glass grants with an expiry (ended automatically by maintenance, audited).
+SCHEMA_V22 = """
+CREATE TABLE view_marks (
+  user_id INTEGER NOT NULL REFERENCES users(id), project_id TEXT NOT NULL, view TEXT NOT NULL,
+  last_event_id INTEGER NOT NULL CHECK (last_event_id >= 0), marked_at TEXT NOT NULL, PRIMARY KEY (user_id, project_id, view)
+) STRICT;
+CREATE TABLE project_drafts (
+  id INTEGER PRIMARY KEY, created_by INTEGER NOT NULL REFERENCES users(id), template TEXT NOT NULL,
+  step INTEGER NOT NULL CHECK (step BETWEEN 1 AND 6), data_json TEXT NOT NULL CHECK (json_valid(data_json)),
+  state TEXT NOT NULL DEFAULT 'OPEN' CHECK (state IN ('OPEN', 'CREATED', 'DISCARDED')), project_id TEXT,
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+) STRICT;
+CREATE TABLE emergency_grants (
+  id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), project_id TEXT NOT NULL REFERENCES projects(project_id),
+  role TEXT NOT NULL, previous_role TEXT, reason TEXT NOT NULL, granted_at TEXT NOT NULL, expires_at TEXT NOT NULL,
+  ended_at TEXT, end_reason TEXT
+) STRICT;
+"""
+MIGRATIONS = (SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9, SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15, SCHEMA_V16, SCHEMA_V17, SCHEMA_V18, SCHEMA_V19, SCHEMA_V20, SCHEMA_V21, SCHEMA_V22)  # v1 = SCHEMA (created with IF NOT EXISTS, also covers pre-versioned P04 databases)
 
 
 def connect(path: Path) -> sqlite3.Connection:
@@ -579,12 +598,29 @@ def session_user(conn: sqlite3.Connection, token: str | None, now: datetime) -> 
     projects = dict(conn.execute("SELECT up.project_id, up.role FROM user_projects up LEFT JOIN projects p "
                                  "ON p.project_id = up.project_id WHERE up.user_id = ? "
                                  "AND (p.status IS NULL OR p.status <> 'ARCHIVED') ORDER BY up.project_id", (row[0],)))
+    try:  # Sprint 09: an expired break-glass grant stops counting at once (maintenance restores the previous role later)
+        for pid, role, previous in conn.execute('SELECT project_id, role, previous_role FROM emergency_grants WHERE user_id = ? AND ended_at IS NULL '
+                                                'AND expires_at <= ?', (row[0], now.astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'))):
+            if projects.get(pid) == role:
+                if previous:
+                    projects[pid] = previous
+                else:
+                    projects.pop(pid)
+    except sqlite3.OperationalError:
+        pass
     try:  # navigation hint only; every Mail Center action re-checks the permission in the database
         triage = conn.execute("SELECT 1 FROM user_permissions WHERE user_id = ? AND permission = 'MAIL_TRIAGE'", (row[0],)).fetchone() is not None
     except sqlite3.OperationalError:
         triage = False
+    pending = 0
+    if row[3] == 'ADMIN':  # Sprint 09: administrators see waiting access requests in the menu (decisions stay on their page)
+        try:
+            pending = conn.execute("SELECT count(*) FROM access_requests WHERE state = 'PENDING' AND expires_at > ?",
+                                   (now.astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),)).fetchone()[0]
+        except sqlite3.OperationalError:
+            pending = 0
     return {'id': row[0], 'username': row[1], 'display_name': row[2], 'system_role': row[3], 'csrf': row[4],
-            'must_change_password': bool(row[5]), 'projects': projects, 'mail_triage': triage}
+            'must_change_password': bool(row[5]), 'projects': projects, 'mail_triage': triage, 'pending_access_requests': pending}
 
 
 def end_session(conn: sqlite3.Connection, token: str | None) -> None:

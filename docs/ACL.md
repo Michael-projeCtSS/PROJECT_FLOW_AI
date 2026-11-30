@@ -55,3 +55,11 @@ Powiadomienia trafiają do ról według reguł routingu projektu (`workflow.rule
 Sam `ADMIN` konfiguruje źródła, ale nie widzi treści arkuszy (PF-002). Treść w kreatorze importu i zatwierdzenie importu ma tylko operator danych projektu, wyznaczony przez innego administratora ([CONNECT.md](CONNECT.md)). Samonadanie roli w projekcie lub wyznaczenia operatora jest odrzucane i audytowane.
 
 **Ryzyko rezydualne:** przy jednym administratorze, który zakłada konta i widzi hasła tymczasowe, rozdział obowiązków jest organizacyjny (przegląd dziennika audytu). Model dostępu awaryjnego i właściciel decyzji czekają na decyzję PO.
+
+## Widoki Sprintu 09 (pulpity ról, FAT/SAT, zmiany, materiały, zadania dodatkowe)
+
+- Wszystkie nowe widoki i panele pulpitu są liczone na `acl.filter_state` (reguła rekordu, PF-001: pola powiązań z niewidocznymi zadaniami są usuwane, ryzyka liczone na projekcji).
+- Rekordy innych działów pojawiają się **wyłącznie przez rzutowanie kart urządzeń** (`acl.project_cards`, ta sama lista pól `RELATION_FIELDS`) i są oznaczone „udostępniony przez relację”: testy FAT/SAT i zmiany powiązane z urządzeniami z kart użytkownika. Nie ujawniają nic ponad to, co pokazuje strona „Urządzenia i I/O”. Test `tests/test_workspace.py::test_workspace_pages_show_nothing_outside_the_acl_projection` sprawdza każdą rolę UAT.
+- **Asystent, wyszukiwarka i raporty działu stosują regułę rekordu** (A06): asystent nie korzysta z wyjątku kart — gdy odpowiedź wymagałaby listy innego działu (np. „urządzenia bez sygnałów” dla AKPiA bez listy I/O), mówi wprost, że nie da się tego stwierdzić w zakresie roli (`tests/test_copilot_practical.py`, `tests/test_copilot_consistency.py`).
+- Zadania dodatkowe (`LocalTask`) mają własną, deterministyczną regułę widoczności ([EXTRA_TASKS.md](EXTRA_TASKS.md)).
+- **Decyzja PO (otwarta, PF-006):** czy wyjątek kart ma obejmować także widoki FAT/SAT i Zmiany (stan Sprintu 09: tak, z polami współdzielonymi), czy tylko stronę kart.

@@ -40,6 +40,7 @@ SECTIONS = {
                   'block_durations', 'changes_per_department', 'wait_time_between_departments'),
 }
 SECTION_TITLES = {
+    'extra_tasks': 'Zadania dodatkowe (aplikacja)',  # Sprint 09: tasks created in the app (docs/EXTRA_TASKS.md)
     'overdue': 'Zadania opóźnione', 'due_today': 'Termin dzisiaj', 'no_due_date': 'Bez określonego terminu',
     'blocked': 'Zadania zablokowane', 'at_risk_dependencies': 'Zagrożone zależności',
     'unconfirmed_handoffs': 'Niepotwierdzone przekazania', 'new_document_revisions': 'Nowe rewizje dokumentacji',
@@ -168,7 +169,7 @@ def _event_department(ev: dict, ctx: _Ctx) -> str:
         return ctx.state.get(('Task', key), {}).get('department') or UNKNOWN
     if kind in ('Handoff', 'HandoffState'):
         return ctx.state.get((kind, key), {}).get('from_department') or UNKNOWN
-    if kind in ('Document', 'Material', 'Change'):
+    if kind in ('Document', 'Material', 'Change', 'Equipment', 'IOPoint', 'Commissioning'):  # Sprint 09: mapped records too
         return ctx.state.get((kind, key), {}).get('department') or UNKNOWN
     if kind == 'Dependency':
         task_id = ctx.state.get((kind, key), {}).get('task_id', '')

@@ -29,8 +29,9 @@ from .ai import service as ai_service
 
 ALLOWED_ACTIONS = ('CREATE_CLIENT_REPLY_CASE', 'OPEN_VIEW')
 SUGGESTED = ('Co mam dzisiaj do zrobienia?', 'Na jakie dokumenty czekam?', 'Kto czeka na mój dział?', 'Co blokuje montaż?',
-             'Jakich materiałów brakuje?', 'Jakie zadania są opóźnione?', 'Które dane są nieaktualne?',
-             'Co zmieniło się od ostatniej aktualizacji?', 'Przygotuj raport dla kierownika.',
+             'Co blokuje rozpoczęcie programowania PLC?', 'Jakie urządzenia nie mają przypisanych sygnałów?',
+             'Co zmieniło się w dokumentacji od wczoraj?', 'Jakie materiały mogą opóźnić montaż?', 'Które testy FAT/SAT są jeszcze otwarte?',
+             'Jakie zadania są opóźnione?', 'Które dane są nieaktualne?', 'Przygotuj podsumowanie tygodnia dla kierownika.',
              'Przygotuj szkic odpowiedzi klientowi po polsku.')
 LIMITATION = ('Lokalny asystent regułowy rozpoznaje tylko wybrane pytania (zadania, terminy, opóźnienia, blokady, materiały, '
               'urządzenia, listy I/O, dokumentacja, przekazania, zmiany, aktualność źródeł, raport, szkic odpowiedzi). '
@@ -51,6 +52,8 @@ class Context:
     snapshots: dict
     events: list
     evidence: dict = field(default_factory=dict)
+    extra: list = field(default_factory=list)  # Sprint 09: additional tasks created in the app, visible to the user
+    username: str = ''
 
     def cite(self, kind: str, key: str, text: str) -> str:
         """Register one evidence item (with provenance) and return its id."""
@@ -87,8 +90,11 @@ def build_context(conn_ctl, conn_data, user: dict, project_id: str, now: datetim
         base = {'Readiness': 'Task', 'HandoffState': 'Handoff'}.get(kind, kind)
         if scope.is_pm or (base, key) in state or (kind, key) in state:
             events.append({'id': eid, 'type': etype, 'kind': kind, 'key': key, 'field': fld, 'old': old, 'new': new, 'at': at})
+    from . import local_tasks
+    extra = local_tasks.listing(conn_data, conn_ctl, user, project_id)  # same ACL as the views (docs/EXTRA_TASKS.md)
+    origin = {**ps['origin'], **{('LocalTask', t['task_key']): 'aplikacja ProjectFlow' for t in extra}}
     return Context(project_id, role[0], scope, reports.warsaw(now).date(), ps['status'], [ps['primary'], *ps['sources']], state, raw,
-                   ps['origin'], {u['source_id']: u.get('snapshot_id') for u in ps['used']}, events)
+                   origin, {u['source_id']: u.get('snapshot_id') for u in ps['used']}, events, extra=extra, username=user.get('username', ''))
 
 
 # --- answer composition ----------------------------------------------------------------------------------------
@@ -113,6 +119,12 @@ class Provider:
 
 
 INTENTS = (  # (intent, keyword patterns PL/EN) — checked in order; the first match wins
+    ('weekly', r'(podsumowani\w*|raport\w*|summary|report)\W.*(tydzie|tygodni|week)|(tydzie|tygodni|week)\w*\W.*(podsumowani|raport|summary|report)'),
+    ('doc_changes', r'(zmieni\w*|zmian\w*|changed|changes)\W.*(dokument|document)|(dokument\w*|document\w*)\W.*(zmieni|zmian|changed)'),
+    ('no_signals', r'(nie maj\w*|bez |brak\w* |without |no ).*(sygna|signal)'),
+    ('plc', r'programowani\w*|\bplc\b|\bhmi\b|\bscada\b'),
+    ('tests', r'\bfat\b|\bsat\b|test\w* (fat|sat)|testy|testów'),
+    ('materials', r'(materiał|material)\w*\W.*(opóźni|opozni|delay|zagra)'),  # "Jakie materiały mogą opóźnić montaż?"
     ('client_reply', r'szkic odpowiedzi|odpowied\w* klient|reply to (the )?client|client reply|draft (a )?reply'),
     ('manager_report', r'raport|report|podsumowani|summary'),
     ('stale', r'nieaktual|aktualno|stale|fresh|źród\w* danych|data sources?'),
@@ -171,9 +183,14 @@ class DeterministicProvider(Provider):
         horizon = (ctx.today + timedelta(days=3)).isoformat()
         rows = sorted((f.get('due_date') or '9999', t) for t in self._mine(ctx) for f in [ctx.state[('Task', t)]]
                       if f.get('status') != 'DONE' and (f.get('due_date') or '9999') <= horizon)
-        if not rows:
-            return [self._none('zadań z terminem do 3 dni', ctx)], []
-        return [f'Zadania do wykonania (termin do {horizon}):'] + [self._task_line(ctx, t) for _, t in rows], []
+        own = [t for t in ctx.extra if t['assignee'] == ctx.username]
+        extra = [f"{t['task_key']} {t['title']} — zadanie w aplikacji (nie z harmonogramu), {t['status']}, termin {t['due_date'] or 'brak'}, "
+                 f"priorytet {t['priority']} [{ctx.cite('LocalTask', t['task_key'], t['status'] + ' · ' + (t['due_date'] or 'bez terminu'))}]"
+                 for t in own]
+        if not rows and not extra:
+            return [self._none('zadań z terminem do 3 dni ani zadań dodatkowych', ctx)], []
+        lines = [f'Zadania do wykonania (termin do {horizon}):'] + [self._task_line(ctx, t) for _, t in rows] if rows else             [self._none('zadań harmonogramu z terminem do 3 dni', ctx)]
+        return lines + (['Zadania dodatkowe przypisane do Ciebie:'] + extra if extra else []), []
 
     def _overdue(self, ctx: Context, q: str):
         today = ctx.today.isoformat()
@@ -301,6 +318,97 @@ class DeterministicProvider(Provider):
             lines += [f'  {p}' for p in part[1:] or part]
         return lines, [{'type': 'OPEN_VIEW', 'label': 'Pełny raport dzienny', 'href': f'/p/{ctx.project_id}/reports'}]
 
+    # --- Sprint 09 / ETAP J: practical questions on the same authorised context (facts cited, inferences named) ---
+
+    def _plc(self, ctx: Context, q: str):
+        mine = [t for t in self._mine(ctx) if ctx.state[('Task', t)].get('status') != 'DONE']
+        plc = [t for t in mine if re.search(r'plc|program|hmi|scada', ctx.state[('Task', t)].get('title', ''), re.I)] or mine
+        lines = ['Co wpływa na rozpoczęcie programowania (zadania w Twoim zakresie):' if plc else self._none('otwartych zadań programowania', ctx)]
+        for t in plc:
+            lines.append(self._task_line(ctx, t))
+            lines += [f'  — czeka na: {w}' for w in self._waiting_on(ctx, t)]
+        docs = ctx.of('Document')
+        pending = sorted({f.get('doc_id') for f in ctx.of('IOPoint').values() if f.get('doc_id')})
+        for did in pending:
+            if did in docs and docs[did].get('status') != 'APPROVED':
+                eid = ctx.cite('Document', did, f"{docs[did].get('status')} rew. {docs[did].get('revision', '')}")
+                lines.append(f"Dokumentacja {did} {docs[did].get('title', '')}: {docs[did].get('status')} (wskazana w liście I/O) [{eid}]")
+        changes = {}
+        for key, f in ctx.of('Change').items():  # record rule (A06: the relation exception exists on device cards only)
+            if f.get('status') not in ('IMPLEMENTED', 'REJECTED'):
+                changes[key] = (f, ctx.cite('Change', key, f"{f.get('status')} · {f.get('device', '')}"))
+        for key, (f, eid) in sorted(changes.items()):
+            lines.append(f"Otwarta zmiana {key} {f.get('title', '')}: {f.get('status')} — może wpływać na program [{eid}]")
+        return lines, [{'type': 'OPEN_VIEW', 'label': 'Moje zadania', 'href': f'/p/{ctx.project_id}/my-tasks'}]
+
+    def _no_signals(self, ctx: Context, q: str):
+        """Needs BOTH lists in the user's own scope (record rule, A06); otherwise an honest "cannot tell", never a guess."""
+        devices, signals = ctx.of('Equipment'), ctx.of('IOPoint')
+        if not devices or not signals:
+            return ['Lista urządzeń albo lista I/O jest poza zakresem Twojej roli (lub nie jest wczytana) — nie da się stwierdzić, '
+                    'które urządzenia nie mają sygnałów. Sygnały urządzeń Twojego działu widać na kartach „Urządzenia i I/O”.'], \
+                [{'type': 'OPEN_VIEW', 'label': 'Urządzenia i I/O', 'href': f'/p/{ctx.project_id}/cards'}]
+        used = {f.get('device') for f in signals.values()}
+        rows = [(k, ctx.cite('Equipment', k, f"{e.get('name', '')} · brak rekordu w liście I/O z device={k}"))
+                for k, e in sorted(devices.items()) if k not in used]
+        if not rows:
+            return [self._none('urządzeń bez sygnałów I/O', ctx)], []
+        return ['Urządzenia bez przypisanych sygnałów I/O (wniosek systemu z listy urządzeń i listy I/O):'] + \
+            [f'{k} [{eid}]' for k, eid in rows], [{'type': 'OPEN_VIEW', 'label': 'Urządzenia i I/O', 'href': f'/p/{ctx.project_id}/cards'}]
+
+    def _doc_changes(self, ctx: Context, q: str):
+        since = (ctx.today - timedelta(days=1)).isoformat()
+        rows = []
+        for e in ctx.events:
+            if e['kind'] in ('Document', 'HandoffState', 'Handoff') and e['at'][:10] >= since:
+                eid = ctx.cite(e['kind'], e['key'], f"{e['type']} {e['field']}: {e['old']} → {e['new']}")
+                rows.append(f"{e['at']} {e['type']} {e['key']}{' ' + e['field'] + ': ' + e['old'] + ' → ' + e['new'] if e['field'] else ''} [{eid}]")
+        if not rows:
+            return [self._none(f'zmian w dokumentacji od {since}', ctx)], []
+        return [f'Zmiany w dokumentacji od {since}:'] + rows[:25], [{'type': 'OPEN_VIEW', 'label': 'Dokumentacja', 'href': f'/p/{ctx.project_id}/documents'}]
+
+    def _tests(self, ctx: Context, q: str):
+        from .workspace import TEST_STATES, test_state
+        tests = {k: (f, False) for k, f in ctx.of('Commissioning').items()}  # record rule (A06); shared tests: device cards and the FAT/SAT view
+        open_rows = []
+        for k, (f, shared) in sorted(tests.items()):
+            state = test_state(f.get('test_result'))
+            if state != 'PASSED':
+                eid = ctx.cite('Commissioning', k, f"{f.get('test_type', '')} · {f.get('device', '')} · wynik: {f.get('test_result') or 'brak'}")
+                open_rows.append(f"{k} {f.get('test_type', '')} urządzenie {f.get('device', '')}: {TEST_STATES[state]}"
+                                 f"{' („' + f['test_result'] + '”)' if f.get('test_result') else ''}, plan {f.get('planned_date') or 'brak'}"
+                                 f"{' (udostępniony przez kartę urządzenia)' if shared else ''} [{eid}]")
+        if not tests:
+            return [self._none('testów FAT/SAT', ctx) + ' Testy Twoich urządzeń udostępnione przez relację są w widoku FAT/SAT.'], \
+                [{'type': 'OPEN_VIEW', 'label': 'Widok FAT/SAT', 'href': f'/p/{ctx.project_id}/tests'}]
+        if not open_rows:
+            return [f'Wszystkie testy FAT/SAT w Twoim zakresie ({len(tests)}) są zaliczone.'], []
+        return [f'Otwarte testy FAT/SAT ({len(open_rows)} z {len(tests)}):'] + open_rows, \
+            [{'type': 'OPEN_VIEW', 'label': 'Widok FAT/SAT', 'href': f'/p/{ctx.project_id}/tests'}]
+
+    def _weekly(self, ctx: Context, q: str):
+        since = (ctx.today - timedelta(days=7)).isoformat()
+        week = [e for e in ctx.events if e['at'][:10] >= since]
+        done = [e for e in week if e['type'] == 'TASK_STATUS_CHANGED' and e['new'] == 'DONE']
+        risks = [e for e in week if e['type'] == 'TASK_READINESS_CHANGED' and e['new'] in ('AT_RISK', 'BLOCKED')]
+        lines = [f'Podsumowanie tygodnia {since} – {ctx.today.isoformat()} ({"cały projekt" if ctx.scope.is_pm else "zakres Twojej roli"}, dane: {ctx.completeness}).']
+        lines.append('Zakończone w tym tygodniu:' if done else 'Zakończone w tym tygodniu: brak zarejestrowanych zakończeń.')
+        lines += [f"  {e['key']} [{ctx.cite(e['kind'], e['key'], 'status → DONE ' + e['at'])}]" for e in done]
+        lines.append('Nowe zagrożenia i blokady:' if risks else 'Nowe zagrożenia i blokady: brak.')
+        lines += [f"  {e['key']}: {e['new']} [{ctx.cite(e['kind'], e['key'], 'gotowość → ' + e['new'] + ' ' + e['at'])}]" for e in risks]
+        overdue, _ = self._overdue(ctx, q)
+        materials, _ = self._materials(ctx, q)
+        lines += ['Opóźnienia na dziś:'] + [f'  {x}' for x in overdue[1:] or overdue]
+        lines += ['Materiały:'] + [f'  {x}' for x in materials[1:] or materials]
+        decisions = [(k, f) for k, f in ctx.of('Change').items() if f.get('status') == 'PROPOSED']
+        lines.append('Decyzje do podjęcia:' if decisions else 'Decyzje do podjęcia: brak zmian ze statusem PROPOSED.')
+        lines += [f"  {k} {f.get('title', '')} [{ctx.cite('Change', k, 'PROPOSED')}]" for k, f in sorted(decisions)]
+        open_extra = [t for t in ctx.extra if t['status'] in ('OPEN', 'IN_PROGRESS')]
+        if open_extra:
+            lines.append(f'Zadania dodatkowe w aplikacji (otwarte): {len(open_extra)}.')
+        lines.append('To szkic do przejrzenia — nic nie zostanie wysłane.')
+        return lines, [{'type': 'OPEN_VIEW', 'label': 'Raport tygodniowy', 'href': f'/p/{ctx.project_id}/reports'}]
+
     def _client_reply(self, ctx: Context, q: str):
         if not ctx.scope.is_pm:
             return ['Szkic odpowiedzi dla klienta przygotowuje kierownik projektu (Centrum korespondencji / Zatwierdzenia).'], []
@@ -341,7 +449,8 @@ PROVIDERS = {p.name: p for p in (DeterministicProvider(), MockProvider(),
 
 ENTITY_TOKEN = re.compile(r'\b[A-Z][A-Z0-9]{0,5}-[A-Z0-9][A-Z0-9-]{0,20}\b')
 EVIDENCE_REF = re.compile(r'\bE\d{1,4}\b')
-VIEW_PATHS = ('dashboard', 'project', 'my-tasks', 'flow', 'documents', 'cards', 'notifications', 'reports', 'history', 'assistant', 'reminders')
+VIEW_PATHS = ('dashboard', 'project', 'my-tasks', 'flow', 'documents', 'cards', 'notifications', 'reports', 'history', 'assistant', 'reminders',
+              'tests', 'changes', 'materials', 'extra-tasks', 'data-sources')
 FRESHNESS_NOTE = 'Dane niepełne'
 
 
@@ -358,6 +467,7 @@ def validate(answer: Answer, ctx: Context) -> Answer:
     # authorised records and the values of their fields (e.g. the device tag an own I/O signal refers to): quoting data
     # the user may see is not an unknown record (A06 consistency check: the I/O answer was rejected with HTTP 500)
     known = {k for (_, k) in ctx.state} | {ctx.project_id} | {v for f in ctx.state.values() for v in f.values() if isinstance(v, str)}
+    known |= {v for t in ctx.extra for v in t.values() if isinstance(v, str)}  # app tasks the user may see (their text included)
     for line in answer.lines:
         cited = EVIDENCE_REF.findall(line)
         if any(c not in ctx.evidence for c in cited):
@@ -644,7 +754,9 @@ def history(conn_ctl, conn_data, user: dict, project_id: str, now: datetime, lim
     out = []
     for q, i, p, a, at, role in reversed(rows):
         data = json.loads(a)
-        visible = role == ctx.role and all((e['kind'], e['key']) in ctx.state for e in data.get('evidence', []))
+        app_tasks = {('LocalTask', t['task_key']) for t in ctx.extra}  # Sprint 09: app tasks visible to the user now
+        visible = role == ctx.role and all((e['kind'], e['key']) in ctx.state or (e['kind'], e['key']) in app_tasks
+                                           for e in data.get('evidence', []))
         item = {'question': q, 'intent': i, 'provider': PROVIDERS.get(p, PROVIDERS['deterministic']).label, 'at': at, **data}
         if not visible:
             item.update(lines=[HIDDEN], evidence=[], actions=[], notes=[], hidden=True)

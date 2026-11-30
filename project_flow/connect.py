@@ -67,6 +67,166 @@ def suggest(headers: list[str], current: dict | None = None) -> dict[str, str]:
     return out
 
 
+# --- Sprint 09 / ETAP E: simple mode — a deterministic PROPOSAL (sheet, header row, mapping with confidence) ---------
+# The proposal is never applied silently: the user confirms it, ambiguous columns stay empty (manual choice), and the
+# confirmed configuration goes through the SAME validate_config -> preview -> commit (file + mapping hash) as the wizard.
+FIELDS_BY_KIND = {
+    'Document': ('doc_id', 'title', 'revision', 'status', 'department', 'approved_at', 'locator', 'owner', 'updated_at'),
+    'Material': ('material_id', 'description', 'task_id', 'quantity', 'status', 'eta', 'department', 'owner', 'updated_at'),
+    'Equipment': ('tag', 'name', 'description', 'cabinet', 'serial', 'status', 'location', 'owner', 'updated_at'),
+    'IOPoint': ('io_tag', 'device', 'signal', 'cabinet', 'channel', 'address', 'doc_id', 'description', 'updated_at'),
+    'Commissioning': ('test_id', 'device', 'test_type', 'planned_date', 'test_result', 'performed_by', 'executed_date', 'remarks',
+                      'protocol', 'nonconformity', 'updated_at'),
+    'Change': ('change_id', 'title', 'status', 'device', 'affected_task_ids', 'department', 'owner', 'updated_at'),
+    'Dependency': ('task_id', 'depends_on_task_id'),
+    'Handoff': ('handoff_id', 'source_task_id', 'from_department', 'to_department', 'doc_id', 'revision', 'due_date'),
+}
+KEY_FIELD = {'Document': 'doc_id', 'Material': 'material_id', 'Equipment': 'tag', 'IOPoint': 'io_tag', 'Commissioning': 'test_id',
+             'Change': 'change_id', 'Handoff': 'handoff_id', 'Dependency': 'task_id'}
+FIELD_TYPE = {'eta': 'date', 'due_date': 'date', 'planned_date': 'date', 'executed_date': 'date', 'approved_at': 'date', 'updated_at': 'date',
+              'quantity': 'number', 'channel': 'number'}
+# per kind: the same header can mean different fields ("Nazwa" = title of a document, name of a device, description of
+# a material); kind-specific synonyms win over the shared SYNONYMS
+KIND_SYNONYMS = {
+    'Equipment': {'name': ('nazwa', 'nazwa urządzenia', 'nazwa urzadzenia', 'device name', 'name', 'opis urządzenia'),
+                  'tag': ('tag', 'oznaczenie', 'kks', 'device', 'device tag', 'equipment tag', 'urządzenie', 'urzadzenie', 'nr urządzenia'),
+                  'serial': ('nr seryjny', 'numer seryjny', 'serial', 'serial no', 'serial number', 's/n'),
+                  'location': ('lokalizacja', 'miejsce', 'location', 'area')},
+    'Material': {'description': ('opis', 'description', 'nazwa', 'nazwa materiału', 'name', 'item')},
+    'IOPoint': {'io_tag': ('tag sygnału', 'tag sygnalu', 'sygnał', 'sygnal', 'signal tag', 'io tag', 'tag'),
+                'signal': ('typ sygnału', 'typ sygnalu', 'signal type', 'typ', 'type'), 'device': ('urządzenie', 'urzadzenie', 'device', 'equipment'),
+                'doc_id': ('schemat', 'nr schematu', 'dokument', 'drawing', 'document', 'doc'), 'channel': ('kanał', 'kanal', 'channel', 'ch', 'nr kanału')},
+    'Commissioning': {'test_id': ('nr testu', 'test', 'test id', 'test no', 'id testu'), 'test_type': ('rodzaj', 'typ testu', 'test type', 'fat/sat', 'rodzaj testu'),
+                      'planned_date': ('planowany termin', 'termin', 'plan', 'planned date', 'due date', 'data planowana'),
+                      'test_result': ('wynik', 'rezultat', 'result', 'status testu', 'status'), 'performed_by': ('wykonawca', 'wykonał', 'tester', 'performed by', 'executed by'),
+                      'executed_date': ('data wykonania', 'data testu', 'test date', 'executed', 'performed on'),
+                      'remarks': ('uwagi', 'komentarz', 'remarks', 'notes', 'comments'), 'protocol': ('protokół', 'protokol', 'nr protokołu', 'protocol', 'report no'),
+                      'nonconformity': ('niezgodności', 'niezgodnosci', 'niezgodność', 'nonconformity', 'ncr'), 'device': ('urządzenie', 'urzadzenie', 'device', 'tag')},
+    'Change': {'change_id': ('nr zmiany', 'zmiana', 'change', 'change id', 'change no', 'ecr', 'eco'), 'title': ('opis zmiany', 'opis', 'tytuł', 'tytul', 'title', 'description'),
+               'affected_task_ids': ('zadania', 'zadania objęte', 'affected tasks', 'tasks'), 'device': ('urządzenie', 'urzadzenie', 'device', 'tag')},
+    'Document': {'title': ('tytuł', 'tytul', 'nazwa', 'title', 'name', 'description', 'opis'),
+                 'status': ('status', 'status dokumentu', 'stan', 'document status')},
+    'Handoff': {'handoff_id': ('id', 'nr przekazania', 'handoff', 'handoff id'), 'due_date': ('termin', 'due date', 'deadline')},
+}
+COMMON_EXTRA = {'owner': ('osoba odpowiedzialna', 'odpowiedzialny', 'owner', 'responsible', 'właściciel', 'wlasciciel'),
+                'status': ('status', 'stan', 'state'), 'updated_at': ('aktualizacja', 'data aktualizacji', 'updated', 'last update', 'zmodyfikowano'),
+                'due_date': ('termin', 'due date', 'deadline', 'data realizacji')}
+STATUS_WORDS = {'zamówiony': 'ORDERED', 'zamowiony': 'ORDERED', 'zamówione': 'ORDERED', 'ordered': 'ORDERED', 'dostarczony': 'DELIVERED',
+                'dostarczone': 'DELIVERED', 'delivered': 'DELIVERED', 'brak': 'SHORTAGE', 'braki': 'SHORTAGE', 'shortage': 'SHORTAGE',
+                'zapotrzebowanie': 'REQUESTED', 'requested': 'REQUESTED', 'zatwierdzony': 'APPROVED', 'zatwierdzona': 'APPROVED',
+                'approved': 'APPROVED', 'roboczy': 'DRAFT', 'robocza': 'DRAFT', 'draft': 'DRAFT', 'proponowana': 'PROPOSED',
+                'proposed': 'PROPOSED', 'wdrożona': 'IMPLEMENTED', 'wdrozona': 'IMPLEMENTED', 'implemented': 'IMPLEMENTED',
+                'odrzucona': 'REJECTED', 'rejected': 'REJECTED'}
+CONFIDENCE = {'APPROVED': 'z zatwierdzonego mapowania', 'EXACT': 'pewne — znany nagłówek', 'PARTIAL': 'prawdopodobne — częściowe dopasowanie',
+              'AMBIGUOUS': 'niejednoznaczne — wybierz ręcznie', 'NONE': 'brak propozycji'}
+
+
+def _norm(text: str) -> str:
+    return re.sub(r'[^a-z0-9/ ]+', ' ', text.casefold().translate(PL)).strip()
+
+
+def _vocabulary(kind: str) -> dict[str, tuple[str, ...]]:
+    fields = FIELDS_BY_KIND.get(kind, ())
+    vocab = {f: tuple(SYNONYMS.get(f, ())) + tuple(COMMON_EXTRA.get(f, ())) for f in fields}
+    for f, syns in KIND_SYNONYMS.get(kind, {}).items():
+        vocab[f] = tuple(syns)  # the kind's own meaning of a header wins
+    return {f: tuple({_norm(x) for x in syns} | {_norm(f.replace('_', ' '))}) for f, syns in vocab.items()}
+
+
+def _match(header: str, vocab: dict) -> tuple[str, list[str]]:
+    h = _norm(header)
+    if not h:
+        return 'NONE', []
+    exact = [f for f, syns in vocab.items() if h in syns]
+    if exact:
+        return ('EXACT' if len(exact) == 1 else 'AMBIGUOUS'), exact
+    words = set(h.split())
+    partial = [f for f, syns in vocab.items() if any(s and (set(s.split()) <= words or (len(s) > 3 and s in h)) for s in syns)]
+    if partial:
+        return ('PARTIAL' if len(partial) == 1 else 'AMBIGUOUS'), partial
+    return 'NONE', []
+
+
+def _rows_of(raw: bytes, sheet: str, limit: int = 15) -> list[list[str]]:
+    wb = _workbook(raw)
+    try:
+        out = []
+        for index, cells in enumerate(wb[sheet].iter_rows(values_only=True), 1):
+            if index > limit:
+                break
+            out.append([_text(v) for v in cells])
+        return out
+    finally:
+        wb.close()
+
+
+def propose(raw: bytes, source_type: str, current: dict | None = None) -> dict:
+    """Deterministic proposal for the simple mode. Header row = the row (of the first 15) with the most cells matching
+    the vocabulary of the source's kind (ties: more filled text cells, then the earlier row). Never final."""
+    kind = KIND_BY_TYPE.get(source_type, '')
+    vocab = _vocabulary(kind)
+    names = sheets(raw)
+    approved = (current or {}).get('columns') or {}
+    best = None
+    for sheet in ([current['sheet']] if current and current.get('sheet') in names else []) + [n for n in names if not current or n != current.get('sheet')]:
+        for i, row in enumerate(_rows_of(raw, sheet), 1):
+            cells = [c for c in row if c]
+            hits = sum(_match(c, vocab)[0] in ('EXACT', 'PARTIAL') for c in cells)
+            score = (hits, len(cells) if len(set(cells)) == len(cells) else 0, -i)
+            if hits and (best is None or score > best[0]):
+                best = (score, sheet, i)
+    if best is None:
+        sheet, header_row = (current or {}).get('sheet') if (current or {}).get('sheet') in names else names[0], 1
+    else:
+        _, sheet, header_row = best
+    try:
+        headers, rows, total = preview_table(raw, sheet, header_row)
+    except ConnectError:
+        headers, rows, total = [], [], 0
+    columns, claimed = [], {}
+    for h in headers:
+        if not h:
+            continue
+        if h in approved:
+            level, options = 'APPROVED', [approved[h]['field']]
+        else:
+            level, options = _match(h, vocab)
+        columns.append({'header': h, 'level': level, 'options': options, 'field': options[0] if level in ('APPROVED', 'EXACT', 'PARTIAL') else '',
+                        'type': FIELD_TYPE.get(options[0], 'text') if options else 'text'})
+        if columns[-1]['field']:
+            claimed.setdefault(columns[-1]['field'], []).append(columns[-1])
+    for field_name, cols in claimed.items():  # two columns proposing the same field: both ambiguous, the user decides
+        if len(cols) > 1:
+            for c in cols:
+                c.update(level='AMBIGUOUS', field='')
+    key = (current or {}).get('key') or KEY_FIELD.get(kind, '')
+    mapped = {c['field'] for c in columns if c['field']}
+    status_col = next((c['header'] for c in columns if c['field'] == 'status'), None)
+    status_map = {}
+    allowed = ENUMS.get((kind, 'status'), ())
+    if status_col and allowed:
+        idx = headers.index(status_col)
+        for r in rows:
+            v = r[idx] if idx < len(r) else ''
+            if v and v.upper() not in allowed and STATUS_WORDS.get(v.casefold()) in allowed:
+                status_map[v] = STATUS_WORDS[v.casefold()]
+    return {'kind': kind, 'sheets': names, 'sheet': sheet, 'header_row': header_row, 'headers': headers, 'rows': rows[:8], 'total': total,
+            'columns': columns, 'key': key if key in mapped else '', 'required': REQUIRED_FIELDS.get(kind, ()), 'status_map': status_map,
+            'fields': FIELDS_BY_KIND.get(kind, ()), 'detected': best is not None}
+
+
+def config_from_proposal(proposal: dict, chosen: dict[str, str], key: str, status_map: dict | None = None) -> dict:
+    """The configuration the user CONFIRMED in the simple mode (header -> field as chosen; empty = not imported)."""
+    required = set(REQUIRED_FIELDS.get(proposal['kind'], ())) | {key}
+    columns = {}
+    for c in proposal['columns']:
+        field = (chosen.get(c['header']) or '').strip()
+        if field:
+            columns[c['header']] = {'field': field, 'type': FIELD_TYPE.get(field, 'text'), 'required': field in required}
+    return {'sheet': proposal['sheet'], 'header_row': proposal['header_row'], 'key': key, 'columns': columns,
+            'status_map': dict(status_map if status_map is not None else proposal['status_map'])}
+
+
 def engine_id(source: dict) -> str:
     """Source identifier in the data store: the primary workbook keeps its path (P00 contract), others their id."""
     return source['path'] if source['is_primary'] else source['source_id']
@@ -579,7 +739,7 @@ def cleanup(conn_ctl, root: Path, now: datetime) -> dict:
     return {'previews': previews, 'files': files}
 
 
-def device_cards(conn_data, conn_ctl, entry: dict, moment: str, scope: acl.Scope | None = None) -> dict:
+def device_cards(conn_data, conn_ctl, entry: dict, moment: str, scope: acl.Scope | None = None, ps: dict | None = None) -> dict:
     """Cards joined only through explicitly configured relations; diagnostics for missing keys, duplicates,
     ambiguous 1:1 matches and orphans. Unavailable sources are reported, never filled with older data.
 
@@ -587,7 +747,7 @@ def device_cards(conn_data, conn_ctl, entry: dict, moment: str, scope: acl.Scope
     another source's record for the same key (source priority), that winning source — a card never silently shows a
     value other screens do not use. With a department `scope` the cards are projected record by record by
     acl.project_cards (diagnostics are for the coordinator only)."""
-    ps = project_state(conn_data, entry, moment)
+    ps = ps if ps is not None else project_state(conn_data, entry, moment)  # Sprint 09: a page reuses its one projection
     usable = {s['source_id'] for s in ps['sources'] if s['usable']}
     every = control.sources(conn_ctl, entry['project_id'])
     kinds = {s['source_id']: KIND_BY_TYPE.get(s['type'], '') for s in every}

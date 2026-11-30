@@ -1,9 +1,10 @@
-{% extends 'base.html' %}{% from '_ui.html' import icon, empty, source_banner, page_head, badge, dept %}
+{% extends 'base.html' %}{% from '_ui.html' import icon, empty, source_banner, page_head, badge, dept, ask %}
 {% block title %}Dokumentacja{% endblock %}
 {% block content %}
 {{ page_head('Dokumentacja', ((access.project_id, '/p/' ~ access.project_id ~ '/dashboard'), ('Dokumentacja', '')),
              'Rewizje, lokalizatory i status potwierdzenia odbioru przez działy. Lokalizatory są tekstem — aplikacja niczego nie otwiera automatycznie.') }}
 {{ source_banner(source) }}
+{{ ask(access.project_id, ('Na jakie dokumenty czekam?', 'Co zmieniło się w dokumentacji od wczoraj?', 'Kto czeka na mój dział?'), csrf) }}
 {% if docs is none %}
 <div class="card">{{ empty('Brak aktualnych danych', 'Lista dokumentów pojawi się po wczytaniu arkusza.', 'database') }}</div>
 {% elif not docs %}

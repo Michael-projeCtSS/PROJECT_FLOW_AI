@@ -289,8 +289,17 @@ def install(app, cfg, dbs, user_of, render, read_form, one, admin_of) -> None:
             control.require_source_operator(aconn, actor, src['project_id'])  # PF-002: content only for the data operator
             return wizard(request, aconn, src, 3, {})
 
-    def after_upload(request, aconn, src, raw: bytes):
+    def simple_step(request, aconn, src, state, proposal, chosen=None, error=''):
+        """Sprint 09 / ETAP E: one screen — proposed sheet, header row and mapping with confidence; the user confirms."""
+        chosen = chosen if chosen is not None else {c['header']: c['field'] for c in proposal['columns']}
+        return render(request, 'import_simple.html', {'active': 'admin-sources', 'src': src, 'project': project_of(aconn, src['project_id']),
+                                                      'state': state, 'proposal': proposal, 'chosen': chosen, 'levels': connect.CONFIDENCE,
+                                                      'error': error}, 400 if error else 200)
+
+    def after_upload(request, aconn, src, raw: bytes, mode: str = 'advanced'):
         sha = connect.store_upload(cfg.root, src['project_id'], raw)
+        if mode == 'simple':
+            return simple_step(request, aconn, src, {'sha': sha, 'config': {}}, connect.propose(raw, src['type'], src['config']))
         names = connect.sheets(raw)
         current = src['config'].get('sheet')
         return wizard(request, aconn, src, 4, {'sha': sha, 'sheets': names,
@@ -312,7 +321,7 @@ def install(app, cfg, dbs, user_of, render, read_form, one, admin_of) -> None:
                 filename, raw = parts.get('file', (None, b''))
                 if not filename or not filename.lower().endswith('.xlsx') or not raw:
                     raise connect.ConnectError('Wybierz plik .xlsx.')
-                return after_upload(request, aconn, src, raw)
+                return after_upload(request, aconn, src, raw, parts.get('mode', (None, b'advanced'))[1].decode('utf-8', 'replace'))
             except connect.ConnectError as exc:
                 return wizard(request, aconn, src, 3, {}, error=str(exc))
 
@@ -326,7 +335,7 @@ def install(app, cfg, dbs, user_of, render, read_form, one, admin_of) -> None:
             step = int(one(form, 'step', '3')) if one(form, 'step', '3').isdigit() else 3
             try:
                 if one(form, 'action') == 'monitored':
-                    return after_upload(request, aconn, src, connect.read_monitored(cfg.root, src))
+                    return after_upload(request, aconn, src, connect.read_monitored(cfg.root, src), one(form, 'mode', 'advanced'))
                 return import_advance(request, dconn, aconn, actor, src, step, form)
             except FileNotFoundError:
                 return wizard(request, aconn, src, 3, {}, error='Plik monitorowany jest niedostępny.')
@@ -346,6 +355,24 @@ def install(app, cfg, dbs, user_of, render, read_form, one, admin_of) -> None:
         raw = connect.read_upload(cfg.root, src['project_id'], sha)
         state = {'sha': sha, 'config': config}
         back = one(form, 'action') == 'back'
+        if step == 20:  # simple mode: the confirmed proposal (rebuilt from the stored file, never taken from the form)
+            proposal = connect.propose(raw, src['type'], src['config'])
+            if one(form, 'action') == 'advanced':
+                return wizard(request, aconn, src, 4, {'sha': sha, 'sheets': connect.sheets(raw),
+                                                       'config': {'sheet': proposal['sheet'], 'header_row': proposal['header_row']}})
+            allowed = set(proposal['fields']) | {c['field'] for c in proposal['columns'] if c['level'] == 'APPROVED'}
+            chosen = {c['header']: one(form, f'field__{i}') for i, c in enumerate(proposal['columns'])}
+            if any(f and f not in allowed for f in chosen.values()):
+                return simple_step(request, aconn, src, state, proposal, chosen, error='Wybierz pole z listy (inne nazwy pól — tryb zaawansowany).')
+            if one(form, 'confirm') != '1':
+                return simple_step(request, aconn, src, state, proposal, chosen, error='Potwierdź, że sprawdziłeś propozycję mapowania.')
+            config = connect.config_from_proposal(proposal, chosen, one(form, 'key'))
+            try:
+                connect.validate_config(config, src['type'])
+            except connect.ConnectError as exc:
+                return simple_step(request, aconn, src, state, proposal, chosen, error=str(exc))
+            state['config'] = config
+            return preview_step(request, dconn, aconn, src, raw, state, message='Tryb prosty: sprawdź podgląd, a potem zatwierdź import.')
         if step == 4:  # sheet chosen -> header row
             if back:
                 return wizard(request, aconn, src, 3, {})

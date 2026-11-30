@@ -860,6 +860,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument('--project', default='', help='emergency-access: project')
     p.add_argument('--role', default='PROJECT_MANAGER', help='emergency-access: project role')
     p.add_argument('--reason', default='', help='emergency-access: written reason (audited)')
+    p.add_argument('--hours', type=int, default=8, help='emergency-access: validity in hours (1-72, then the grant expires)')
     args = p.parse_args(argv)
     lay = Layout(args.home or default_home())
     try:
@@ -882,12 +883,13 @@ def main(argv: list[str] | None = None) -> int:
             from .web import auth
             conn = auth.connect(lay.auth_db)
             try:
-                control.emergency_access(conn, args.username, args.project, args.role, args.reason)
+                expires = control.emergency_access(conn, args.username, args.project, args.role, args.reason, hours=args.hours)
             except control.ControlError as exc:
                 raise OpsError(str(exc)) from exc
             finally:
                 conn.close()
-            print(f'Dostęp awaryjny: {args.username} → {args.project} ({args.role}); zapisano w audycie EMERGENCY_ACCESS_GRANTED.')
+            print(f'Dostęp awaryjny: {args.username} → {args.project} ({args.role}) do {expires} (UTC); zapisano w audycie '
+                  'EMERGENCY_ACCESS_GRANTED, wygaśnie automatycznie (EMERGENCY_ACCESS_EXPIRED).')
     except OpsError as exc:
         print(f'Błąd: {exc}', file=sys.stderr)
         return 2
