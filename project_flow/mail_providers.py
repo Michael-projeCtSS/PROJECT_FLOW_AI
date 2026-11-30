@@ -68,10 +68,22 @@ SYNTHETIC_INGRESS = 'mx.example.com'  # authserv-id of the synthetic provider's 
 AUTHSERV_ID = re.compile(r'[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?)+')
 
 
-def parse_auth_results(value: str) -> tuple[str, list[tuple[str, str, dict]]]:
-    """One Authentication-Results header (RFC 8601, simplified): (authserv-id, [(method, result, {ptype.property: value})]).
-    An authserv-id that is not a host name (e.g. a header starting directly with 'spf=...') is returned as ''."""
-    text = re.sub(r'\([^()]*\)', ' ', value or '').casefold()  # comments such as "(sender IP is ...)"
+COMMENT = re.compile(r'\([^()]*\)')
+DOMAIN_FIELDS = ('header.from', 'header.d', 'smtp.mailfrom')
+
+
+def parse_auth_results(value: str) -> tuple[str, list[tuple[str, str, dict]] | None]:
+    """One Authentication-Results header (RFC 8601, deliberately simplified): (authserv-id, [(method, result, {property:
+    value})]). An authserv-id that is not a host name (e.g. a header starting directly with 'spf=...') is returned as ''.
+    A04 — anything ambiguous makes the results None (never VERIFIED): unbalanced or unterminated comments, a property
+    repeated within one result, a malformed domain in header.from / header.d / smtp.mailfrom."""
+    text = (value or '').casefold()
+    while True:  # nested comments "(a (b) c)": strip innermost first until nothing is left
+        stripped = COMMENT.sub(' ', text)
+        if stripped == text:
+            break
+        text = stripped
+    malformed = '(' in text or ')' in text
     parts = [p.strip() for p in text.split(';')]
     head = parts[0].split() if parts else []
     authserv = head[0] if head and AUTHSERV_ID.fullmatch(head[0]) else ''
@@ -86,14 +98,19 @@ def parse_auth_results(value: str) -> tuple[str, list[tuple[str, str, dict]]]:
                 current = (name, val, {})
                 results.append(current)
             else:
-                current[2][name] = val.strip('"')
-    return authserv, results
+                val = val.strip('"')
+                malformed |= name in current[2]  # repeated property: which one would count is ambiguous
+                if name in DOMAIN_FIELDS:
+                    malformed |= not AUTHSERV_ID.fullmatch(val.rsplit('@', 1)[-1].rstrip('.'))
+                current[2][name] = val
+    return authserv, None if malformed else results
 
 
 def _aligned(found: str, domain: str) -> bool:
-    """Relaxed DMARC-style alignment: the same domain or one a subdomain of the other."""
-    found = found.rsplit('@', 1)[-1].strip('.')
-    return bool(found and domain) and (found == domain or domain.endswith('.' + found) or found.endswith('.' + domain))
+    """A04 — conservative alignment without a public-suffix list: the same domain, or a SUBDOMAIN of the sender's domain
+    (whose owner controls it). Never a parent domain (header.d=com would otherwise align with example.com)."""
+    found = found.rsplit('@', 1)[-1].rstrip('.')
+    return bool(found and domain) and (found == domain or found.endswith('.' + domain))
 
 
 def trust(sender: str, auth_results, trusted_ingress: str = '') -> tuple[str, str]:
@@ -121,6 +138,9 @@ def trust(sender: str, auth_results, trusted_ingress: str = '') -> tuple[str, st
         return 'UNVERIFIED', f'brak wyniku zaufanego serwera odbiorczego {ingress}{note}'
     if len(own) > 1:
         return 'UNVERIFIED', f'kilka wyników zaufanego serwera {ingress} — niejednoznaczne{note}'
+    if own[0] is None:
+        return 'UNVERIFIED', (f'wynik serwera {ingress} niepoprawny lub niejednoznaczny (komentarze, powtórzone właściwości '
+                              f'albo niepoprawna domena){note}')
     by: dict[str, list[tuple[str, dict]]] = {}
     for method, result, props in own[0]:
         by.setdefault(method, []).append((result, props))
@@ -131,7 +151,13 @@ def trust(sender: str, auth_results, trusted_ingress: str = '') -> tuple[str, st
     dkims = by.get('dkim', [])
     header_from = dmarc_props.get('header.from', '')
     spf_ok = spf == 'pass' and _aligned(spf_props.get('smtp.mailfrom', ''), domain)
-    dkim_ok = any(r == 'pass' and _aligned(p.get('header.d') or p.get('header.i', ''), domain) for r, p in dkims)
+    signers: dict[str, set[str]] = {}
+    for r, p in dkims:
+        signers.setdefault(p.get('header.d', ''), set()).add(r)
+    if any(len(results) > 1 for results in signers.values()):  # A04: pass and fail for the same signing domain
+        return 'UNVERIFIED', f'sprzeczne wyniki DKIM dla tej samej domeny w wyniku serwera {ingress} — niejednoznaczne{note}'
+    # A04: DKIM alignment uses the signing domain header.d only (header.i alone is not enough)
+    dkim_ok = any(r == 'pass' and p.get('header.d') and _aligned(p['header.d'], domain) for r, p in dkims)
     dkim = 'pass' if dkim_ok else ('fail' if dkims and all(r == 'fail' for r, _ in dkims) else (dkims[0][0] if dkims else ''))
     basis = (f'serwer {ingress}: dmarc={dmarc or "?"} (header.from={header_from or "brak"}), spf={spf or "?"}'
              f'{" wyrównane" if spf_ok else ""}, dkim={dkim or "?"}{" wyrównane" if dkim_ok else ""}{note}')
