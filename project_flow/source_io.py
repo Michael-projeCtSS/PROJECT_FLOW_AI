@@ -475,7 +475,8 @@ def due(conn_ctl, src: dict, now: datetime | None = None) -> bool:
     return _when(st['attempted_at']) + timedelta(minutes=src['refresh_minutes']) <= clock
 
 
-def _defer_or_fail(conn_ctl, conn_data, src: dict, exc: SourceError, as_of, now: datetime, workflow: dict | None, identity: str) -> dict:
+def _defer_or_fail(conn_ctl, conn_data, src: dict, exc: SourceError, as_of, now: datetime, workflow: dict | None, identity: str,
+                   observation: int | None = None) -> dict:
     """Transient problems are deferred (at most MAX_DEFERRALS attempts / MAX_DEFER_TIME on the real clock, never before
     Retry-After); everything else — and an exhausted deferral — is a recorded source failure under `identity`."""
     sid, prev, clock = src['source_id'], status(conn_ctl, src['source_id']) or {}, real_clock()
@@ -488,7 +489,8 @@ def _defer_or_fail(conn_ctl, conn_data, src: dict, exc: SourceError, as_of, now:
             _set_status(conn_ctl, sid, 'DEFERRED', exc.code, exc.message, deferred_since=since, deferrals=count,
                         next_retry_at=store.utc_stamp(retry_at) if wait else '')
             return {'outcome': 'DEFERRED', 'error_code': exc.code, 'detail': exc.message}
-    store.record_source_failure(conn_data, src['project_id'], identity, exc.code, as_of, now, workflow)
+    if not store.record_source_failure(conn_data, src['project_id'], identity, exc.code, as_of, now, workflow, observation):
+        return {'outcome': 'SUPERSEDED', 'error_code': None, 'detail': ''}  # PF-004: a newer read already decided
     _set_status(conn_ctl, sid, 'FAILED', exc.code, exc.message)
     if exc.code == 'ACCESS_DENIED' and src.get('location_kind') == 'SHAREPOINT':
         _set_access(conn_ctl, src, 'DENIED', 'SOURCE', exc.code)
@@ -497,15 +499,19 @@ def _defer_or_fail(conn_ctl, conn_data, src: dict, exc: SourceError, as_of, now:
 
 def refresh(conn_ctl, conn_data, root: Path, src: dict, as_of, now: datetime, workflow: dict | None, entry: dict | None,
             environ=None, reader=None, transport=None) -> dict:
-    """Fetch -> structure check -> ingest (identical content = UNCHANGED, no new snapshot) with the deferral policy."""
+    """Fetch -> structure check -> ingest (identical content = UNCHANGED, no new snapshot) with the deferral policy.
+    PF-004: the observation number is reserved before the fetch, so a slow fetch persisted after a newer one is ignored."""
+    observation = store.begin_observation(conn_data, src['project_id'], src['source_id'])
     try:
         if not src.get('config'):
             raise SourceError('NOT_CONFIGURED', 'brak zatwierdzonego mapowania — użyj kreatora importu')
         fetched = fetch(conn_ctl, root, src, environ, reader, transport)
         structure_check(fetched.raw, src['config'], src['type'])
     except SourceError as exc:
-        return _defer_or_fail(conn_ctl, conn_data, src, exc, as_of, now, workflow, src['source_id'])
-    result = connect.ingest(conn_data, root, src, as_of, now, workflow, entry, raw=fetched.raw)
+        return _defer_or_fail(conn_ctl, conn_data, src, exc, as_of, now, workflow, src['source_id'], observation)
+    result = connect.ingest(conn_data, root, src, as_of, now, workflow, entry, raw=fetched.raw, observation=observation)
+    if result['outcome'] == 'SUPERSEDED':
+        return {**result, 'detail': ''}  # the newer read already set the status
     if result['outcome'] == 'FAILED':
         _set_status(conn_ctl, src['source_id'], 'FAILED', result.get('error_code', ''), CODES.get(result.get('error_code', ''), ''), fetched)
         return result
@@ -525,11 +531,14 @@ def refresh_primary(conn_ctl, conn_data, root: Path, src: dict, as_of, now: date
     if (src.get('location_kind') or 'LOCAL') == 'LOCAL':
         result = store.ingest_project(conn_data, root, pid, as_of, now)
     else:
+        observation = store.begin_observation(conn_data, pid, src['path'])  # PF-004: before the (slow) fetch
         try:
             fetched = fetch(conn_ctl, root, src, environ, reader, transport)
         except SourceError as exc:
-            return {**_defer_or_fail(conn_ctl, conn_data, src, exc, as_of, now, workflow, src['path']), 'source_id': src['path']}
-        result = store.ingest_project(conn_data, root, pid, as_of, now, raw=fetched.raw)
+            return {**_defer_or_fail(conn_ctl, conn_data, src, exc, as_of, now, workflow, src['path'], observation), 'source_id': src['path']}
+        result = store.ingest_project(conn_data, root, pid, as_of, now, raw=fetched.raw, observation=observation)
+        if result['outcome'] == 'SUPERSEDED':
+            return result
         if result['outcome'] != 'FAILED':
             _set_status(conn_ctl, src['source_id'], 'UNCHANGED' if result['outcome'] == 'UNCHANGED' else 'OK', '', fetched.note, fetched)
             if src.get('location_kind') == 'SHAREPOINT':
@@ -537,6 +546,8 @@ def refresh_primary(conn_ctl, conn_data, root: Path, src: dict, as_of, now: date
             return result
     if result['outcome'] == 'FAILED':
         _set_status(conn_ctl, src['source_id'], 'FAILED', result.get('error_code') or '', result.get('error_code') or '')
+    elif result['outcome'] == 'SUPERSEDED':
+        pass
     elif src.get('location_kind', 'LOCAL') == 'LOCAL':
         _set_status(conn_ctl, src['source_id'], 'UNCHANGED' if result['outcome'] == 'UNCHANGED' else 'OK')
     return result

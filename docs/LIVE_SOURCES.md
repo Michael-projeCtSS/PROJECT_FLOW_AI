@@ -65,6 +65,15 @@ Lokalizacja (rodzaj + plik), skoroszyt i arkusz (z mapowania w kreatorze importu
 
 Ścieżki lokalnej źródła głównego nie da się zmienić formularzem źródła.
 
+## Kolejność odczytów (audyt PF-004, schemat danych v11)
+Każdy odczyt źródła rezerwuje rosnący numer obserwacji tego źródła **przed** odczytem pliku (`store.begin_observation`). Rezerwują go odświeżenie lokalne i SharePoint, źródło główne i dodatkowe oraz Scheduler.
+
+Wynik utrwalany po tym, jak nowsza obserwacja tego samego źródła została już zapisana, nie wywołuje skutków biznesowych — dotyczy to zarówno sukcesu, jak i błędu. Taki wynik nie tworzy snapshotu, kontroli, aktywacji, zmiany dostępności, zdarzeń zmian ani powiadomień. Zapisywane jest wyłącznie zdarzenie `SOURCE_READ_SUPERSEDED`, a wynik ma stan `SUPERSEDED`.
+
+Celowy późniejszy powrót do wcześniejszej treści (B→C→B) to nowa obserwacja i nowa aktywacja z nowym cyklem potwierdzeń. Ponowny odczyt tego samego pliku pozostaje `UNCHANGED`.
+
+Import z kreatora zatwierdzany przez operatora dostaje numer w chwili zatwierdzenia. Testy: `tests/test_import_chronology.py`, w tym dwa połączenia SQLite z barierą po parsowaniu.
+
 ## Granice nieprzetestowane
 Prawdziwa dzierżawa Microsoft 365, rzeczywisty udział SMB (testy na folderach lokalnych), zgodność QuickXorHash z wartościami zwracanymi przez SharePoint, blokady Excela na udziale sieciowym, uwierzytelnienie certyfikatem (zalecane produkcyjnie zamiast sekretu klienta — przyszły etap, decyzja IT). Brak połączeń z firmowymi systemami podczas developmentu.
 

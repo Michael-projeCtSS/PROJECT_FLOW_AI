@@ -364,7 +364,19 @@ CREATE TABLE reminders (
 ) STRICT;
 """ + _append_only('reminders')
 
-MIGRATIONS: tuple[str, ...] = (SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9, SCHEMA_V10)
+# v11 (audit remediation PF-004): every read of a source gets a monotonic observation number BEFORE the file is read.
+# A result (success or failure) persisted after a newer observation of the same source was persisted changes nothing:
+# no snapshot, check, activation, availability change or notification — only a SOURCE_READ_SUPERSEDED event.
+SCHEMA_V11 = """
+CREATE TABLE source_observations (
+  project_id TEXT NOT NULL, source_id TEXT NOT NULL, seq INTEGER NOT NULL CHECK (seq > 0), PRIMARY KEY (project_id, source_id)
+) STRICT;
+ALTER TABLE source_checks ADD COLUMN observation INTEGER;
+INSERT INTO event_kinds VALUES ('SOURCE_READ_SUPERSEDED');
+"""
+
+MIGRATIONS: tuple[str, ...] = (SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9, SCHEMA_V10,
+                               SCHEMA_V11)
 HANDOFF_BINDING = ('source_task_id', 'doc_id', 'revision', 'from_department', 'to_department')
 CONSOLIDATED_KINDS = ('Readiness', 'HandoffState')
 CONSOLIDATED_EVENTS = frozenset({'TASK_READINESS_CHANGED', 'HANDOFF_READY', 'HANDOFF_ACCEPTED', 'HANDOFF_REJECTED',
@@ -481,9 +493,11 @@ def public_facts(conn: sqlite3.Connection, project_id: str, snapshot_id: int) ->
             for (row, task_id), f in sorted(grouped.items())]
 
 
-def ingest_project(conn: sqlite3.Connection, root: Path, project_id: str, as_of: date, now: datetime, raw: bytes | None = None) -> dict:
+def ingest_project(conn: sqlite3.Connection, root: Path, project_id: str, as_of: date, now: datetime, raw: bytes | None = None,
+                   observation: int | None = None) -> dict:
     """Read, validate and record one registered project's workbook (scheduled/explicit ingestion). `raw`: content
-    fetched by a source adapter from another location; the source identity remains the registry workbook path."""
+    fetched by a source adapter from another location; the source identity remains the registry workbook path.
+    `observation`: reserved (begin_observation) before `raw` was fetched; otherwise reserved here before reading."""
     stamp = utc_stamp(now)
     try:
         matches = registered(root, project_id)
@@ -492,16 +506,19 @@ def ingest_project(conn: sqlite3.Connection, root: Path, project_id: str, as_of:
     if len(matches) != 1:
         return _config_failure(conn, project_id, 'UNKNOWN_PROJECT', as_of, stamp, deactivate=True)
     project = matches[0]
+    if observation is None:  # PF-004: reserved before the read; only the counter is written, no business data
+        observation = begin_observation(conn, project_id, project['workbook'])
     snapshot, error = _read(root, project, as_of, raw)
     try:
         with transaction(conn):
             _ensure_project(conn, project_id)
             if snapshot:
                 info = _record_snapshot(conn, snapshot, as_of, stamp, project.get('workflow'),
-                                        consolidated=is_consolidated(conn, project_id, project))
-            else:
-                _record_failure(conn, project_id, project['workbook'], error, as_of, stamp, project.get('workflow'))
+                                        consolidated=is_consolidated(conn, project_id, project), observation=observation)
+            elif _record_failure(conn, project_id, project['workbook'], error, as_of, stamp, project.get('workflow'), observation):
                 info = {'outcome': 'FAILED', 'snapshot_id': None, 'activated': False, 'recovered': False}
+            else:
+                info, error = dict(SUPERSEDED), None
     except StoreError:
         raise
     except Exception as exc:
@@ -604,9 +621,46 @@ def _latest_outcome(conn: sqlite3.Connection, project_id: str, source_id: str) -
     return row[0] if row else None
 
 
+def begin_observation(conn: sqlite3.Connection, project_id: str, source_id: str) -> int:
+    """PF-004: reserve the next observation number of a source. Call it BEFORE reading the file: the number orders
+    reads by when they started, whatever order their results are persisted in."""
+    try:
+        with transaction(conn):
+            return _next_observation(conn, project_id, source_id)
+    except StoreError:
+        raise
+    except Exception as exc:
+        raise StoreError('STORE_WRITE_FAILED') from exc
+
+
+def _next_observation(conn: sqlite3.Connection, project_id: str, source_id: str) -> int:
+    return conn.execute('INSERT INTO source_observations VALUES (?, ?, 1) ON CONFLICT (project_id, source_id) '
+                        'DO UPDATE SET seq = seq + 1 RETURNING seq', (project_id, source_id)).fetchone()[0]
+
+
+def _superseded(conn: sqlite3.Connection, project_id: str, source_id: str, observation: int | None, stamp: str,
+                outcome: str) -> bool:
+    """True (and a SOURCE_READ_SUPERSEDED event) when a newer observation of the source is already persisted."""
+    latest = conn.execute('SELECT max(observation) FROM source_checks WHERE project_id = ? AND source_id = ?',
+                          (project_id, source_id)).fetchone()[0]
+    if observation is None or latest is None or observation > latest:
+        return False
+    _event(conn, project_id, 'SOURCE_READ_SUPERSEDED', key('superseded', project_id, source_id, observation), stamp,
+           {'source_id': source_id, 'observation': observation, 'newer_observation': latest, 'outcome': outcome})
+    return True
+
+
+SUPERSEDED = {'outcome': 'SUPERSEDED', 'snapshot_id': None, 'activated': False, 'recovered': False}
+
+
 def _record_snapshot(conn: sqlite3.Connection, snapshot: Snapshot, as_of: date, stamp: str,
-                     workflow: dict | None = None, context: State | None = None, consolidated: bool = False) -> dict:
+                     workflow: dict | None = None, context: State | None = None, consolidated: bool = False,
+                     observation: int | None = None) -> dict:
     ident = (snapshot.project_id, snapshot.source_id)
+    if observation is None:  # a caller without a reservation: the read is observed now (newest)
+        observation = _next_observation(conn, *ident)
+    elif _superseded(conn, *ident, observation, stamp, 'SUCCESS'):
+        return dict(SUPERSEDED)
     last = conn.execute('SELECT snapshot_id FROM snapshot_activations WHERE project_id = ? AND source_id = ? '
                         'ORDER BY id DESC LIMIT 1', ident).fetchone()
     recovered = _latest_outcome(conn, *ident) == 'FAILED'
@@ -624,8 +678,8 @@ def _record_snapshot(conn: sqlite3.Connection, snapshot: Snapshot, as_of: date, 
                                    (*ident, snapshot.sha256)).fetchone()[0]
         outcome = 'UNCHANGED' if last and last[0] == snapshot_id else 'REACTIVATED'
     check_id = conn.execute('INSERT INTO source_checks (project_id, source_id, checked_at, as_of, outcome, snapshot_id, '
-                            'recovered) VALUES (?, ?, ?, ?, ?, ?, ?)',
-                            (*ident, stamp, as_of.isoformat(), outcome, snapshot_id, int(recovered))).lastrowid
+                            'recovered, observation) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+                            (*ident, stamp, as_of.isoformat(), outcome, snapshot_id, int(recovered), observation)).lastrowid
     if recovered:
         _event(conn, snapshot.project_id, 'SOURCE_RECOVERED', key('source-recovered', check_id), stamp,
                {'source_id': snapshot.source_id, 'check_id': check_id, 'snapshot_id': snapshot_id})
@@ -657,17 +711,23 @@ def _insert_facts(conn: sqlite3.Connection, snapshot_id: int, snapshot: Snapshot
 
 
 def _record_failure(conn: sqlite3.Connection, project_id: str, source_id: str, error: str | None,
-                    as_of: date, stamp: str, workflow: dict | None = None) -> None:
-    """Failed read: never deletes data; one SOURCE_UNAVAILABLE event per availability transition."""
+                    as_of: date, stamp: str, workflow: dict | None = None, observation: int | None = None) -> bool:
+    """Failed read: never deletes data; one SOURCE_UNAVAILABLE event per availability transition. False when the
+    failure was superseded by a newer persisted observation (PF-004: a late failure changes no availability)."""
     code = error or 'INPUT_OR_SOURCE_ERROR'
+    if observation is None:
+        observation = _next_observation(conn, project_id, source_id)
+    elif _superseded(conn, project_id, source_id, observation, stamp, 'FAILED'):
+        return False
     was_failed = _latest_outcome(conn, project_id, source_id) == 'FAILED'
-    check_id = conn.execute('INSERT INTO source_checks (project_id, source_id, checked_at, as_of, outcome, error_code) '
-                            "VALUES (?, ?, ?, ?, 'FAILED', ?)", (project_id, source_id, stamp, as_of.isoformat(), code)).lastrowid
+    check_id = conn.execute('INSERT INTO source_checks (project_id, source_id, checked_at, as_of, outcome, error_code, observation) '
+                            "VALUES (?, ?, ?, ?, 'FAILED', ?, ?)", (project_id, source_id, stamp, as_of.isoformat(), code, observation)).lastrowid
     if not was_failed:
         _event(conn, project_id, 'SOURCE_UNAVAILABLE', key('source-unavailable', check_id), stamp,
                {'source_id': source_id, 'check_id': check_id, 'error_code': code})
         _emit(conn, project_id, [Event('SOURCE_UNAVAILABLE', 'Source', source_id, 'error_code', '', code)], {}, {},
               workflow, stamp, ('check', check_id), {})
+    return True
 
 
 def _insert_entities(conn: sqlite3.Connection, snapshot_id: int, snapshot: Snapshot) -> None:
@@ -781,14 +841,15 @@ def raw_state_at(conn: sqlite3.Connection, project_id: str, source_id: str, mome
 
 
 def record_source(conn: sqlite3.Connection, snapshot: Snapshot, as_of: date, now: datetime, workflow: dict | None = None,
-                  context: State | None = None) -> dict:
+                  context: State | None = None, observation: int | None = None) -> dict:
     """Record a successful read of any source (primary or mapped import) in one transaction. `context`: current
-    entities of the project's other sources, used only to resolve notification recipients."""
+    entities of the project's other sources, used only to resolve notification recipients. `observation`: the number
+    reserved before the read (PF-004); a read older than an already persisted one returns outcome SUPERSEDED."""
     stamp = utc_stamp(now)
     try:
         with transaction(conn):
             _ensure_project(conn, snapshot.project_id)
-            return _record_snapshot(conn, snapshot, as_of, stamp, workflow, context)
+            return _record_snapshot(conn, snapshot, as_of, stamp, workflow, context, observation=observation)
     except StoreError:
         raise
     except Exception as exc:
@@ -796,13 +857,14 @@ def record_source(conn: sqlite3.Connection, snapshot: Snapshot, as_of: date, now
 
 
 def record_source_failure(conn: sqlite3.Connection, project_id: str, source_id: str, code: str, as_of: date,
-                          now: datetime, workflow: dict | None = None) -> None:
-    """Record a failed read: never deletes data, one SOURCE_UNAVAILABLE event per transition."""
+                          now: datetime, workflow: dict | None = None, observation: int | None = None) -> bool:
+    """Record a failed read: never deletes data, one SOURCE_UNAVAILABLE event per transition. False when a newer
+    observation of the source was already persisted (the late failure changes nothing)."""
     stamp = utc_stamp(now)
     try:
         with transaction(conn):
             _ensure_project(conn, project_id)
-            _record_failure(conn, project_id, source_id, code, as_of, stamp, workflow)
+            return _record_failure(conn, project_id, source_id, code, as_of, stamp, workflow, observation)
     except StoreError:
         raise
     except Exception as exc:

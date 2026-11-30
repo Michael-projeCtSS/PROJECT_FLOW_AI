@@ -18,7 +18,8 @@ from typing import Any
 
 from . import acl, control, model, reports
 from .core import MAX_FILE, InputError, Snapshot, day, safe_workbook
-from .store import is_consolidated, raw_state_at, record_consolidated, record_source, record_source_failure, utc_stamp
+from .store import (begin_observation, is_consolidated, raw_state_at, record_consolidated, record_source, record_source_failure,
+                    utc_stamp)
 from .workflow import derive
 
 KIND_BY_TYPE = {'Documents': 'Document', 'Materials': 'Material', 'Dependencies': 'Dependency', 'Handoffs': 'Handoff',
@@ -485,9 +486,13 @@ def commit(conn_data, conn_ctl, root: Path, source: dict, token: str, raw: bytes
 
 
 def ingest(conn_data, root: Path, source: dict, as_of: date, now: datetime, workflow: dict | None,
-           entry: dict | None = None, raw: bytes | None = None) -> dict:
+           entry: dict | None = None, raw: bytes | None = None, observation: int | None = None) -> dict:
     """Re-read a monitored source with its approved mapping. A failure never removes the source's history.
-    `raw`: content already fetched and checked by a source adapter (source_io); otherwise the local file is read."""
+    `raw`: content already fetched and checked by a source adapter (source_io); otherwise the local file is read.
+    PF-004: `observation` is reserved before the read (by the adapter when it fetched `raw`); a result older than an
+    already persisted read of the source has no effect (outcome SUPERSEDED)."""
+    if observation is None:
+        observation = begin_observation(conn_data, source['project_id'], source['source_id'])
     try:
         raw = read_monitored(root, source) if raw is None else raw
         cfg = validate_config(source.get('config') or {}, source['type'])
@@ -498,13 +503,16 @@ def ingest(conn_data, root: Path, source: dict, as_of: date, now: datetime, work
     except (OSError, ConnectError, control.ControlError):
         code = 'IMPORT_REJECTED'
     if code:
-        record_source_failure(conn_data, source['project_id'], source['source_id'], code, as_of, now, workflow)
+        if not record_source_failure(conn_data, source['project_id'], source['source_id'], code, as_of, now, workflow, observation):
+            return {'outcome': 'SUPERSEDED', 'error_code': None}
         return {'outcome': 'FAILED', 'error_code': code}
     sha, mh = file_sha(raw), mapping_hash(cfg)
     snapshot = Snapshot(source['project_id'], source['source_id'], snapshot_identity(sha, mh, source.get('owner') or '', source['type']),
                         (), tuple(entities), sha, source['mapping_version'], mh)
-    result = record_source(conn_data, snapshot, as_of, now, workflow, routing_context(conn_data, entry, source['source_id'], utc_stamp(now)))
-    detect_consolidated(conn_data, entry, now)
+    result = record_source(conn_data, snapshot, as_of, now, workflow, routing_context(conn_data, entry, source['source_id'], utc_stamp(now)),
+                           observation=observation)
+    if result['outcome'] != 'SUPERSEDED':
+        detect_consolidated(conn_data, entry, now)
     return result
 
 
