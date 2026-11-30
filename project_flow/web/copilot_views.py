@@ -42,7 +42,11 @@ def install(app, cfg, dbs, user_of, render, read_form, one, admin_of) -> None:
             form = forms.parse_form(body, user)
             question = one(form, 'question').strip()
             if question:
-                copilot.ask(aconn, dconn, user, pid, question, cfg.clock())
+                try:
+                    copilot.ask(aconn, dconn, user, pid, question, cfg.clock())
+                except ValueError:  # the answer failed validation: refused, never shown — and never an HTTP 500
+                    return RedirectResponse(f'/p/{quote(pid)}/assistant?error=' + quote('Odpowiedź odrzucona przez walidację dowodów — '
+                                            'zadaj pytanie inaczej.'), status_code=303)
         return RedirectResponse(f'/p/{quote(pid)}/assistant#last', status_code=303)
 
     @app.post('/p/{pid}/assistant/scope')

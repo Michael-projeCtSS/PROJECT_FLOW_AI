@@ -107,6 +107,32 @@ def install(app, cfg, dbs, user_of, render) -> None:
                                                   'departments': control.departments(aconn, active_only=True), **extra},
                     400 if extra.get('error') else 200)
 
+    # --- A01: requests for privileged changes, approved by a second, independent administrator ---
+
+    def requests_page(request: Request, aconn, **extra):
+        return page(request, 'admin_access_requests.html', {'active': 'admin-users', 'mode': control.duty_mode(aconn),
+                                                            'pending': control.access_requests(aconn, 'PENDING'), **extra},
+                    400 if extra.get('error') else 200)
+
+    @app.get('/admin/access-requests')
+    def admin_access_requests(request: Request):
+        with dbs() as (_, aconn):
+            admin_of(request, aconn)
+            return requests_page(request, aconn)
+
+    @app.post('/admin/access-requests/{request_id}')
+    async def admin_access_request_decide(request: Request, request_id: int):
+        with dbs() as (_, aconn):
+            actor = admin_of(request, aconn)
+            form = await read_form(request, actor)
+            action = one(form, 'action')
+            try:
+                result = control.decide_request(aconn, actor, request_id, action == 'approve', one(form, 'reason'))
+            except control.ControlError as exc:
+                return requests_page(request, aconn, error=str(exc))
+            message = 'Wniosek wygasł.' if result.get('expired') else 'Wniosek zatwierdzony.' if action == 'approve' else 'Wniosek odrzucony.'
+            return requests_page(request, aconn, message=message, temporary=result.get('temporary'))
+
     @app.get('/admin/users')
     def admin_users(request: Request):
         with dbs() as (_, aconn):

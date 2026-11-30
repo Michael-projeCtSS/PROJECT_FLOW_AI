@@ -48,9 +48,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.add_user:
         password = os.environ.get('PROJECTFLOW_NEW_PASSWORD') or getpass.getpass('Hasło (min. 10 znaków): ')
         projects = dict(item.split(':', 1) for item in args.project_role)
-        conn = auth.connect(args.auth_db)
-        auth.create_user(conn, args.add_user, args.display_name or args.add_user, password,
-                         'ADMIN' if args.admin else 'USER', projects)
+        from .. import control, ops
+        conn = auth.connect(ops.Layout(args.home).auth_db if args.home else args.auth_db)
+        control.console_create_user(conn, args.add_user, args.display_name or args.add_user, password,  # A01: issuer 'console'
+                                    'ADMIN' if args.admin else 'USER', projects)
         conn.close()
         print(f'Utworzono użytkownika {args.add_user}.')
         return 0

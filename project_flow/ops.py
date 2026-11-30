@@ -33,6 +33,7 @@ import secrets
 import shutil
 import sqlite3
 import sys
+import tempfile
 import threading
 import time
 import zipfile
@@ -117,7 +118,15 @@ def _stamp(moment: datetime) -> str:
 def _atomic_write(path: Path, text: str) -> None:
     tmp = path.with_name(path.name + f'.{secrets.token_hex(4)}.tmp')
     tmp.write_text(text, encoding='utf-8')
-    os.replace(tmp, path)
+    for attempt in range(40):  # A05: on Windows the target cannot be replaced while a backup is reading it — wait
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            if attempt == 39:
+                tmp.unlink(missing_ok=True)
+                raise
+            time.sleep(0.05)
 
 
 def expected_versions() -> dict:
@@ -380,7 +389,6 @@ def backup(lay: Layout, reason: str = 'MANUAL', keep: int | None = None) -> Path
         files = {'data/data.sqlite': work / 'data.sqlite', 'data/control.sqlite': work / 'control.sqlite'}
         live = []
         if lay.config.exists():
-            _no_secrets(json.loads(lay.config.read_text(encoding='utf-8')))
             live.append(('config.json', lay.config))
         for path in sorted(lay.projects.rglob('*')) if lay.projects.exists() else []:
             if path.is_file() and not path.is_symlink():
@@ -389,6 +397,8 @@ def backup(lay: Layout, reason: str = 'MANUAL', keep: int | None = None) -> Path
             copy = work / 'files' / name
             digests[name] = _stable_copy(path, copy, name)
             files[name] = copy
+        if 'config.json' in files:  # A05: the secret check reads the stored copy — the very version in the archive
+            _no_secrets(json.loads(files['config.json'].read_text(encoding='utf-8')))
         from .web.admin import APP_VERSION
         manifest = {'format': FORMAT, 'app_version': APP_VERSION, 'created_at': now.isoformat(), 'reason': reason[:40], 'schema': versions,
                     'files': digests,
@@ -432,6 +442,7 @@ def backup(lay: Layout, reason: str = 'MANUAL', keep: int | None = None) -> Path
 
 
 STABLE_READ_ATTEMPTS = 3
+STABLE_READ_PAUSE = 0.05  # seconds, growing with each retry
 STALE_PARTIAL_SECONDS = 3600
 
 
@@ -439,7 +450,10 @@ def _stable_copy(src: Path, dst: Path, name: str) -> str:
     """One read of a live file into `dst`, hashing exactly the bytes written. The file must not change while it is read
     (size and modification time before == after, copy complete); retried, then a clear error instead of a torn copy."""
     dst.parent.mkdir(parents=True, exist_ok=True)
-    for _ in range(STABLE_READ_ATTEMPTS):
+    locked = False
+    for attempt in range(STABLE_READ_ATTEMPTS):
+        if attempt:
+            time.sleep(STABLE_READ_PAUSE * attempt)  # give a writer the time to finish its save
         try:
             before = src.stat()
             h = hashlib.sha256()
@@ -450,9 +464,13 @@ def _stable_copy(src: Path, dst: Path, name: str) -> str:
             after = src.stat()
         except FileNotFoundError as exc:
             raise OpsError(f'Plik {name} zniknął podczas tworzenia kopii — ponów kopię.') from exc
+        except PermissionError:  # Windows: the file is being replaced (or held by another program) right now — retried
+            locked = True
+            continue
         if (before.st_size, before.st_mtime_ns) == (after.st_size, after.st_mtime_ns) == (dst.stat().st_size, after.st_mtime_ns):
             return h.hexdigest()
-    raise OpsError(f'Plik {name} zmieniał się podczas tworzenia kopii — ponów kopię, gdy zapis się zakończy.')
+    hint = ' lub był zablokowany przez inny program' if locked else ''
+    raise OpsError(f'Plik {name} zmieniał się podczas tworzenia kopii{hint} — ponów kopię, gdy zapis się zakończy.')
 
 
 def cleanup_partial(lay: Layout) -> int:
@@ -551,21 +569,47 @@ def _checked_members(archive: zipfile.ZipFile) -> tuple[dict, dict[str, zipfile.
 
 def verify_backup(path: Path) -> dict:
     """Archive paths (no traversal), unique names, manifest schema and required files, resource budget, SHA-256 of
-    every member (streamed — bounded memory), format and schema compatibility (PF-012)."""
+    every member (streamed — bounded memory), format and schema compatibility (PF-012) — and (A05) the CONTENT of both
+    databases: matching hashes only prove the bytes are the ones the manifest names, so each database is unpacked while
+    it is hashed and must pass PRAGMA integrity_check and foreign_key_check, with user_version equal to the manifest."""
     try:
         archive = zipfile.ZipFile(path)
     except (OSError, zipfile.BadZipFile) as exc:
         raise OpsError('Plik nie jest poprawną kopią zapasową (ZIP).') from exc
-    with archive:
+    with archive, tempfile.TemporaryDirectory(prefix='.verify-', dir=Path(path).parent) as scratch:
         manifest, infos = _checked_members(archive)
         for name, digest in manifest['files'].items():
             try:
-                actual = _stream(archive, infos[name])
+                if name in REQUIRED:
+                    with (Path(scratch) / Path(name).name).open('wb') as sink:
+                        actual = _stream(archive, infos[name], sink)
+                else:
+                    actual = _stream(archive, infos[name])
             except (zipfile.BadZipFile, OSError, EOFError) as exc:
                 raise OpsError(f'Element {name} jest uszkodzony — kopia odrzucona.') from exc
             if actual != digest:
                 raise OpsError(f'Suma kontrolna niezgodna: {name} — kopia uszkodzona.')
+        for name, key in (('data/data.sqlite', 'data'), ('data/control.sqlite', 'control')):
+            _check_database(Path(scratch) / Path(name).name, name, manifest['schema'][key])
     return manifest
+
+
+def _check_database(path: Path, name: str, expected_version: int) -> None:
+    try:
+        conn = sqlite3.connect(f'file:{path.as_posix()}?mode=ro', uri=True)
+    except sqlite3.Error as exc:
+        raise OpsError(f'Baza {name} w kopii nie otwiera się — kopia odrzucona.') from exc
+    try:
+        if conn.execute('PRAGMA integrity_check').fetchone()[0] != 'ok':
+            raise OpsError(f'Kontrola integralności nieudana: {name} — kopia odrzucona mimo zgodnych sum kontrolnych.')
+        if conn.execute('PRAGMA foreign_key_check').fetchone() is not None:
+            raise OpsError(f'Naruszone powiązania danych (klucze obce) w {name} — kopia odrzucona.')
+        if conn.execute('PRAGMA user_version').fetchone()[0] != expected_version:
+            raise OpsError(f'Wersja schematu {name} niezgodna z manifestem — kopia odrzucona.')
+    except sqlite3.DatabaseError as exc:
+        raise OpsError(f'Baza {name} w kopii jest uszkodzona — kopia odrzucona.') from exc
+    finally:
+        conn.close()
 
 
 def restore(lay: Layout, archive_path: Path, hook=None) -> dict:
@@ -720,7 +764,8 @@ def create_first_admin(conn_ctl, org_name: str, username: str, display_name: str
     try:
         if not setup_needed(conn_ctl):
             raise OpsError('Administrator już istnieje — kreator pierwszego uruchomienia jest zamknięty.')
-        user_id = conn_ctl.execute("INSERT INTO users (username, display_name, password_hash, system_role) VALUES (?, ?, ?, 'ADMIN')",
+        user_id = conn_ctl.execute("INSERT INTO users (username, display_name, password_hash, system_role, credential_issuer) "
+                                   "VALUES (?, ?, ?, 'ADMIN', 'setup')",
                                    (username, display_name or username, digest)).lastrowid
         conn_ctl.execute('UPDATE users SET must_change_password = 0 WHERE id = ?', (user_id,))  # chosen by the person right now
         conn_ctl.execute('INSERT INTO organization (id, name) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET name = excluded.name', (org_name,))
@@ -806,11 +851,15 @@ def diagnostics(lay: Layout) -> dict:
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description='ProjectFlow AI — operacje trybu LOCAL (kopie, odtwarzanie, diagnostyka, retencja)')
-    p.add_argument('command', choices=('init', 'diagnose', 'backup', 'verify', 'restore', 'retention'))
+    p.add_argument('command', choices=('init', 'diagnose', 'backup', 'verify', 'restore', 'retention', 'emergency-access'))
     p.add_argument('archive', nargs='?', type=Path)
     p.add_argument('--home', type=Path, default=None)
     p.add_argument('--mode', default='LOCAL', choices=('LOCAL', 'TEST'))
     p.add_argument('--recover', action='store_true', help='restore: only complete an interrupted restore')
+    p.add_argument('--username', default='', help='emergency-access: account')
+    p.add_argument('--project', default='', help='emergency-access: project')
+    p.add_argument('--role', default='PROJECT_MANAGER', help='emergency-access: project role')
+    p.add_argument('--reason', default='', help='emergency-access: written reason (audited)')
     args = p.parse_args(argv)
     lay = Layout(args.home or default_home())
     try:
@@ -828,6 +877,17 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(result, indent=2, ensure_ascii=False, default=str))
         elif args.command == 'retention':
             print(json.dumps(apply_retention(lay), ensure_ascii=False))
+        elif args.command == 'emergency-access':  # A01: break-glass at the OS console, outside the app's administrators
+            from . import control
+            from .web import auth
+            conn = auth.connect(lay.auth_db)
+            try:
+                control.emergency_access(conn, args.username, args.project, args.role, args.reason)
+            except control.ControlError as exc:
+                raise OpsError(str(exc)) from exc
+            finally:
+                conn.close()
+            print(f'Dostęp awaryjny: {args.username} → {args.project} ({args.role}); zapisano w audycie EMERGENCY_ACCESS_GRANTED.')
     except OpsError as exc:
         print(f'Błąd: {exc}', file=sys.stderr)
         return 2

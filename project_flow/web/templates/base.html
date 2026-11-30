@@ -36,6 +36,7 @@
       <div class="nav-label">Administracja</div>
       <a href="/admin/projects" {% if active == 'admin-projects' %}aria-current="page"{% endif %} title="Zarządzanie projektami">{{ icon('folder') }}<span class="label">Zarządzanie projektami</span></a>
       <a href="/admin/users" {% if active == 'admin-users' %}aria-current="page"{% endif %} title="Użytkownicy">{{ icon('user') }}<span class="label">Użytkownicy</span></a>
+      <a href="/admin/access-requests" title="Wnioski o dostęp">{{ icon('check') }}<span class="label">Wnioski o dostęp</span></a>
       <a href="/admin/organization" {% if active == 'admin-org' %}aria-current="page"{% endif %} title="Organizacja i działy">{{ icon('grid') }}<span class="label">Działy</span></a>
       <a href="/admin/integrations" {% if active == 'admin-integrations' %}aria-current="page"{% endif %} title="Integration Center — stan wszystkich integracji">{{ icon('grid') }}<span class="label">Integration Center</span></a>
       <a href="/admin/sources" {% if active == 'admin-sources' %}aria-current="page"{% endif %} title="Źródła danych">{{ icon('file') }}<span class="label">Źródła danych</span></a>

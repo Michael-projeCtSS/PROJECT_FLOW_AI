@@ -148,6 +148,10 @@ def can_open_center(conn_ctl, user: dict) -> bool:
 def set_triage(conn_ctl, actor: dict, user_id: int, granted: bool, now: datetime) -> None:
     control.require_admin(actor)
     target = control.user(conn_ctl, user_id)
+    if granted:  # A01: unassigned mail is project content — never for oneself, second administrator in ENFORCED mode
+        if control._self(actor, user_id):
+            raise control.ControlError(control.SELF_GRANT)
+        control.gate(conn_ctl, actor, 'PERMISSION', user_id, payload={'permission': 'MAIL_TRIAGE'})
     with control._tx(conn_ctl, actor):
         if granted:
             conn_ctl.execute("INSERT INTO user_permissions VALUES (?, 'MAIL_TRIAGE', ?, ?) ON CONFLICT DO NOTHING",

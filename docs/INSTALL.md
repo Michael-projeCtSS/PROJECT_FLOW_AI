@@ -49,6 +49,11 @@ Konta demonstracyjne mają losowe hasła zapisane w `runtime/demo/session-*/demo
   4. Operator przechodzi kreator importu.
   5. Administrator nadaje role w projekcie.
 - Nikt nie może nadać roli ani wyznaczenia samemu sobie.
+- **Rozdział obowiązków (A01):** przed pilotażem dodaj z konsoli serwera drugiego, niezależnego administratora:
+  ```powershell
+  .\.venv\Scripts\python.exe -m project_flow.web --add-user LOGIN --admin --home KATALOG
+  ```
+  Instalacja przechodzi wtedy w tryb ENFORCED. Kolejne nadania dostępu zatwierdza drugi administrator w „Wnioski o dostęp” ([DUTIES.md](DUTIES.md)).
 
 ## 4. Aktualizacja istniejącej instalacji LOCAL
 

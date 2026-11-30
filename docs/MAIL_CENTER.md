@@ -36,6 +36,8 @@ Uprawnienie aplikacji: wyłącznie **Mail.Read**, ograniczone przez administrato
 
 Poczta syntetyczna (DEMO, testy, UAT) używa makiety zaufanego serwera `mx.example.com`. Dla Microsoft Graph pole „Zaufany serwer odbiorczy (authserv-id)” (`Administracja → Poczta`, migracja kontroli v19) jest domyślnie puste. Dopóki IT nie potwierdzi źródła wiarygodnych nagłówków w tenancie, każda wiadomość z Graph pozostaje *niezweryfikowana*.
 
+**Parser (A04):** komentarze, także zagnieżdżone, są usuwane w całości. Niezbalansowane nawiasy, powtórzona właściwość w jednym wyniku, niepoprawna składniowo domena (`header.from`, `header.d`, `smtp.mailfrom`) oraz sprzeczne wyniki DKIM tej samej domeny dają *niezweryfikowany*. DKIM liczy się wyłącznie z `header.d` (samo `header.i` nie wystarcza). Wyrównanie to ta sama domena albo jej subdomena, nigdy domena nadrzędna (bez listy sufiksów publicznych, więc np. `header.d=com` nie jest wyrównane). Testy: `tests/test_sender_trust_parser.py`.
+
 Podstawę decyzji zapisuje wiadomość (`trust_detail`) oraz sprawa CLIENT_REPLY (`operation.sender_trust`, `operation.sender_trust_basis`). Zapisywane jest podsumowanie wyników i domen, bez pełnych nagłówków. Testy: `tests/test_sender_trust.py`.
 
 Odpowiedź zewnętrzna (szkic CLIENT_REPLY) wymaga nadawcy autoryzowanego dla projektu **i** uwierzytelnionego albo ręcznie potwierdzonego. Potwierdzenie robi kierownik projektu, innym kanałem, z opisem; jest zapisywane w audycie. Nadawcy z nieudanym uwierzytelnieniem nie da się potwierdzić. Wiadomości syntetyczne mają symulowane wyniki uwierzytelnienia.
