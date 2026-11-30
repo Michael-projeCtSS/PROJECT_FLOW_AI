@@ -1,0 +1,28 @@
+{% extends 'base.html' %}{% from '_ui.html' import icon, badge, empty, source_banner %}
+{% block title %}Zmiany projektowe{% endblock %}
+{% block content %}
+{% set p = '/p/' ~ access.project_id %}
+<header class="ws-head"><div><h1>Rejestr zmian <span class="ws-sub">· {{ access.project_id }}</span></h1>
+  <p class="faint">Kolumny „Zmiana”, „Status”, „Urządzenia”, „Zadania” to fakty ze źródła. „Wpływ” to wniosek systemu z harmonogramu i testów w Twoim zakresie.</p></div>
+  <div class="actions">{% if new_events %}<form method="post" action="{{ p }}/seen"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="next" value="{{ p }}/changes"><button class="btn" type="submit">Oznacz jako przejrzane</button></form>{% endif %}
+    <a class="btn" href="{{ p }}/assistant?q=Co%20zmieni%C5%82o%20si%C4%99%20od%20wczoraj%3F">{{ icon('spark', 'i-sm') }}Co się zmieniło?</a></div></header>
+{{ source_banner(source) }}
+{% if seen_event is not none %}<p class="ws-note">{{ new_events|length }} nowych zdarzeń od ostatniego przeglądu{% if new_events %} — zmiany oznaczone tłem{% endif %}.</p>{% endif %}
+<section class="card">
+  <form class="ws-filters" method="get" role="search" aria-label="Filtry zmian">
+    <input class="input grow" type="search" name="q" value="{{ filters.q }}" placeholder="Nr zmiany, opis, urządzenie, zadanie…" aria-label="Szukaj zmiany">
+    <select class="input" name="status" aria-label="Status"><option value="">Każdy status</option>{% for s in view.statuses %}<option value="{{ s }}" {% if filters.status == s %}selected{% endif %}>{{ s|label }}</option>{% endfor %}</select>
+    <button class="btn" type="submit">Filtruj</button><span class="faint">{{ view.rows|length }} z {{ view.all }}</span>
+  </form>
+  {% if view.rows %}<div class="table-wrap"><table class="table">
+    <thead><tr><th>Zmiana</th><th>Status</th><th>Urządzenia</th><th class="hide-sm">Zadania i działy</th><th>Wpływ (wniosek systemu)</th></tr></thead>
+    <tbody>{% for r in view.rows %}<tr id="chg-{{ r.change_id }}" {% if r.new %}class="ws-new"{% endif %}>
+      <td><div class="cell-title"><strong>{{ r.change_id }} · {{ r.title or 'bez opisu' }}</strong><span>źródło: {{ r.origin }}{% if r.shared %} · udostępniona przez relację urządzenia{% endif %}{% if r.registered_at %} · zarejestrowano {{ r.registered_at }}{% endif %}{% if r.new %} · <strong>nowa od przeglądu</strong>{% endif %}</span></div></td>
+      <td>{{ badge(r.status) if r.status else '<span class="faint">brak danych</span>'|safe }}</td>
+      <td>{% for d in r.devices %}{% if d in r.cards %}<a href="{{ p }}/cards#card-{{ d }}">{{ d }}</a>{% else %}{{ d }}{% endif %}{% if not loop.last %}, {% endif %}{% else %}<span class="faint">—</span>{% endfor %}</td>
+      <td class="hide-sm">{% for t in r.tasks %}<a href="{{ p }}/project#task-{{ t }}">{{ t }}</a>{% if not loop.last %}, {% endif %}{% else %}<span class="faint">—</span>{% endfor %}<span class="ws-fact">{{ r.departments|join(', ') }}</span></td>
+      <td>{% if r.impact %}<div class="ws-impact">{% for tone_name, text in r.impact %}<span class="badge {{ tone_name }} plain">{{ text }}</span>{% endfor %}</div>{% else %}<span class="faint">brak wykrytego wpływu</span>{% endif %}</td></tr>{% endfor %}
+    </tbody></table></div>
+  {% else %}{{ empty('Brak zmian dla wybranych filtrów' if view.all else 'Brak zmian projektowych w Twoim zakresie', 'Zmiany pochodzą z arkusza zmian harmonogramu lub źródła typu „Changes”.', 'flow') }}{% endif %}
+</section>
+{% endblock %}

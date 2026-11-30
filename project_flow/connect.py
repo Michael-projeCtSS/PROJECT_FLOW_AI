@@ -579,7 +579,7 @@ def cleanup(conn_ctl, root: Path, now: datetime) -> dict:
     return {'previews': previews, 'files': files}
 
 
-def device_cards(conn_data, conn_ctl, entry: dict, moment: str, scope: acl.Scope | None = None) -> dict:
+def device_cards(conn_data, conn_ctl, entry: dict, moment: str, scope: acl.Scope | None = None, ps: dict | None = None) -> dict:
     """Cards joined only through explicitly configured relations; diagnostics for missing keys, duplicates,
     ambiguous 1:1 matches and orphans. Unavailable sources are reported, never filled with older data.
 
@@ -587,7 +587,7 @@ def device_cards(conn_data, conn_ctl, entry: dict, moment: str, scope: acl.Scope
     another source's record for the same key (source priority), that winning source — a card never silently shows a
     value other screens do not use. With a department `scope` the cards are projected record by record by
     acl.project_cards (diagnostics are for the coordinator only)."""
-    ps = project_state(conn_data, entry, moment)
+    ps = ps if ps is not None else project_state(conn_data, entry, moment)  # Sprint 09: a page reuses its one projection
     usable = {s['source_id'] for s in ps['sources'] if s['usable']}
     every = control.sources(conn_ctl, entry['project_id'])
     kinds = {s['source_id']: KIND_BY_TYPE.get(s['type'], '') for s in every}

@@ -375,8 +375,30 @@ ALTER TABLE source_checks ADD COLUMN observation INTEGER;
 INSERT INTO event_kinds VALUES ('SOURCE_READ_SUPERSEDED');
 """
 
+# v12 (Sprint 09 / ETAP H): additional tasks created IN the application (never in a source workbook): an app-assigned
+# key LT-<n> that cannot collide with or impersonate a source record, an append-only history with comments.
+SCHEMA_V12 = """
+CREATE TABLE local_tasks (
+  id INTEGER PRIMARY KEY, project_id TEXT NOT NULL, task_key TEXT NOT NULL UNIQUE CHECK (task_key GLOB 'LT-[0-9]*'),
+  title TEXT NOT NULL CHECK (length(title) BETWEEN 3 AND 200), description TEXT NOT NULL DEFAULT '' CHECK (length(description) <= 4000),
+  department TEXT NOT NULL, assignee TEXT NOT NULL, due_date TEXT,
+  priority TEXT NOT NULL CHECK (priority IN ('LOW', 'NORMAL', 'HIGH')),
+  status TEXT NOT NULL CHECK (status IN ('OPEN', 'IN_PROGRESS', 'DONE', 'CANCELLED')),
+  related TEXT NOT NULL DEFAULT '', created_by TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+  version INTEGER NOT NULL DEFAULT 1 CHECK (version >= 1)
+) STRICT;
+CREATE INDEX local_tasks_project ON local_tasks (project_id, status);
+CREATE TABLE local_task_events (
+  id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL REFERENCES local_tasks(id),
+  action TEXT NOT NULL CHECK (action IN ('CREATED', 'UPDATED', 'COMMENT')), field TEXT, old_value TEXT, new_value TEXT,
+  comment TEXT CHECK (comment IS NULL OR length(comment) <= 2000), actor TEXT NOT NULL, at TEXT NOT NULL
+) STRICT;
+CREATE TRIGGER local_task_events_no_update BEFORE UPDATE ON local_task_events BEGIN SELECT RAISE(ABORT, 'APPEND_ONLY'); END;
+CREATE TRIGGER local_task_events_no_delete BEFORE DELETE ON local_task_events BEGIN SELECT RAISE(ABORT, 'APPEND_ONLY'); END;
+CREATE TRIGGER local_tasks_no_delete BEFORE DELETE ON local_tasks BEGIN SELECT RAISE(ABORT, 'APPEND_ONLY'); END;
+"""
 MIGRATIONS: tuple[str, ...] = (SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9, SCHEMA_V10,
-                               SCHEMA_V11)
+                               SCHEMA_V11, SCHEMA_V12)
 HANDOFF_BINDING = ('source_task_id', 'doc_id', 'revision', 'from_department', 'to_department')
 CONSOLIDATED_KINDS = ('Readiness', 'HandoffState')
 CONSOLIDATED_EVENTS = frozenset({'TASK_READINESS_CHANGED', 'HANDOFF_READY', 'HANDOFF_ACCEPTED', 'HANDOFF_REJECTED',

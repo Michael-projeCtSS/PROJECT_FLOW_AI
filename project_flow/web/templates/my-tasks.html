@@ -1,4 +1,4 @@
-{% extends 'base.html' %}{% from '_ui.html' import icon, empty, source_banner, page_head, task_table, badge %}
+{% extends 'base.html' %}{% from '_ui.html' import icon, empty, source_banner, page_head, task_table, badge, extra_tasks %}
 {% block title %}Moje zadania{% endblock %}
 {% block content %}
 {{ page_head('Moje zadania', ((access.project_id, '/p/' ~ access.project_id ~ '/dashboard'), ('Moje zadania', '')),
@@ -13,4 +13,5 @@
 {% if ready %}<div class="banner info">{{ icon('spark') }}<div><strong>Możesz rozpocząć {{ ready|length }} {{ 'zadanie' if ready|length == 1 else 'zadania' }}</strong><p>{{ ready|map(attribute='task_id')|join(', ') }} — wszystkie zależności i przekazania są spełnione.</p></div></div>{% endif %}
 {{ task_table(rows, departments) }}
 {% endif %}
+{{ extra_tasks(extra, members, access, csrf, user.username, 'my-tasks', error) }}
 {% endblock %}

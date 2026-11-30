@@ -51,6 +51,8 @@ class Context:
     snapshots: dict
     events: list
     evidence: dict = field(default_factory=dict)
+    extra: list = field(default_factory=list)  # Sprint 09: additional tasks created in the app, visible to the user
+    username: str = ''
 
     def cite(self, kind: str, key: str, text: str) -> str:
         """Register one evidence item (with provenance) and return its id."""
@@ -87,8 +89,11 @@ def build_context(conn_ctl, conn_data, user: dict, project_id: str, now: datetim
         base = {'Readiness': 'Task', 'HandoffState': 'Handoff'}.get(kind, kind)
         if scope.is_pm or (base, key) in state or (kind, key) in state:
             events.append({'id': eid, 'type': etype, 'kind': kind, 'key': key, 'field': fld, 'old': old, 'new': new, 'at': at})
+    from . import local_tasks
+    extra = local_tasks.listing(conn_data, conn_ctl, user, project_id)  # same ACL as the views (docs/EXTRA_TASKS.md)
+    origin = {**ps['origin'], **{('LocalTask', t['task_key']): 'aplikacja ProjectFlow' for t in extra}}
     return Context(project_id, role[0], scope, reports.warsaw(now).date(), ps['status'], [ps['primary'], *ps['sources']], state, raw,
-                   ps['origin'], {u['source_id']: u.get('snapshot_id') for u in ps['used']}, events)
+                   origin, {u['source_id']: u.get('snapshot_id') for u in ps['used']}, events, extra=extra, username=user.get('username', ''))
 
 
 # --- answer composition ----------------------------------------------------------------------------------------
@@ -171,9 +176,14 @@ class DeterministicProvider(Provider):
         horizon = (ctx.today + timedelta(days=3)).isoformat()
         rows = sorted((f.get('due_date') or '9999', t) for t in self._mine(ctx) for f in [ctx.state[('Task', t)]]
                       if f.get('status') != 'DONE' and (f.get('due_date') or '9999') <= horizon)
-        if not rows:
-            return [self._none('zadań z terminem do 3 dni', ctx)], []
-        return [f'Zadania do wykonania (termin do {horizon}):'] + [self._task_line(ctx, t) for _, t in rows], []
+        own = [t for t in ctx.extra if t['assignee'] == ctx.username]
+        extra = [f"{t['task_key']} {t['title']} — zadanie w aplikacji (nie z harmonogramu), {t['status']}, termin {t['due_date'] or 'brak'}, "
+                 f"priorytet {t['priority']} [{ctx.cite('LocalTask', t['task_key'], t['status'] + ' · ' + (t['due_date'] or 'bez terminu'))}]"
+                 for t in own]
+        if not rows and not extra:
+            return [self._none('zadań z terminem do 3 dni ani zadań dodatkowych', ctx)], []
+        lines = [f'Zadania do wykonania (termin do {horizon}):'] + [self._task_line(ctx, t) for _, t in rows] if rows else             [self._none('zadań harmonogramu z terminem do 3 dni', ctx)]
+        return lines + (['Zadania dodatkowe przypisane do Ciebie:'] + extra if extra else []), []
 
     def _overdue(self, ctx: Context, q: str):
         today = ctx.today.isoformat()
@@ -358,6 +368,7 @@ def validate(answer: Answer, ctx: Context) -> Answer:
     # authorised records and the values of their fields (e.g. the device tag an own I/O signal refers to): quoting data
     # the user may see is not an unknown record (A06 consistency check: the I/O answer was rejected with HTTP 500)
     known = {k for (_, k) in ctx.state} | {ctx.project_id} | {v for f in ctx.state.values() for v in f.values() if isinstance(v, str)}
+    known |= {v for t in ctx.extra for v in t.values() if isinstance(v, str)}  # app tasks the user may see (their text included)
     for line in answer.lines:
         cited = EVIDENCE_REF.findall(line)
         if any(c not in ctx.evidence for c in cited):
@@ -644,7 +655,9 @@ def history(conn_ctl, conn_data, user: dict, project_id: str, now: datetime, lim
     out = []
     for q, i, p, a, at, role in reversed(rows):
         data = json.loads(a)
-        visible = role == ctx.role and all((e['kind'], e['key']) in ctx.state for e in data.get('evidence', []))
+        app_tasks = {('LocalTask', t['task_key']) for t in ctx.extra}  # Sprint 09: app tasks visible to the user now
+        visible = role == ctx.role and all((e['kind'], e['key']) in ctx.state or (e['kind'], e['key']) in app_tasks
+                                           for e in data.get('evidence', []))
         item = {'question': q, 'intent': i, 'provider': PROVIDERS.get(p, PROVIDERS['deterministic']).label, 'at': at, **data}
         if not visible:
             item.update(lines=[HIDDEN], evidence=[], actions=[], notes=[], hidden=True)

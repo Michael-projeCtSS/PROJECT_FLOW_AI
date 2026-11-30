@@ -37,8 +37,8 @@
   </div>
 </div>
 {% endif %}
-{% if source and source.status == 'AVAILABLE' and source.business_state %}{% set undated = (source.extra or [])|selectattr('usable')|selectattr('business_state', 'equalto', 'NO_BUSINESS_DATE')|map(attribute='source_id')|list %}
-<p class="faint" id="source-freshness">Ostatni poprawny odczyt pliku: {{ source.last_checked_utc|local or 'brak' }} · dane zaktualizowane przez właściciela: {% if source.business_updated_at %}{{ source.business_updated_at }} (wiek: {{ source.business_age_days }} d.){% else %}brak daty w arkuszu{% endif %}{% if source.business_state == 'OLD' %} <span class="badge warn plain">starsze niż {{ source.business_max_age_days }} dni — potwierdź u właściciela danych</span>{% endif %}{% if undated %} · bez daty aktualizacji biznesowej (stan potwierdzaj u właściciela): {{ undated|join(', ') }}{% endif %}</p>
+{% if source and source.status == 'AVAILABLE' and source.business_state %}{% set undated = (source.extra or [])|selectattr('usable')|selectattr('business_state', 'equalto', 'NO_BUSINESS_DATE')|list %}
+<p class="faint" id="source-freshness">Ostatni poprawny odczyt pliku: {{ source.last_checked_utc|local or 'brak' }} (aktualność techniczna) · dane zaktualizowane przez właściciela: {% if source.business_updated_at %}{{ source.business_updated_at }} (wiek: {{ source.business_age_days }} d.){% else %}brak daty w arkuszu{% endif %} (aktualność biznesowa){% if source.business_state == 'OLD' %} <span class="badge warn plain">starsze niż {{ source.business_max_age_days }} dni — potwierdź u właściciela danych</span>{% endif %}{% if undated %} · bez daty aktualizacji biznesowej (stan potwierdzaj u właściciela): {% for u in undated %}<span title="{{ u.source_id }}">{{ u.name or u.source_id }}</span>{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}</p>
 {% endif %}
 {%- endmacro %}
 
@@ -83,4 +83,48 @@
     <div data-empty {% if rows %}hidden{% endif %}>{{ empty('Brak zadań dla wybranych filtrów', 'Zmień filtr albo wyczyść wyszukiwanie.', 'search') }}</div>
   </div>
 </div>
+{%- endmacro %}
+
+{% macro panel(pn, csrf='', base='') -%}
+<section class="card ws-panel" id="panel-{{ pn.id }}" aria-labelledby="ph-{{ pn.id }}">
+  <div class="card-head"><h2 id="ph-{{ pn.id }}">{{ icon(pn.icon) }}{{ pn.title }}</h2>
+    <span class="faint">{% if pn.summary %}{{ pn.summary }}{% elif pn['items'] %}{{ pn['items']|length }}{% endif %}</span></div>
+  {% if pn['items'] %}
+  <ul class="list ws-list">{% for it in pn['items'] %}
+    <li><span class="attention-mark {{ it.tone }}"></span><div class="grow">
+      <div class="title">{% if it.href %}<a href="{{ it.href }}">{{ it.title }}</a>{% else %}{{ it.title }}{% endif %}</div>
+      <div class="sub">{{ it.sub }}</div>
+      {% if it.rule %}<div class="ws-origin" title="{{ it.rule }}"><span class="badge info plain">wniosek systemu</span> {{ it.rule|replace('wniosek systemu: ', '') }}</div>
+      {% elif it.origin %}<div class="ws-origin">źródło: {{ it.origin }}</div>{% endif %}
+    </div></li>{% endfor %}
+  </ul>
+  {% else %}<p class="ws-empty">{{ pn.empty }}</p>{% endif %}
+  {% if pn.more or pn.mark_seen %}<div class="card-foot ws-foot">
+    {% if pn.mark_seen and csrf %}<form method="post" action="{{ base }}/seen"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="next" value="{{ base }}/dashboard"><button class="btn btn-sm" type="submit">Oznacz jako przejrzane</button></form>{% endif %}
+    {% if pn.more %}<a class="faint" href="{{ pn.more }}">{{ pn.more_label }} →</a>{% endif %}
+  </div>{% endif %}
+</section>
+{%- endmacro %}
+
+{% macro extra_tasks(tasks, members, access, csrf, me, back='extra-tasks', error='') -%}
+{% set p = '/p/' ~ access.project_id %}
+<section class="card ws-section" id="extra-tasks" aria-labelledby="extra-head">
+  <div class="card-head"><h2 id="extra-head">{{ icon('check') }}Zadania dodatkowe</h2><span class="faint">tworzone w aplikacji — poza harmonogramem i plikami źródłowymi</span></div>
+  <form class="ws-filters" method="post" action="{{ p }}/extra-tasks" aria-label="Szybkie dodanie zadania">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="next" value="{{ back }}">
+    <input class="input grow" name="title" required minlength="3" maxlength="200" placeholder="Nowe zadanie, np. kontakt z dostawcą…" aria-label="Tytuł zadania">
+    <select class="input" name="assignee" aria-label="Osoba odpowiedzialna">{% for m in members %}<option value="{{ m.username }}" {% if m.username == me %}selected{% endif %}>{{ m.display_name }} · {{ m.role|label }}</option>{% endfor %}</select>
+    <input class="input" type="date" name="due_date" aria-label="Termin (opcjonalnie)">
+    <select class="input" name="priority" aria-label="Priorytet"><option value="NORMAL">Normalny</option><option value="HIGH">Wysoki</option><option value="LOW">Niski</option></select>
+    <button class="btn btn-primary" type="submit">Dodaj</button>
+  </form>
+  {% if error %}<div class="banner danger" role="alert">{{ icon('alert') }}<div><p>{{ error }}</p></div></div>{% endif %}
+  {% if tasks %}<ul class="list ws-list">{% for tk in tasks %}
+    <li id="lt-{{ tk.task_key }}"><span class="attention-mark {{ 'danger' if tk.priority == 'HIGH' else 'info' }}"></span><div class="grow">
+      <div class="title"><a href="{{ p }}/extra-tasks/{{ tk.task_key }}">{{ tk.task_key }} · {{ tk.title }}</a></div>
+      <div class="sub">{{ tk.assignee }} ({{ tk.department }}) · {{ ('termin ' ~ tk.due_date) if tk.due_date else 'bez terminu' }} · {{ tk.status|label }}{% if tk.related %} · dotyczy {{ tk.related }}{% endif %}</div>
+      <div class="ws-origin"><span class="badge info plain">zadanie w aplikacji</span> utworzone przez {{ tk.created_by }}</div></div></li>{% endfor %}
+  </ul>{% else %}<p class="ws-empty">Brak otwartych zadań dodatkowych w Twoim zakresie.</p>{% endif %}
+  <div class="card-foot ws-foot"><a class="faint" href="{{ p }}/extra-tasks">Wszystkie zadania dodatkowe, także zakończone →</a></div>
+</section>
 {%- endmacro %}

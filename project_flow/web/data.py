@@ -10,7 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-from .. import acl, connect, model, reports
+from .. import acl, connect, model, reports, workspace
 
 PM = 'PROJECT_MANAGER'
 OPEN_HANDOFF = ('PENDING', 'READY', 'REJECTED')
@@ -159,7 +159,7 @@ def recent_events(conn: sqlite3.Connection, state: dict | None, access: Access, 
     return out
 
 
-def dashboard(conn: sqlite3.Connection, root: Path, access: Access, now: datetime) -> dict:
+def dashboard(conn: sqlite3.Connection, root: Path, access: Access, now: datetime, conn_ctl: sqlite3.Connection | None = None) -> dict:
     ps = projection(conn, access, now)  # PF-008: computed once for the whole page (report included)
     src, state = source_of(ps), ps['state']
     today = reports.warsaw(now).date()
@@ -213,7 +213,55 @@ def dashboard(conn: sqlite3.Connection, root: Path, access: Access, now: datetim
     if access.role == 'ASSEMBLY':
         view['missing_documents'] = [h for h in handoff_rows(state, access, only_mine=True)
                                      if h['incoming'] and h['status'] != 'ACCEPTED']
+    if conn_ctl is not None:  # Sprint 09: role panels on the same projection (no second model computation)
+        ws = work(conn, conn_ctl, access, now, ps, report)
+        view['panels'] = workspace.panels(ws)
+        view['seen_event'] = ws.seen_event
     return view
+
+
+def seen_mark(conn_ctl: sqlite3.Connection, access: Access, view: str = 'project') -> int | None:
+    row = conn_ctl.execute('SELECT last_event_id FROM view_marks WHERE user_id = ? AND project_id = ? AND view = ?',
+                           (access.user.get('id'), access.project_id, view)).fetchone()
+    return row[0] if row else None
+
+
+def mark_seen(conn: sqlite3.Connection, conn_ctl: sqlite3.Connection, access: Access, now: datetime, view: str = 'project') -> int:
+    """Sprint 09 / ETAP G: the user reviewed everything up to the newest change event they may see (explicit POST)."""
+    last = conn.execute('SELECT max(id) FROM change_events WHERE project_id = ? AND created_at <= ?',
+                        (access.project_id, reports.utc_text(now))).fetchone()[0] or 0  # an id, not content: nothing is revealed
+    conn_ctl.execute('INSERT INTO view_marks VALUES (?, ?, ?, ?, ?) ON CONFLICT (user_id, project_id, view) DO UPDATE SET '
+                     'last_event_id = max(view_marks.last_event_id, excluded.last_event_id), marked_at = excluded.marked_at',
+                     (access.user['id'], access.project_id, view, last, reports.utc_text(now)))
+    conn_ctl.commit()
+    return last
+
+
+def work(conn: sqlite3.Connection, conn_ctl: sqlite3.Connection, access: Access, now: datetime, ps: dict | None = None,
+         report: dict | None = None, cards: bool = True) -> workspace.Workspace:
+    """The workspace of one request: one projection, device cards on it, the user's decidable cases, mail, review mark."""
+    ps = ps if ps is not None else projection(conn, access, now)
+    scope = acl.scope_for(access.entry, access.role)
+    moment = reports.utc_text(now)
+    card_view = connect.device_cards(conn, conn_ctl, access.entry, moment, scope=scope, ps=ps)['cards'] if cards and ps['state'] else []
+    mail = []
+    if access.is_pm:
+        from .. import mailcenter
+        mail = [m for m in mailcenter.listing(conn_ctl, access.user, 'drafts') if m.get('project_id') == access.project_id]
+    sources = [{**s, **(ps.get('business') or {}).get(s['source_id'], {})} for s in [ps['primary'], *ps['sources']]]
+    ws = workspace.build(access.project_id, access.role, scope, reports.warsaw(now).date(), ps,
+                         events=recent_events(conn, ps['state'], access, now, 60), cards=card_view, report=report or {},
+                         cases=workspace.pending_cases(conn_ctl, access.user, access.project_id), mail=mail,
+                         seen_event=seen_mark(conn_ctl, access))
+    from .. import local_tasks
+    ws.extra = local_tasks.listing(conn, conn_ctl, access.user, access.project_id)
+    ws.sources = sources
+    ws.banner = source_of(ps)  # the page's source banner from the same projection (PF-008)
+    return ws
+
+
+def source_of_ws(ws: workspace.Workspace) -> dict:
+    return ws.banner
 
 
 def materials(state: dict, scope: acl.Scope, today: date) -> list[dict]:
@@ -330,7 +378,19 @@ def report(conn: sqlite3.Connection, root: Path, access: Access, now: datetime, 
         role = access.role
     if rtype == 'department' and role is None:
         role = access.role
-    return reports.build(conn, root, access.project_id, rtype, now, role=role if rtype == 'department' else None)
+    r = reports.build(conn, root, access.project_id, rtype, now, role=role if rtype == 'department' else None)
+    if rtype in ('daily', 'department', 'weekly') and r.get('sections') is not None:  # Sprint 09: app tasks, marked as such
+        from .. import local_tasks
+        scope = acl.scope_for(access.entry, access.role) if rtype == 'department' else None
+        items = [f"{t['task_key']} · {t['title']} · {t['assignee']} ({t['department']}) · termin {t['due_date'] or 'brak'} · "
+                 f"{reports_label(t['priority'])} · zadanie w aplikacji" for t in local_tasks.for_scope(conn, access.project_id, scope)]
+        r['sections']['extra_tasks'] = items
+        r.setdefault('section_status', {})['extra_tasks'] = 'OK' if items else 'EMPTY'
+    return r
+
+
+def reports_label(priority: str) -> str:
+    return {'HIGH': 'priorytet wysoki', 'NORMAL': 'priorytet normalny', 'LOW': 'priorytet niski'}.get(priority, priority)
 
 
 def search(conn: sqlite3.Connection, root: Path, user: dict, query: str, now: datetime) -> list[dict]:

@@ -40,6 +40,7 @@ SECTIONS = {
                   'block_durations', 'changes_per_department', 'wait_time_between_departments'),
 }
 SECTION_TITLES = {
+    'extra_tasks': 'Zadania dodatkowe (aplikacja)',  # Sprint 09: tasks created in the app (docs/EXTRA_TASKS.md)
     'overdue': 'Zadania opóźnione', 'due_today': 'Termin dzisiaj', 'no_due_date': 'Bez określonego terminu',
     'blocked': 'Zadania zablokowane', 'at_risk_dependencies': 'Zagrożone zależności',
     'unconfirmed_handoffs': 'Niepotwierdzone przekazania', 'new_document_revisions': 'Nowe rewizje dokumentacji',

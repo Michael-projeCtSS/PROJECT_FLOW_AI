@@ -1,0 +1,7 @@
+{% extends 'base.html' %}{% from '_ui.html' import icon, extra_tasks %}
+{% block title %}Zadania dodatkowe{% endblock %}
+{% block content %}
+<header class="ws-head"><div><h1>Zadania dodatkowe <span class="ws-sub">· {{ access.project_id }}</span></h1>
+  <p class="faint">Prace spoza harmonogramu, zapisane w aplikacji (klucz LT-…). Nie zmieniają plików Excel ani harmonogramu.</p></div></header>
+{{ extra_tasks(extra, members, access, csrf, user.username, 'extra-tasks', error) }}
+{% endblock %}

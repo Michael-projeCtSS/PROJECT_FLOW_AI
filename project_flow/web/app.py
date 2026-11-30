@@ -36,9 +36,34 @@ HERE = Path(__file__).parent
 SESSION_COOKIE, LOGIN_COOKIE = 'pf_session', 'pf_login_csrf'
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; "
        "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'")
-NAV = (('dashboard', 'Pulpit', 'home'), ('project', 'Projekt', 'folder'), ('my-tasks', 'Moje zadania', 'check'),
-       ('flow', 'Przepływ informacji', 'flow'), ('documents', 'Dokumentacja', 'file'), ('cards', 'Karty urządzeń', 'package'), ('assistant', 'Asystent projektu', 'spark'), ('reminders', 'Przypomnienia', 'clock'),
-       ('notifications', 'Powiadomienia', 'bell'), ('reports', 'Raporty', 'chart'), ('history', 'Historia', 'clock'))
+# Sprint 09: the project menu follows the categories of the day's work; a view fed by a specific source type is shown
+# only when the project has such a source (no empty screens). Secondary views stay one click away under "Więcej".
+NAV = (('dashboard', 'Mój pulpit', 'home', ()), ('my-tasks', 'Moje zadania', 'check', ()), ('documents', 'Dokumentacja', 'file', ()),
+       ('materials', 'Materiały', 'package', ()), ('cards', 'Urządzenia i I/O', 'grid', ('Equipment', 'IO List')),
+       ('tests', 'FAT/SAT', 'shield', ('Commissioning',)), ('changes', 'Zmiany', 'flow', ()))
+MORE_NAV = (('project', 'Harmonogram projektu', 'calendar'), ('notifications', 'Centrum informacji', 'bell'),
+            ('flow', 'Przepływ informacji', 'flow'), ('reports', 'Raporty', 'chart'), ('history', 'Historia zmian', 'clock'),
+            ('reminders', 'Przypomnienia', 'clock'), ('data-sources', 'Źródła danych', 'database'))
+ADMIN_NAV = (  # (group, ((href, label, icon, active key), ...))
+    ('Ludzie i dostęp', (('/admin/users', 'Użytkownicy', 'user', 'admin-users'), ('/admin/access-requests', 'Wnioski o dostęp', 'check', 'admin-access'),
+                         ('/admin/organization', 'Działy', 'grid', 'admin-org'))),
+    ('Projekty i dane', (('/admin/projects', 'Projekty', 'folder', 'admin-projects'), ('/admin/sources', 'Źródła danych', 'file', 'admin-sources'),
+                         ('/admin/templates', 'Szablony importu', 'copy', 'admin-templates'),
+                         ('/admin/source-locations', 'Lokalizacje źródeł', 'folder', 'admin-locations'))),
+    ('Automatyzacja', (('/admin/automation', 'Reguły automatyzacji', 'spark', 'admin-automation'),
+                       ('/admin/scheduler', 'Harmonogram zadań', 'calendar', 'admin-scheduler'))),
+    ('System', (('/admin/integrations', 'Integracje', 'grid', 'admin-integrations'), ('/admin/operations', 'Operacje i kopie', 'database', 'admin-operations'),
+                ('/admin/mail', 'Poczta — konfiguracja', 'mail', 'admin-mail'), ('/admin/ai', 'Dostawcy AI', 'settings', 'admin-ai'),
+                ('/admin', 'Diagnostyka', 'database', 'admin'), ('/admin/audit', 'Historia operacji', 'clock', 'admin-audit'))),
+)
+
+
+def project_nav(entry: dict | None) -> list[tuple[str, str, str]]:
+    """Menu of a project: views whose required source type is missing are left out."""
+    types = {s.get('type') for s in (entry or {}).get('extra_sources', [])}
+    return [(key, label, ico) for key, label, ico, needs in NAV if not needs or types & set(needs)]
+
+
 WEEKDAYS = ('poniedziałek', 'wtorek', 'środa', 'czwartek', 'piątek', 'sobota', 'niedziela')
 MONTHS = ('stycznia', 'lutego', 'marca', 'kwietnia', 'maja', 'czerwca', 'lipca', 'sierpnia', 'września',
           'października', 'listopada', 'grudnia')
@@ -84,7 +109,8 @@ def polish_date(moment: datetime) -> str:
 def create_app(cfg: WebConfig) -> FastAPI:
     app = FastAPI(title='ProjectFlow AI', docs_url=None, redoc_url=None, openapi_url=None)
     templates = Jinja2Templates(directory=str(HERE / 'templates'))
-    templates.env.globals.update(t=t, nav=NAV, tone=tone, dept_tone=dept_tone, initials=initials, column=column)
+    templates.env.globals.update(t=t, project_nav=project_nav, more_nav=MORE_NAV, admin_nav=ADMIN_NAV, tone=tone, dept_tone=dept_tone,
+                                 initials=initials, column=column)
     templates.env.filters['label'] = t
     templates.env.filters['local'] = lambda v: reports.local_text(v) if v else ''  # UTC text -> Europe/Warsaw
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=list(cfg.allowed_hosts))
@@ -142,7 +168,7 @@ def create_app(cfg: WebConfig) -> FastAPI:
         with view_gate, dbs() as (dconn, aconn):
             user = user_of(request, aconn)
             access = data.access_for(user, pid, cfg.root)
-            ctx = builder(dconn, access)
+            ctx = builder(dconn, access, aconn) if getattr(builder, 'control', False) else builder(dconn, access)
             if 'source' not in ctx:  # (setdefault would compute a second projection even when the builder gave one)
                 ctx['source'] = data.snapshot(dconn, access, cfg.clock())[0]
             return render(request, f'{active}.html', {'access': access, 'active': active, **ctx})
@@ -291,9 +317,10 @@ def create_app(cfg: WebConfig) -> FastAPI:
 
     @app.get('/p/{pid}/dashboard')
     def dashboard(request: Request, pid: str):
-        def build(d, a):
-            view = data.dashboard(d, cfg.root, a, cfg.clock())
+        def build(d, a, c):
+            view = data.dashboard(d, cfg.root, a, cfg.clock(), conn_ctl=c)  # Sprint 09: role panels on the same projection
             return {'view': view, 'source': view['source']}  # PF-008: no second projection for the source banner
+        build.control = True
         return project_page(request, pid, 'dashboard', build)
 
     def tasks_view(mine: bool, keep: dict | None = None):
@@ -322,8 +349,12 @@ def create_app(cfg: WebConfig) -> FastAPI:
         return project_page(request, pid, 'project', build)
 
     @app.get('/p/{pid}/my-tasks')
-    def my_tasks(request: Request, pid: str):
-        return project_page(request, pid, 'my-tasks', tasks_view(True))
+    def my_tasks(request: Request, pid: str, error: str = ''):
+        def build(d, a, c):  # Sprint 09: the schedule tasks of the department + additional tasks created in the app
+            from .workspace_views import extra_context
+            return {**tasks_view(True)(d, a), **extra_context(d, c, a), 'error': error[:200]}
+        build.control = True
+        return project_page(request, pid, 'my-tasks', build)
 
     def flow_data(d, a):
         src, state = data.snapshot(d, a, cfg.clock())
@@ -405,6 +436,8 @@ def create_app(cfg: WebConfig) -> FastAPI:
 
     from .admin import install as install_admin
     install_admin(app, cfg, dbs, user_of, render)
+    from .workspace_views import install as install_workspace
+    install_workspace(app, cfg, dbs, user_of, render, project_page)
     # one source of truth: migrate registry.json once into the control database, then serve the engine from it
     try:
         conn = auth.connect(cfg.auth_db)

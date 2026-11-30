@@ -351,7 +351,7 @@ def test_request_body_size_is_limited(workspace):  # A07
 
 def test_workspace_kpis_match_tasks_and_links_resolve(as_user, workspace):  # A09
     page = as_user('kierownik').get('/p/DEMO-C/dashboard').text
-    anchors = re.findall(r'class="card kpi" href="#([^"]+)"', page)
+    anchors = re.findall(r'class="ws-counter[^"]*" href="#([^"]+)"', page)  # Sprint 09: counters link to the role's panels
     assert anchors and all(f'id="{a}"' in page for a in anchors)
     conn = connect(workspace['data_db'])
     try:

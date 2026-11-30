@@ -110,7 +110,7 @@ def install(app, cfg, dbs, user_of, render) -> None:
     # --- A01: requests for privileged changes, approved by a second, independent administrator ---
 
     def requests_page(request: Request, aconn, **extra):
-        return page(request, 'admin_access_requests.html', {'active': 'admin-users', 'mode': control.duty_mode(aconn),
+        return page(request, 'admin_access_requests.html', {'active': 'admin-access', 'mode': control.duty_mode(aconn),
                                                             'pending': control.access_requests(aconn, 'PENDING'), **extra},
                     400 if extra.get('error') else 200)
 

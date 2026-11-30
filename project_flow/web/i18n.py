@@ -8,6 +8,7 @@ LABELS: dict[str, dict[str, str]] = {'pl': {
     'WAREHOUSE': 'Magazyn', 'ASSEMBLY': 'Montaż', 'COMMISSIONING': 'Rozruch', 'ADMIN': 'Administrator',
     # task status / readiness / handoff status
     'TODO': 'Do zrobienia', 'IN_PROGRESS': 'W realizacji', 'BLOCKED': 'Zablokowane', 'DONE': 'Zakończone',
+    'OPEN': 'Otwarte', 'CANCELLED': 'Anulowane',
     'READY': 'Gotowe', 'WAITING': 'Oczekuje', 'AT_RISK': 'Zagrożone', 'PENDING': 'Oczekuje na rezultat',
     'ACCEPTED': 'Potwierdzone', 'REJECTED': 'Odrzucone', 'DRAFT': 'Robocza', 'APPROVED': 'Zatwierdzona',
     'REQUESTED': 'Zgłoszone', 'ORDERED': 'Zamówione', 'DELIVERED': 'Dostarczone', 'SHORTAGE': 'Brak',
