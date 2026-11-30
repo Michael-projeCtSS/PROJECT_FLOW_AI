@@ -9,12 +9,12 @@ from email.parser import BytesParser
 from email.policy import HTTP
 from urllib.parse import quote
 
-from fastapi import Request
+from fastapi import Depends, Request
 from fastapi.responses import RedirectResponse
 
 from .. import acl, connect, control, maintenance, reports, source_io, store
 from ..core import MAX_FILE
-from . import auth, data
+from . import auth, data, forms
 
 STEPS = ('Projekt', 'Typ źródła', 'Plik', 'Arkusz', 'Wiersz nagłówków', 'Kolumny i identyfikator', 'Typy i pola wymagane',
          'Normalizacja statusów', 'Podgląd i walidacja', 'Zatwierdzenie importu')
@@ -159,11 +159,11 @@ def install(app, cfg, dbs, user_of, render, read_form, one, admin_of) -> None:
         return f'{src["name"]}: {outcome}' + (f' ({code})' if code else '')
 
     @app.post('/admin/sources/{sid}/verify-access')
-    async def admin_source_verify(request: Request, sid: str):
+    def admin_source_verify(request: Request, sid: str, body: bytes = Depends(forms.body_of)):
         """L06: verify access to the site, the library and the file of a SharePoint source (administrator, CSRF, audited)."""
         with dbs() as (dconn, aconn):
             actor = admin_of(request, aconn)
-            await read_form(request, actor)
+            forms.parse_form(body, actor)
             try:
                 result = source_io.verify_access(aconn, actor, sid, cfg.security_clock())
                 return source_page(request, dconn, aconn, sid, message=f"Weryfikacja dostępu: {result['label']}.")
@@ -171,20 +171,20 @@ def install(app, cfg, dbs, user_of, render, read_form, one, admin_of) -> None:
                 return source_page(request, dconn, aconn, sid, error=exc.message)
 
     @app.post('/admin/sources/{sid}/refresh')
-    async def admin_source_refresh(request: Request, sid: str):
+    def admin_source_refresh(request: Request, sid: str, body: bytes = Depends(forms.body_of)):
         with dbs() as (dconn, aconn):
             actor = admin_of(request, aconn)
-            await read_form(request, actor)
+            forms.parse_form(body, actor)
             try:
                 return source_page(request, dconn, aconn, sid, message=refresh(dconn, aconn, actor, connect.source(aconn, sid)))
             except connect.ConnectError as exc:
                 return source_page(request, dconn, aconn, sid, error=str(exc))
 
     @app.post('/admin/projects/{pid}/refresh')
-    async def admin_project_refresh(request: Request, pid: str):
+    def admin_project_refresh(request: Request, pid: str, body: bytes = Depends(forms.body_of)):
         with dbs() as (dconn, aconn):
             actor = admin_of(request, aconn)
-            await read_form(request, actor)
+            forms.parse_form(body, actor)
             results = []
             for src in project_of(aconn, pid)['sources']:
                 if src['active'] and (src['is_primary'] or (src['monitored'] and src['config'])):
@@ -237,10 +237,10 @@ def install(app, cfg, dbs, user_of, render, read_form, one, admin_of) -> None:
             return locations_page(request, aconn, message='Zapisano konfigurację Microsoft Graph.')
 
     @app.post('/admin/source-locations/graph/test')
-    async def admin_graph_test(request: Request):
+    def admin_graph_test(request: Request, body: bytes = Depends(forms.body_of)):
         with dbs() as (_, aconn):
             actor = admin_of(request, aconn)
-            await read_form(request, actor)
+            forms.parse_form(body, actor)
             state = source_io.test_graph(aconn, actor, cfg.security_clock())
             return locations_page(request, aconn, message=f"Test połączenia: {state['state']}.")
 
@@ -298,12 +298,11 @@ def install(app, cfg, dbs, user_of, render, read_form, one, admin_of) -> None:
                                                           'header_row': src['config'].get('header_row', 1)}})
 
     @app.post('/admin/sources/{sid}/import/upload')
-    async def import_upload(request: Request, sid: str):
+    def import_upload(request: Request, sid: str, body: bytes = Depends(forms.body_of)):
         with dbs() as (_, aconn):
             actor = admin_of(request, aconn)
             src = editable(aconn, sid)
             control.require_source_operator(aconn, actor, src['project_id'])  # PF-002, before reading the file
-            body = await request.body()
             try:
                 if len(body) > cfg.max_upload:
                     raise connect.ConnectError('Plik jest większy niż dopuszczalne 5 MB.')
@@ -318,10 +317,10 @@ def install(app, cfg, dbs, user_of, render, read_form, one, admin_of) -> None:
                 return wizard(request, aconn, src, 3, {}, error=str(exc))
 
     @app.post('/admin/sources/{sid}/import')
-    async def import_step(request: Request, sid: str):
+    def import_step(request: Request, sid: str, body: bytes = Depends(forms.body_of)):
         with dbs() as (dconn, aconn):
             actor = admin_of(request, aconn)
-            form = await read_form(request, actor)
+            form = forms.parse_form(body, actor)
             src = editable(aconn, sid)
             control.require_source_operator(aconn, actor, src['project_id'])  # PF-002: every step, also refresh/resume
             step = int(one(form, 'step', '3')) if one(form, 'step', '3').isdigit() else 3

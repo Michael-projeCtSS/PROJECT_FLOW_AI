@@ -3,13 +3,13 @@ from __future__ import annotations
 
 from urllib.parse import quote
 
-from fastapi import Request
+from fastapi import Depends, Request
 from fastapi.responses import RedirectResponse
 
 from .. import approvals, control, copilot
 from ..ai import contract as ai_contract
 from ..ai import service as ai_service
-from . import data
+from . import data, forms
 
 REMINDER_LABELS = {'TASK_DUE_SOON': 'Zbliża się termin', 'TASK_OVERDUE': 'Po terminie', 'TASK_ESCALATION': 'Eskalacja: zadanie po terminie',
                    'HANDOFF_WAITING': 'Przekazanie po terminie', 'HANDOFF_ESCALATION': 'Eskalacja: przekazanie',
@@ -36,10 +36,10 @@ def install(app, cfg, dbs, user_of, render, read_form, one, admin_of) -> None:
                 'sources': ctx.sources, 'error': error[:200], 'source': data.snapshot(dconn, access, cfg.clock())[0]})
 
     @app.post('/p/{pid}/assistant')
-    async def assistant_ask(request: Request, pid: str):
+    def assistant_ask(request: Request, pid: str, body: bytes = Depends(forms.body_of)):
         with dbs() as (dconn, aconn):
             user, _ = project_user(request, aconn, pid)
-            form = await read_form(request, user)
+            form = forms.parse_form(body, user)
             question = one(form, 'question').strip()
             if question:
                 copilot.ask(aconn, dconn, user, pid, question, cfg.clock())
@@ -126,11 +126,11 @@ def install(app, cfg, dbs, user_of, render, read_form, one, admin_of) -> None:
         return RedirectResponse('/admin/ai?saved=1', status_code=303)
 
     @app.post('/admin/ai/test')
-    async def ai_settings_test(request: Request):
+    def ai_settings_test(request: Request, body: bytes = Depends(forms.body_of)):
         """Deliberate connection test (administrator, CSRF, audited): key + model lookup, no tokens generated."""
         with dbs() as (_, aconn):
             actor = admin_of(request, aconn)
-            await read_form(request, actor)
+            forms.parse_form(body, actor)
             try:
                 ai_service.test_connection(aconn, actor, cfg.security_clock())
             except ai_contract.AIError as exc:

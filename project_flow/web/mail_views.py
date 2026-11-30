@@ -3,11 +3,11 @@ from __future__ import annotations
 
 from urllib.parse import quote
 
-from fastapi import Request
+from fastapi import Depends, Request
 from fastapi.responses import RedirectResponse
 
 from .. import approvals, control, mailcenter, source_io
-from . import data
+from . import data, forms
 
 
 def install(app, cfg, dbs, user_of, render, read_form, one) -> None:
@@ -78,10 +78,10 @@ def install(app, cfg, dbs, user_of, render, read_form, one) -> None:
                 return page(request, aconn, user, key[:60], error=str(exc))
 
     @app.post('/mail-center/{key}/summarize')
-    async def mail_summarize(request: Request, key: str):
+    def mail_summarize(request: Request, key: str, body: bytes = Depends(forms.body_of)):
         with dbs() as (_, aconn):
             user = user_of(request, aconn)
-            await read_form(request, user)
+            forms.parse_form(body, user)
             try:
                 result = mailcenter.summarize(aconn, user, key[:60], cfg.clock())
                 return page(request, aconn, user, key[:60], message=result['label'])
@@ -107,11 +107,11 @@ def install(app, cfg, dbs, user_of, render, read_form, one) -> None:
         return RedirectResponse('/admin/mail?message=' + quote('Zapisano ustawienia poczty.'), status_code=303)
 
     @app.post('/admin/mail/sync')
-    async def admin_mail_sync(request: Request):
+    def admin_mail_sync(request: Request, body: bytes = Depends(forms.body_of)):
         """Deliberate read-only sync now (administrator, CSRF, audited) — never sends anything."""
         with dbs() as (_, aconn):
             user = admin(request, aconn)
-            await read_form(request, user)
+            forms.parse_form(body, user)
             try:
                 r = mailcenter.sync(aconn, cfg.clock())
             except mailcenter.MailError as exc:

@@ -10,6 +10,7 @@ import json
 import platform
 import secrets
 import sqlite3
+import threading
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -130,13 +131,20 @@ def create_app(cfg: WebConfig) -> FastAPI:
                 'path': request.url.path, 'access': None, 'source': None, 'active': ''}
         return templates.TemplateResponse(request, name, {**base, **ctx}, status_code=status)
 
+    view_gate = threading.Lock()  # PF-008: see project_page
+
     def project_page(request: Request, pid: str, active: str, builder: Callable[..., dict]) -> HTMLResponse:
-        with dbs() as (dconn, aconn):
+        # PF-008: one project view is computed at a time. The projection is CPU-bound Python and sqlite3 releases the GIL
+        # for every row, so parallel builds in the thread pool convoy on the GIL (4 parallel dashboards took ~3.5x the
+        # time of 4 sequential ones); serialised, each waits at most for the builds ahead of it. Network/file-bound
+        # handlers (imports, Graph, AI, backups) never take this lock.
+        with view_gate, dbs() as (dconn, aconn):
             user = user_of(request, aconn)
             access = data.access_for(user, pid, cfg.root)
             ctx = builder(dconn, access)
-            ctx.setdefault('source', data.snapshot(dconn, access, cfg.clock())[0])
-        return render(request, f'{active}.html', {'access': access, 'active': active, **ctx})
+            if 'source' not in ctx:  # (setdefault would compute a second projection even when the builder gave one)
+                ctx['source'] = data.snapshot(dconn, access, cfg.clock())[0]
+            return render(request, f'{active}.html', {'access': access, 'active': active, **ctx})
 
     # --- errors ---
 
@@ -277,11 +285,16 @@ def create_app(cfg: WebConfig) -> FastAPI:
 
     @app.get('/p/{pid}/dashboard')
     def dashboard(request: Request, pid: str):
-        return project_page(request, pid, 'dashboard', lambda d, a: {'view': data.dashboard(d, cfg.root, a, cfg.clock())})
+        def build(d, a):
+            view = data.dashboard(d, cfg.root, a, cfg.clock())
+            return {'view': view, 'source': view['source']}  # PF-008: no second projection for the source banner
+        return project_page(request, pid, 'dashboard', build)
 
-    def tasks_view(mine: bool):
+    def tasks_view(mine: bool, keep: dict | None = None):
         def build(d, a):
             src, state = data.snapshot(d, a, cfg.clock())
+            if keep is not None:  # PF-008: the project page reuses this projection for its event list
+                keep['state'] = state
             if state is None:
                 return {'source': src, 'rows': None}
             ids = data.visible_tasks(state, a)
@@ -296,8 +309,9 @@ def create_app(cfg: WebConfig) -> FastAPI:
     @app.get('/p/{pid}/project')
     def project_detail(request: Request, pid: str):
         def build(d, a):
-            ctx = tasks_view(False)(d, a)
-            ctx['events'] = data.recent_events(d, data.snapshot(d, a, cfg.clock())[1], a, cfg.clock(), 10)
+            kept: dict = {}
+            ctx = tasks_view(False, kept)(d, a)
+            ctx['events'] = data.recent_events(d, kept['state'], a, cfg.clock(), 10)
             return ctx
         return project_page(request, pid, 'project', build)
 

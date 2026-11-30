@@ -75,10 +75,18 @@ def of(state: dict, kind: str) -> dict[str, dict]:
     return {k: f for (kd, k), f in state.items() if kd == kind}
 
 
+def projection(conn: sqlite3.Connection, access: Access, now: datetime) -> dict:
+    return connect.project_state(conn, access.entry, reports.utc_text(now))
+
+
+def source_of(ps: dict) -> dict:
+    return {**ps['primary'], 'extra': ps['sources'], 'conflicts': ps['conflicts'], 'completeness': ps['status']}
+
+
 def snapshot(conn: sqlite3.Connection, access: Access, now: datetime) -> tuple[dict, dict | None]:
     """The authoritative consolidated project model (C04): primary workbook + usable additional sources."""
-    ps = connect.project_state(conn, access.entry, reports.utc_text(now))
-    return {**ps['primary'], 'extra': ps['sources'], 'conflicts': ps['conflicts'], 'completeness': ps['status']}, ps['state']
+    ps = projection(conn, access, now)
+    return source_of(ps), ps['state']
 
 
 def visible_tasks(state: dict, access: Access) -> set[str]:
@@ -139,13 +147,14 @@ def recent_events(conn: sqlite3.Connection, state: dict | None, access: Access, 
 
 
 def dashboard(conn: sqlite3.Connection, root: Path, access: Access, now: datetime) -> dict:
-    src, state = snapshot(conn, access, now)
+    ps = projection(conn, access, now)  # PF-008: computed once for the whole page (report included)
+    src, state = source_of(ps), ps['state']
     today = reports.warsaw(now).date()
     view: dict[str, Any] = {'source': src, 'available': state is not None, 'today': today}
     if state is None:
         return view
     rtype = 'daily' if access.is_pm else 'department'
-    report = reports.build(conn, root, access.project_id, rtype, now, role=None if access.is_pm else access.role)
+    report = reports.build(conn, root, access.project_id, rtype, now, role=None if access.is_pm else access.role, projection=ps)
     s = report['sections']
     if access.is_pm:
         kpis = [('Po terminie', len(s['overdue']), 'danger' if s['overdue'] else 'ok', 'overdue'),

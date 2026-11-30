@@ -18,9 +18,12 @@ from .workflow import derive
 
 
 def source_status(conn: sqlite3.Connection, project_id: str, source_id: str, today: date, max_age: int, moment: str) -> dict:
+    # PF-008: the latest check and the latest successful one only (not the whole check history of the source)
     rows = conn.execute('SELECT outcome, as_of, checked_at, error_code FROM source_checks WHERE project_id = ? '
-                        'AND source_id = ? AND checked_at <= ? ORDER BY id DESC', (project_id, source_id, moment)).fetchall()
-    last_ok = next((r for r in rows if r[0] != 'FAILED'), None)
+                        'AND source_id = ? AND checked_at <= ? ORDER BY id DESC LIMIT 1', (project_id, source_id, moment)).fetchall()
+    last_ok = rows[0] if rows and rows[0][0] != 'FAILED' else conn.execute(
+        "SELECT outcome, as_of, checked_at, error_code FROM source_checks WHERE project_id = ? AND source_id = ? AND checked_at <= ? "
+        "AND outcome <> 'FAILED' ORDER BY id DESC LIMIT 1", (project_id, source_id, moment)).fetchone()
     out = {'source_id': source_id, 'status': 'AVAILABLE', 'error_code': None,
            'last_checked_utc': rows[0][2] if rows else None, 'last_valid_as_of': last_ok[1] if last_ok else None}
     if not rows:

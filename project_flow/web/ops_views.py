@@ -4,11 +4,11 @@ from __future__ import annotations
 import secrets
 from urllib.parse import parse_qs, quote
 
-from fastapi import Request
+from fastapi import Depends, Request
 from fastapi.responses import RedirectResponse
 
 from .. import ops
-from . import data
+from . import data, forms
 
 SETUP_ATTEMPTS = 5
 
@@ -72,13 +72,13 @@ def install(app, cfg, dbs, user_of, render, read_form, one, admin_of) -> None:
         return ops_page(request, message, error)
 
     @app.post('/admin/operations/backup')
-    async def admin_backup(request: Request):
+    def admin_backup(request: Request, body: bytes = Depends(forms.body_of)):
         """Deliberate consistent backup (administrator, CSRF, audited). Restore is a CLI step with the application stopped."""
         if not cfg.home:
             raise data.Forbidden('backup')  # the demo session has nothing worth keeping
         with dbs() as (_, aconn):
             actor = admin_of(request, aconn)
-            await read_form(request, actor)
+            forms.parse_form(body, actor)
         try:
             path = ops.backup(ops.Layout(cfg.home), 'MANUAL')
         except (ops.OpsError, OSError) as exc:

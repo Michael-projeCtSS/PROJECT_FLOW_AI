@@ -1,11 +1,11 @@
 """Scheduler admin views ("Harmonogram automatyzacji"): jobs, queue, runs, stop/resume, run now. Admin, CSRF, audit."""
 from __future__ import annotations
 
-from fastapi import Request
+from fastapi import Depends, Request
 from fastapi.responses import RedirectResponse
 
 from .. import control, scheduler
-from . import data
+from . import data, forms
 
 
 def install(app, cfg, dbs, user_of, render, read_form, one, admin_of) -> None:
@@ -46,10 +46,10 @@ def install(app, cfg, dbs, user_of, render, read_form, one, admin_of) -> None:
         return RedirectResponse('/admin/scheduler?done=toggle', status_code=303)
 
     @app.post('/admin/scheduler/jobs/{job_id}/run')
-    async def scheduler_run(request: Request, job_id: int):
+    def scheduler_run(request: Request, job_id: int, body: bytes = Depends(forms.body_of)):
         with dbs() as (dconn, aconn):
             actor = admin_of(request, aconn)
-            await read_form(request, actor)
+            forms.parse_form(body, actor)
             try:
                 outcome = scheduler.run_job(aconn, dconn, cfg.root, job_id, 'MANUAL', now_real=cfg.security_clock(), now_business=cfg.clock(),
                                             owner='web', actor=actor)
@@ -58,10 +58,10 @@ def install(app, cfg, dbs, user_of, render, read_form, one, admin_of) -> None:
         return RedirectResponse(f'/admin/scheduler?done=run-{outcome}', status_code=303)
 
     @app.post('/admin/scheduler/tick')
-    async def scheduler_tick(request: Request):
+    def scheduler_tick(request: Request, body: bytes = Depends(forms.body_of)):
         with dbs() as (dconn, aconn):
             actor = admin_of(request, aconn)
-            await read_form(request, actor)
+            forms.parse_form(body, actor)
             report = scheduler.tick(aconn, dconn, cfg.root, now_real=cfg.security_clock(), now_business=cfg.clock(), owner='web')
             control.audit(aconn, actor, 'SCHEDULER_TICK', new={'killed': report['killed'], 'ran': report['ran'], 'recovered': report['recovered']})
         return RedirectResponse('/admin/scheduler?done=tick', status_code=303)
