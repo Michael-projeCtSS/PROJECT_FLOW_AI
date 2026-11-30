@@ -118,7 +118,15 @@ def _stamp(moment: datetime) -> str:
 def _atomic_write(path: Path, text: str) -> None:
     tmp = path.with_name(path.name + f'.{secrets.token_hex(4)}.tmp')
     tmp.write_text(text, encoding='utf-8')
-    os.replace(tmp, path)
+    for attempt in range(40):  # A05: on Windows the target cannot be replaced while a backup is reading it — wait
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            if attempt == 39:
+                tmp.unlink(missing_ok=True)
+                raise
+            time.sleep(0.05)
 
 
 def expected_versions() -> dict:

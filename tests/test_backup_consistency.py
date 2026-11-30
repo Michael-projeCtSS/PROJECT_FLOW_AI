@@ -109,13 +109,16 @@ def test_backup_while_the_configuration_changes_holds_one_complete_version(home)
     seed(home)
     base = json.loads(home.config.read_text(encoding='utf-8'))
     versions = [json.dumps({**base, 'backup_keep': k}, indent=2) for k in (7, 9)]
-    stop = threading.Event()
+    stop, errors = threading.Event(), []
 
     def rewrite_config():
         i = 0
-        while not stop.is_set():
-            ops._atomic_write(home.config, versions[i % 2])
-            i += 1
+        try:
+            while not stop.is_set():
+                ops._atomic_write(home.config, versions[i % 2])
+                i += 1
+        except Exception as exc:  # noqa: BLE001 - a config save must not fail because a backup reads the file
+            errors.append(exc)
     writer = threading.Thread(target=rewrite_config)
     writer.start()
     try:
@@ -123,6 +126,7 @@ def test_backup_while_the_configuration_changes_holds_one_complete_version(home)
     finally:
         stop.set()
         writer.join(10)
+    assert not errors, errors
     for archive in archives:
         with zipfile.ZipFile(archive) as z:
             stored = z.read('config.json').decode('utf-8').replace('\r\n', '\n')  # the platform's line endings
