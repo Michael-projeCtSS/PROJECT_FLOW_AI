@@ -84,13 +84,13 @@ Jeśli Git wymaga konfiguracji tożsamości, skonfiguruj ją lokalnie lub pomiń
 ## Praca na podstawowym Claude Pro
 Jedna sesja = jeden etap, nie wczytuj wszystkich dokumentów naraz. Po zaakceptowaniu zmian zrób commit. Po dużym etapie `/clear`, a stan zachowuj w STATUS.md; podczas pracy `/compact` z naciskiem na testy, decyzje i niezakończone zadanie. Użyj standardowego modelu/effort; droższe modele tylko do trudnych decyzji. Nie uruchamiaj wielu agentów równolegle na ograniczonym limicie. Nie kopiuj prawdziwych danych firmy do czatu bez zgody IT.
 
-## Co jest gotowe
-- Syntetyczne pliki XLSX dwóch projektów i przykładowe wiadomości JSON.
-- Ścisła identyfikacja projektu po kodzie w temacie i dozwolonym adresie, walidacja danych, kontrola świeżości, szkice PL/EN wyłącznie z publicznych pól, audyt źródeł. Tryb offline bez wysyłki.
-- Testy regresji, specyfikacje, zadania, instrukcje i źródła techniczne.
+## Co jest gotowe (v0.1.0-alpha.2)
+- Silnik XLSX tylko do odczytu, snapshoty z chronologią odczytów, diff, routing, przekazania, gotowość, raporty (P00–P03).
+- Aplikacja WWW z pulpitami ról i ACL na rekordach i polach, Control (konta, projekty, operator danych), Connect (wiele źródeł, kreator importu, karty urządzeń), zatwierdzenia, Automate, harmonogram, asystent (lokalny lub z dostawcą AI po zgodzie), Centrum korespondencji tylko do odczytu, Operations (LOCAL, kopie weryfikowane, odtwarzanie, blokada katalogu), Integration Center.
+- Scenariusze DEMO, DEMO-D, DEMO-E i UAT; usunięte znaleziska audytu: [AUDIT_REMEDIATION.md](AUDIT_REMEDIATION.md).
 
 ## Czego jeszcze nie ma
-Detekcja zmian między snapshotami (P02), panel, harmonogram, rzeczywista AI, poczta/SharePoint, akceptacje użytkowników i wysyłka. Wszystkie są osobnymi zadaniami. Nie ma dostępu do firmowych danych, ani potwierdzenia, że firma używa Microsoft 365. Nie instaluj n8n/React/Docker/PostgreSQL dopóki nie wynika to z potrzeb. Integracje można wymienić bez zmiany logiki domenowej.
+Wysyłki poczty (świadomie), zweryfikowanych integracji live (tenant Microsoft 365, SharePoint, skrzynka, SMB, płatne AI — po zgodzie IT) i pilotażu na danych firmowych. Otwarte decyzje PO/IT: [HANDOVER.md](HANDOVER.md).
 
 ## Dokumentacja
 - `docs/PRODUCT.md` — cel, role, wymagania i KPI.
@@ -102,3 +102,5 @@ Detekcja zmian między snapshotami (P02), panel, harmonogram, rzeczywista AI, po
 - `docs/ACCEPTANCE.md` — testy i bramy wdrożenia.
 - `docs/SOURCES.md` — oficjalne źródła i decyzje.
 - `TASKS.md`, `STATUS.md` — kolejka i punkt wznowienia pracy.
+- `HANDOVER.md`, `RELEASE_NOTES.md`, `RELEASE_MANIFEST.md`, `AUDIT_REMEDIATION.md` — kandydat v0.1.0-alpha.2.
+- `docs/INSTALL.md`, `docs/IT_REQUIREMENTS.md`, `docs/LICENSES.md`, `docs/PILOT_PLAN.md`, `docs/PRE_DEPLOYMENT_CHECKLIST.md`, `docs/BACKUP_RESTORE_ROLLBACK.md`, `docs/ACL.md`, `docs/PERFORMANCE.md`.

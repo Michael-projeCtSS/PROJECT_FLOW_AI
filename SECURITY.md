@@ -45,3 +45,10 @@ Dzierżawa z odnawianiem i tokenem fencingu (nieaktualny worker nie nadpisze sta
 
 ## Zgłaszanie problemów
 Problemy bezpieczeństwa zgłaszaj Product Ownerowi (Michał Gomółka) poza publicznymi kanałami; nie dołączaj danych firmowych ani sekretów.
+
+## Usunięcie znalezisk audytu (2026-11-30, v0.1.0-alpha.2)
+- **Widoczność pól (PF-001/PF-006):** projekcja ACL usuwa powiązania z niewidocznymi zadaniami. Pochodne (ryzyka, odpowiedzi asystenta) liczone są na projekcji. Karty urządzeń pokazują rekordy innych działów tylko w polach współdzielonych przez relację ([docs/ACL.md](docs/ACL.md)).
+- **Administrator a treść (PF-002):** treść arkuszy i zatwierdzenie importu ma tylko operator danych wyznaczony przez innego administratora. Samonadanie dostępu jest blokowane i audytowane.
+- **Nadawca poczty (PF-003):** oceniany jest wyłącznie wynik zaufanego serwera odbiorczego (`authserv-id`). Bez konfiguracji IT wiadomość jest „niezweryfikowana”.
+- **Integralność (PF-004/PF-005/PF-007/PF-012):** odczyty źródeł zapisywane w kolejności obserwacji; kopie publikowane po weryfikacji; odtwarzanie strumieniowe, z limitami, pod wyłączną blokadą katalogu.
+- Szczegóły, testy i ryzyka rezydualne: [AUDIT_REMEDIATION.md](AUDIT_REMEDIATION.md).
