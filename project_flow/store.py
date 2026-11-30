@@ -523,7 +523,7 @@ def ingest_project(conn: sqlite3.Connection, root: Path, project_id: str, as_of:
         raise
     except Exception as exc:
         raise StoreError('STORE_WRITE_FAILED') from exc
-    return _ingest_result(project_id, project['workbook'], info, error)
+    return _ingest_result(project_id, project['workbook'], info, error, observation)
 
 
 def handle_message(conn: sqlite3.Connection, root: Path, mail: Any, as_of: date, now: datetime,
@@ -585,10 +585,10 @@ def _read(root: Path, project: dict, as_of: date, raw: bytes | None = None) -> t
         return None, 'INPUT_OR_SOURCE_ERROR'
 
 
-def _ingest_result(project_id: str, source_id: str | None, info: dict, error: str | None) -> dict:
+def _ingest_result(project_id: str, source_id: str | None, info: dict, error: str | None, observation: int | None = None) -> dict:
     return {'project_id': project_id, 'source_id': source_id, 'outcome': info['outcome'],
             'snapshot_id': info['snapshot_id'], 'activated': info['activated'], 'recovered': info['recovered'],
-            'error_code': error}
+            'error_code': error, 'observation': observation}
 
 
 def _config_failure(conn, project_id: str, code: str, as_of: date, stamp: str, deactivate: bool) -> dict:

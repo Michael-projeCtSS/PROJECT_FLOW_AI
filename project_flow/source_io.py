@@ -340,10 +340,15 @@ def access(conn_ctl, src: dict) -> dict:
     return {'level': row[0], 'label': ACCESS_LEVELS[row[0]], 'failed_at': row[1], 'code': row[2], 'checked_at': row[3]}
 
 
-def _set_access(conn_ctl, src: dict, level: str, failed_at: str = '', code: str = '') -> None:
-    conn_ctl.execute('INSERT INTO source_access VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (source_id) DO UPDATE SET level = excluded.level, '
-                     'failed_at = excluded.failed_at, code = excluded.code, checked_at = excluded.checked_at, location_hash = excluded.location_hash',
-                     (src['source_id'], level, failed_at, code, store.utc_stamp(real_clock()), _location_hash(src)))
+def _set_access(conn_ctl, src: dict, level: str, failed_at: str = '', code: str = '', observation: int | None = None) -> None:
+    """A02: like the source status, an access level from an older observation never overwrites a newer one; an
+    administrator's manual verification (no observation) applies at the current observation."""
+    obs = observation if observation is not None else _current_observation(conn_ctl, 'source_access', src['source_id'])
+    conn_ctl.execute('INSERT INTO source_access (source_id, level, failed_at, code, checked_at, location_hash, observation) VALUES (?, ?, ?, ?, ?, ?, ?) '
+                     'ON CONFLICT (source_id) DO UPDATE SET level = excluded.level, failed_at = excluded.failed_at, code = excluded.code, '
+                     'checked_at = excluded.checked_at, location_hash = excluded.location_hash, observation = excluded.observation '
+                     'WHERE excluded.observation >= source_access.observation',
+                     (src['source_id'], level, failed_at, code, store.utc_stamp(real_clock()), _location_hash(src), obs))
 
 
 def verify_access(conn_ctl, actor: dict, source_id: str, now: datetime, environ=None, reader=None) -> dict:
@@ -445,19 +450,31 @@ def status(conn_ctl, source_id: str) -> dict | None:
     return dict(zip(STATUS_KEYS, row)) if row else None
 
 
+def _current_observation(conn_ctl, table: str, source_id: str) -> int:
+    row = conn_ctl.execute(f'SELECT observation FROM {table} WHERE source_id = ?', (source_id,)).fetchone()
+    return row[0] if row else 0
+
+
 def _set_status(conn_ctl, source_id: str, outcome: str, code: str = '', detail: str = '', fetched: Fetched | None = None,
-                deferred_since: str = '', deferrals: int = 0, next_retry_at: str = '') -> None:
+                deferred_since: str = '', deferrals: int = 0, next_retry_at: str = '', observation: int | None = None) -> None:
+    """A02: one statement, applied only when `observation` (reserved before the read, store.begin_observation) is not older
+    than the stored one — a late attempt (DEFERRED, FAILED, OK) never overwrites a newer status. The last successful
+    read time and the file metadata are carried over inside the statement (no read-modify-write race)."""
     stamp = store.utc_stamp(real_clock())
-    prev = status(conn_ctl, source_id) or {}
     ok = outcome in ('OK', 'UNCHANGED')
+    obs = observation if observation is not None else _current_observation(conn_ctl, 'source_status', source_id)
     conn_ctl.execute('INSERT INTO source_status (source_id, attempted_at, succeeded_at, outcome, code, detail, sha, version, size, deferred_since, '
-                     'deferrals, next_retry_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (source_id) DO UPDATE SET '
-                     'attempted_at = excluded.attempted_at, succeeded_at = excluded.succeeded_at, outcome = excluded.outcome, code = excluded.code, '
-                     'detail = excluded.detail, sha = excluded.sha, version = excluded.version, size = excluded.size, '
-                     'deferred_since = excluded.deferred_since, deferrals = excluded.deferrals, next_retry_at = excluded.next_retry_at',
-                     (source_id, stamp, stamp if ok else prev.get('succeeded_at', ''), outcome, code, detail[:300],
-                      fetched.sha if fetched else prev.get('sha', ''), fetched.version if fetched else prev.get('version', ''),
-                      fetched.size if fetched else prev.get('size', 0), deferred_since, deferrals, next_retry_at))
+                     'deferrals, next_retry_at, observation) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (source_id) DO UPDATE SET '
+                     'attempted_at = excluded.attempted_at, '
+                     "succeeded_at = CASE WHEN excluded.outcome IN ('OK', 'UNCHANGED') THEN excluded.attempted_at ELSE source_status.succeeded_at END, "
+                     'outcome = excluded.outcome, code = excluded.code, detail = excluded.detail, '
+                     "sha = CASE WHEN excluded.sha <> '' THEN excluded.sha ELSE source_status.sha END, "
+                     "version = CASE WHEN excluded.sha <> '' THEN excluded.version ELSE source_status.version END, "
+                     "size = CASE WHEN excluded.sha <> '' THEN excluded.size ELSE source_status.size END, "
+                     'deferred_since = excluded.deferred_since, deferrals = excluded.deferrals, next_retry_at = excluded.next_retry_at, '
+                     'observation = excluded.observation WHERE excluded.observation >= source_status.observation',
+                     (source_id, stamp, stamp if ok else '', outcome, code, detail[:300], fetched.sha if fetched else '',
+                      fetched.version if fetched else '', fetched.size if fetched else 0, deferred_since, deferrals, next_retry_at, obs))
 
 
 def _when(stamp: str) -> datetime:
@@ -487,13 +504,13 @@ def _defer_or_fail(conn_ctl, conn_data, src: dict, exc: SourceError, as_of, now:
         retry_at = clock + timedelta(seconds=wait)
         if count < MAX_DEFERRALS and clock - _when(since) < MAX_DEFER_TIME and retry_at - _when(since) <= MAX_DEFER_TIME:
             _set_status(conn_ctl, sid, 'DEFERRED', exc.code, exc.message, deferred_since=since, deferrals=count,
-                        next_retry_at=store.utc_stamp(retry_at) if wait else '')
+                        next_retry_at=store.utc_stamp(retry_at) if wait else '', observation=observation)
             return {'outcome': 'DEFERRED', 'error_code': exc.code, 'detail': exc.message}
     if not store.record_source_failure(conn_data, src['project_id'], identity, exc.code, as_of, now, workflow, observation):
         return {'outcome': 'SUPERSEDED', 'error_code': None, 'detail': ''}  # PF-004: a newer read already decided
-    _set_status(conn_ctl, sid, 'FAILED', exc.code, exc.message)
+    _set_status(conn_ctl, sid, 'FAILED', exc.code, exc.message, observation=observation)
     if exc.code == 'ACCESS_DENIED' and src.get('location_kind') == 'SHAREPOINT':
-        _set_access(conn_ctl, src, 'DENIED', 'SOURCE', exc.code)
+        _set_access(conn_ctl, src, 'DENIED', 'SOURCE', exc.code, observation=observation)
     return {'outcome': 'FAILED', 'error_code': exc.code, 'detail': exc.message}
 
 
@@ -513,11 +530,13 @@ def refresh(conn_ctl, conn_data, root: Path, src: dict, as_of, now: datetime, wo
     if result['outcome'] == 'SUPERSEDED':
         return {**result, 'detail': ''}  # the newer read already set the status
     if result['outcome'] == 'FAILED':
-        _set_status(conn_ctl, src['source_id'], 'FAILED', result.get('error_code', ''), CODES.get(result.get('error_code', ''), ''), fetched)
+        _set_status(conn_ctl, src['source_id'], 'FAILED', result.get('error_code', ''), CODES.get(result.get('error_code', ''), ''), fetched,
+                    observation=observation)
         return result
-    _set_status(conn_ctl, src['source_id'], 'UNCHANGED' if result['outcome'] == 'UNCHANGED' else 'OK', '', fetched.note, fetched)
+    _set_status(conn_ctl, src['source_id'], 'UNCHANGED' if result['outcome'] == 'UNCHANGED' else 'OK', '', fetched.note, fetched,
+                observation=observation)
     if src.get('location_kind') == 'SHAREPOINT':
-        _set_access(conn_ctl, src, 'SOURCE')  # a complete successful read proves access to this file
+        _set_access(conn_ctl, src, 'SOURCE', observation=observation)  # a complete successful read proves access to this file
     return {**result, 'detail': fetched.note}
 
 
@@ -540,14 +559,16 @@ def refresh_primary(conn_ctl, conn_data, root: Path, src: dict, as_of, now: date
         if result['outcome'] == 'SUPERSEDED':
             return result
         if result['outcome'] != 'FAILED':
-            _set_status(conn_ctl, src['source_id'], 'UNCHANGED' if result['outcome'] == 'UNCHANGED' else 'OK', '', fetched.note, fetched)
+            _set_status(conn_ctl, src['source_id'], 'UNCHANGED' if result['outcome'] == 'UNCHANGED' else 'OK', '', fetched.note, fetched,
+                        observation=observation)
             if src.get('location_kind') == 'SHAREPOINT':
-                _set_access(conn_ctl, src, 'SOURCE')
+                _set_access(conn_ctl, src, 'SOURCE', observation=observation)
             return result
     if result['outcome'] == 'FAILED':
-        _set_status(conn_ctl, src['source_id'], 'FAILED', result.get('error_code') or '', result.get('error_code') or '')
+        _set_status(conn_ctl, src['source_id'], 'FAILED', result.get('error_code') or '', result.get('error_code') or '',
+                    observation=result.get('observation'))
     elif result['outcome'] == 'SUPERSEDED':
         pass
     elif src.get('location_kind', 'LOCAL') == 'LOCAL':
-        _set_status(conn_ctl, src['source_id'], 'UNCHANGED' if result['outcome'] == 'UNCHANGED' else 'OK')
+        _set_status(conn_ctl, src['source_id'], 'UNCHANGED' if result['outcome'] == 'UNCHANGED' else 'OK', observation=result.get('observation'))
     return result

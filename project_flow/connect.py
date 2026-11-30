@@ -504,8 +504,8 @@ def ingest(conn_data, root: Path, source: dict, as_of: date, now: datetime, work
         code = 'IMPORT_REJECTED'
     if code:
         if not record_source_failure(conn_data, source['project_id'], source['source_id'], code, as_of, now, workflow, observation):
-            return {'outcome': 'SUPERSEDED', 'error_code': None}
-        return {'outcome': 'FAILED', 'error_code': code}
+            return {'outcome': 'SUPERSEDED', 'error_code': None, 'observation': observation}
+        return {'outcome': 'FAILED', 'error_code': code, 'observation': observation}
     sha, mh = file_sha(raw), mapping_hash(cfg)
     snapshot = Snapshot(source['project_id'], source['source_id'], snapshot_identity(sha, mh, source.get('owner') or '', source['type']),
                         (), tuple(entities), sha, source['mapping_version'], mh)
@@ -513,7 +513,7 @@ def ingest(conn_data, root: Path, source: dict, as_of: date, now: datetime, work
                            observation=observation)
     if result['outcome'] != 'SUPERSEDED':
         detect_consolidated(conn_data, entry, now)
-    return result
+    return {**result, 'observation': observation}
 
 
 def _freshness(entry: dict, moment: str) -> tuple[date, int]:

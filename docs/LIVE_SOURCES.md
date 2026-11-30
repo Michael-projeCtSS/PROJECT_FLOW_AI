@@ -72,7 +72,7 @@ Wynik utrwalany po tym, jak nowsza obserwacja tego samego źródła została ju�
 
 Celowy późniejszy powrót do wcześniejszej treści (B→C→B) to nowa obserwacja i nowa aktywacja z nowym cyklem potwierdzeń. Ponowny odczyt tego samego pliku pozostaje `UNCHANGED`.
 
-Import z kreatora zatwierdzany przez operatora dostaje numer w chwili zatwierdzenia. Testy: `tests/test_import_chronology.py`, w tym dwa połączenia SQLite z barierą po parsowaniu.
+Import z kreatora zatwierdzany przez operatora dostaje numer w chwili zatwierdzenia. **A02 (kontrola v21):** ten sam numer obserwacji zapisywany jest przy statusie źródła (`source_status`: OK, UNCHANGED, FAILED, DEFERRED, `next_retry_at`, `deferrals`, metadane ostatniego odczytu) i poziomie dostępu SharePoint (`source_access`). Zapis jest jedną instrukcją warunkową `WHERE excluded.observation >= observation`, więc starsza próba (także odroczona) nie nadpisze statusu nowszej. Ręczna weryfikacja dostępu zapisuje się przy bieżącym numerze. Testy: `tests/test_status_chronology.py` (dwa połączenia z barierą w pobieraniu). Testy: `tests/test_import_chronology.py`, w tym dwa połączenia SQLite z barierą po parsowaniu.
 
 ## Dwie aktualności (audyt PF-013)
 - **Techniczna** — kiedy plik ostatnio odczytano i zwalidowano poprawnie (`source_checks`). Steruje stanami AVAILABLE, STALE i UNAVAILABLE.
