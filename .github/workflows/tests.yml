@@ -13,8 +13,17 @@ concurrency:
 
 jobs:
   pytest:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # PF-011: the same tree is verified on Linux and Windows (the pilot runs on Windows); the reproducibility diffs of
+    # the example reports run on Linux only (identical content, platform line endings differ in the working tree)
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
         with:
@@ -32,31 +41,42 @@ jobs:
         env:
           PYTHONWARNDEFAULTENCODING: "1"
         run: python -m pytest -q
-      - name: Offline demo (no network, no send)
+      - name: Offline demo on Windows (no network, no send)
+        if: runner.os == 'Windows'
         run: python -m project_flow --root fixtures --mail fixtures/mail/status_en.json --as-of 2026-11-28
-      - name: Persistent demo (temporary SQLite, run twice)
+      - name: Offline demo (no network, no send)
+        if: runner.os == 'Linux'
+        run: python -m project_flow --root fixtures --mail fixtures/mail/status_en.json --as-of 2026-11-28
+      - if: runner.os == 'Linux'
+        name: Persistent demo (temporary SQLite, run twice)
         run: |
           python -m project_flow --root fixtures --mail fixtures/mail/status_en.json --as-of 2026-11-28 --db "$RUNNER_TEMP/ci.sqlite" --now 2026-11-28T12:00:00Z
           python -m project_flow --root fixtures --mail fixtures/mail/status_en.json --as-of 2026-11-28 --db "$RUNNER_TEMP/ci.sqlite" --now 2026-11-28T12:00:00Z | grep '"already_processed": true'
-      - name: P02 workflow demo (synthetic DEMO-C, 10 steps, no sending)
+      - if: runner.os == 'Linux'
+        name: P02 workflow demo (synthetic DEMO-C, 10 steps, no sending)
         run: python -m project_flow.demo --workdir "$RUNNER_TEMP/demo" > "$RUNNER_TEMP/demo.json" && grep -c '"step"' "$RUNNER_TEMP/demo.json"
-      - name: P03 example reports are reproducible
+      - if: runner.os == 'Linux'
+        name: P03 example reports are reproducible
         run: |
           python -m project_flow.demo --workdir "$RUNNER_TEMP/demo3" --reports-dir docs/examples > /dev/null
           git diff --exit-code -- docs/examples
-      - name: Sprint 05 DEMO-D multi-source scenario (16 steps) is reproducible
+      - if: runner.os == 'Linux'
+        name: Sprint 05 DEMO-D multi-source scenario (16 steps) is reproducible
         run: |
           python -m project_flow.demo_d --report docs/examples/DEMO-D-scenariusz.md
           git diff --exit-code -- docs/examples/DEMO-D-scenariusz.md
-      - name: Sprint 06/07 DEMO-D end-to-end scenario (16 steps, nothing sent) is reproducible
+      - if: runner.os == 'Linux'
+        name: Sprint 06/07 DEMO-D end-to-end scenario (16 steps, nothing sent) is reproducible
         run: |
           python -m project_flow.demo_e2e --report docs/examples/DEMO-D-end-to-end.md
           git diff --exit-code -- docs/examples/DEMO-D-end-to-end.md
-      - name: Sprint 07 scheduler demo (10 steps, restart without duplicates) is reproducible
+      - if: runner.os == 'Linux'
+        name: Sprint 07 scheduler demo (10 steps, restart without duplicates) is reproducible
         run: |
           python -m project_flow.demo_scheduler --report docs/examples/DEMO-D-harmonogram.md
           git diff --exit-code -- docs/examples/DEMO-D-harmonogram.md
-      - name: Sprint 08 DEMO-E pilot (LOCAL, in-process simulators, negative scenarios) is reproducible
+      - if: runner.os == 'Linux'
+        name: Sprint 08 DEMO-E pilot (LOCAL, in-process simulators, negative scenarios) is reproducible
         run: |
           python -m project_flow.demo_e --report docs/examples/DEMO-E-pilot.md
           git diff --exit-code -- docs/examples/DEMO-E-pilot.md

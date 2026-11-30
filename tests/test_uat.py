@@ -168,7 +168,8 @@ def test_uat_05_purchasing_delay_becomes_an_assembly_risk(plant):
     uat_project.write_files(plant['lay'].root, electrical_done=True, doc_revision='B', eta_falownik='15.12.2026')  # delivery moved
     plant['admin'].post(f'/admin/projects/{PID}/refresh', {}, page_url=f'/admin/sources?project={PID}')
     montaz = page(plant, 'uat-montaz', 'my-tasks')
-    assert 'ZK-AS-01' in montaz
+    row = re.search(r'<tr id="task-ZK-AS-01".*?</tr>', montaz, re.S)  # PF-011: the readiness itself, not only presence
+    assert row and 'data-value="AT_RISK"' in row.group(0) and 'Zagrożone' in row.group(0)
     answer = plant['users']['uat-kierownik'].post(f'/p/{PID}/assistant', {'question': 'Jakich materiałów brakuje?'}, follow_redirects=True).text
     assert '007101' in answer
 
