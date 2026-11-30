@@ -128,3 +128,7 @@
   <div class="card-foot ws-foot"><a class="faint" href="{{ p }}/extra-tasks">Wszystkie zadania dodatkowe, także zakończone →</a></div>
 </section>
 {%- endmacro %}
+
+{% macro ask(pid, questions, csrf, label='Zapytaj asystenta') -%}
+<div class="ws-ask chips" aria-label="{{ label }}"><span class="faint">{{ icon('spark', 'i-sm') }} {{ label }}:</span>{% for q in questions %}<form method="post" action="/p/{{ pid }}/assistant"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="question" value="{{ q }}"><button class="chip" type="submit">{{ q }}</button></form>{% endfor %}</div>
+{%- endmacro %}

@@ -85,3 +85,5 @@
 .ws-template { text-decoration:none!important; color:var(--text); }
 .ws-template:hover { border-color:var(--accent); }
 fieldset { border:0; padding:0; margin:0; } legend { font-weight:600; margin-bottom:6px; }
+.ws-ask { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin:0 0 12px; }
+.ws-ask form { margin:0; }

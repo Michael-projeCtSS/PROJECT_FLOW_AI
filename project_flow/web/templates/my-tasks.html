@@ -1,9 +1,10 @@
-{% extends 'base.html' %}{% from '_ui.html' import icon, empty, source_banner, page_head, task_table, badge, extra_tasks %}
+{% extends 'base.html' %}{% from '_ui.html' import icon, empty, source_banner, page_head, task_table, badge, extra_tasks, ask %}
 {% block title %}Moje zadania{% endblock %}
 {% block content %}
 {{ page_head('Moje zadania', ((access.project_id, '/p/' ~ access.project_id ~ '/dashboard'), ('Moje zadania', '')),
              'Zadania działów przypisanych do roli ' ~ (access.role|label) ~ '.') }}
 {{ source_banner(source) }}
+{{ ask(access.project_id, ('Co mam dzisiaj do zrobienia?', 'Co blokuje rozpoczęcie programowania PLC?' if access.role == 'AUTOMATION_ENGINEERING' else 'Kto czeka na mój dział?', 'Jakie zadania są opóźnione?'), csrf) }}
 {% if rows is none %}
 <div class="card">{{ empty('Brak aktualnych danych', 'Lista pojawi się po poprawnym wczytaniu arkusza.', 'database') }}</div>
 {% elif not rows %}

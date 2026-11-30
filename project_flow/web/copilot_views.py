@@ -23,7 +23,7 @@ def install(app, cfg, dbs, user_of, render, read_form, one, admin_of) -> None:
         return user, access
 
     @app.get('/p/{pid}/assistant')
-    def assistant(request: Request, pid: str, error: str = ''):
+    def assistant(request: Request, pid: str, error: str = '', q: str = ''):
         with dbs() as (dconn, aconn):
             user, access = project_user(request, aconn, pid)
             ctx = copilot.build_context(aconn, dconn, user, pid, cfg.clock())
@@ -33,7 +33,7 @@ def install(app, cfg, dbs, user_of, render, read_form, one, admin_of) -> None:
                 'access': access, 'active': 'assistant', 'history': copilot.history(aconn, dconn, user, pid, cfg.clock()),
                 'suggested': copilot.SUGGESTED, 'retention': copilot.settings(aconn).get('history_retention_days', 30),
                 'provider': provider, 'ai_state': ai_state, 'completeness': ctx.completeness,
-                'sources': ctx.sources, 'error': error[:200], 'source': data.snapshot(dconn, access, cfg.clock())[0]})
+                'sources': ctx.sources, 'error': error[:200], 'q': q[:500], 'source': data.snapshot(dconn, access, cfg.clock())[0]})
 
     @app.post('/p/{pid}/assistant')
     def assistant_ask(request: Request, pid: str, body: bytes = Depends(forms.body_of)):
