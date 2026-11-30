@@ -673,3 +673,94 @@ def pending_cases(conn_ctl, user: dict, project_id: str) -> list[dict]:
                     'type_label': approvals.CASE_TYPES.get(c['case_type'], c['case_type']),
                     'handoff_id': (op.get('handoff') or {}).get('handoff_id') if op.get('type') == 'HANDOFF_CONFIRM' else None})
     return out
+
+
+# --- information center (Sprint 09 / ETAP I): a projection of the EXISTING queues, not a second notification system ----
+
+CATEGORIES = {'ACTION': 'Wymagane działanie', 'APPROVAL': 'Zatwierdzenie', 'DEADLINE': 'Zagrożenie terminowe', 'WARNING': 'Ostrzeżenie',
+              'INFO': 'Informacja'}
+CATEGORY_TONE = {'ACTION': 'warn', 'APPROVAL': 'info', 'DEADLINE': 'danger', 'WARNING': 'warn', 'INFO': 'neutral'}
+TECHNICAL_EVENTS = frozenset({'BASELINE_CREATED', 'SOURCE_RECOVERED', 'SOURCE_READ_SUPERSEDED', 'ROUTING_NO_RULE',
+                              'ROUTING_UNMAPPED_DEPARTMENT', 'ROUTING_NO_RECIPIENT'})
+EVENT_CATEGORY = {'HANDOFF_READY': 'ACTION', 'HANDOFF_REACCEPTANCE_REQUIRED': 'ACTION', 'HANDOFF_REJECTED': 'ACTION',
+                  'MATERIAL_SHORTAGE': 'ACTION', 'TASK_DUE_DATE_CHANGED': 'DEADLINE', 'MATERIAL_ETA_CHANGED': 'DEADLINE',
+                  'SOURCE_UNAVAILABLE': 'WARNING', 'FINDING_RAISED': 'WARNING', 'CHANGE_PROPOSED': 'INFO'}
+REMINDER_CATEGORY = {'TASK_DUE_SOON': 'DEADLINE', 'TASK_OVERDUE': 'DEADLINE', 'TASK_ESCALATION': 'DEADLINE', 'HANDOFF_WAITING': 'ACTION',
+                     'HANDOFF_ESCALATION': 'ACTION', 'APPROVAL_PENDING': 'APPROVAL', 'APPROVAL_ESCALATION': 'APPROVAL'}
+NEXT_STEP = {'HANDOFF_READY': 'potwierdź odbiór lub odrzuć z przyczyną', 'HANDOFF_REACCEPTANCE_REQUIRED': 'potwierdź nową rewizję',
+             'HANDOFF_REJECTED': 'popraw rezultat i przekaż ponownie', 'MATERIAL_SHORTAGE': 'uzgodnij dostawę lub zamiennik',
+             'TASK_DUE_DATE_CHANGED': 'sprawdź wpływ nowego terminu', 'MATERIAL_ETA_CHANGED': 'sprawdź wpływ dostawy na zadanie',
+             'SOURCE_UNAVAILABLE': 'poproś właściciela pliku o udostępnienie', 'TASK_READINESS_CHANGED': 'sprawdź, na co czeka zadanie'}
+
+
+def _event_category(event_type: str, new: str) -> str:
+    if event_type == 'TASK_READINESS_CHANGED':
+        return 'DEADLINE' if new in ('AT_RISK', 'BLOCKED') else 'INFO'
+    return EVENT_CATEGORY.get(event_type, 'INFO')
+
+
+def _context_of(ws: Workspace, kind: str, key: str) -> dict:
+    """Deadline and who can resolve it, from the record in the user's projection (nothing if it is not visible)."""
+    base = {'HandoffState': 'HandoffState', 'Handoff': 'HandoffState', 'Readiness': 'Task'}.get(kind, kind)
+    f = ws.state.get((base, key)) or ws.state.get((kind, key)) or {}
+    if base == 'Task':
+        return {'deadline': f.get('due_date') or '', 'who': ' · '.join(x for x in (f.get('department'), f.get('owner')) if x),
+                'href': ws.href('project', f'task-{key}')}
+    if base == 'HandoffState':
+        case = handoff_case(ws, key)
+        return {'deadline': f.get('due_date') or '', 'who': f.get('to_department', ''),
+                'href': f"/approvals/{quote(case['case_key'])}" if case else ws.href('documents')}
+    if base == 'Material':
+        return {'deadline': f.get('eta') or '', 'who': f.get('department', ''), 'href': ws.href('materials', f'mat-{key}')}
+    if base == 'Change':
+        return {'deadline': '', 'who': f.get('department', ''), 'href': ws.href('changes', f'chg-{key}')}
+    if base == 'Document':
+        return {'deadline': '', 'who': f.get('department', ''), 'href': ws.href('documents', f'doc-{key}')}
+    return {'deadline': '', 'who': '', 'href': ws.href('history')}
+
+
+def info_center(ws: Workspace, queue: list[dict], reminders: list[dict], technical: bool = False) -> list[dict]:
+    """Grouped items answering: what changed, why it concerns me, do I have to act, by when, who resolves it, where from.
+    `queue` = data.notifications (routed to the user's role; everything for the coordinator), `reminders` = the role's
+    reminders; approval cases come from ws.cases. Technical events are left out unless `technical`."""
+    groups: dict[tuple, dict] = {}
+
+    def add(category, kind, key, what, why, step, at, origin, deadline='', who='', href=''):
+        g = groups.setdefault((category, kind, key), {'category': category, 'label': CATEGORIES[category], 'tone': CATEGORY_TONE[category],
+                                                       'subject': f'{label(kind)} {key}'.strip(), 'what': [], 'why': why, 'step': step,
+                                                       'deadline': deadline, 'who': who, 'href': href, 'origin': origin, 'at': at, 'count': 0})
+        g['count'] += 1
+        if what not in g['what']:
+            g['what'].append(what)
+        g['at'] = max(g['at'], at)
+        g['step'] = g['step'] or step
+    role = label(ws.role or '')
+    for n in queue:
+        etype = n['event_type']
+        if etype in TECHNICAL_EVENTS and not technical:
+            continue
+        kind, _, key = n['entity'].partition(' ')
+        ctx = _context_of(ws, kind, key)
+        category = _event_category(etype, n.get('new', ''))
+        what = label(etype) + (f": {label(n['old']) or '—'} → {label(n['new']) or '—'}" if n.get('old') or n.get('new') else '')
+        why = 'koordynujesz projekt' if ws.is_pm else f'reguła przepływu informacji kieruje to do roli {role}'
+        add(category, kind, key, what, why, NEXT_STEP.get(etype, '') if category in ('ACTION', 'DEADLINE', 'WARNING') else '',
+            n['at_local'], ws.source_of(kind, key) if kind else 'źródło projektu', ctx['deadline'], ctx['who'], ctx['href'])
+    for r in reminders:
+        category = REMINDER_CATEGORY.get(r['kind'], 'INFO')
+        ctx = _context_of(ws, r['entity_kind'], r['entity_key'])
+        add(category, r['entity_kind'], r['entity_key'], {'TASK_DUE_SOON': 'zbliża się termin', 'TASK_OVERDUE': 'termin minął',
+                                                          'TASK_ESCALATION': 'eskalacja: termin minął', 'HANDOFF_WAITING': 'przekazanie czeka',
+                                                          'HANDOFF_ESCALATION': 'eskalacja: przekazanie czeka',
+                                                          'APPROVAL_PENDING': 'sprawa czeka na decyzję',
+                                                          'APPROVAL_ESCALATION': 'eskalacja: sprawa bez decyzji'}.get(r['kind'], r['kind']),
+            f'przypomnienie dla roli {role}', 'zajmij się sprawą lub wycisz przypomnienie z uzasadnieniem', r.get('at_local', r['created_at']),
+            'przypomnienia (aplikacja)', ctx['deadline'], ctx['who'], ctx['href'])
+    for c in ws.cases:
+        add('APPROVAL', 'Sprawa', c['case_key'], c['title'], f"jesteś w roli zatwierdzającej ({c['type_label']})",
+            'zdecyduj: zatwierdź, odrzuć lub poproś o zmiany', '', 'Zatwierdzenia (aplikacja)', '', 'Ty', f"/approvals/{quote(c['case_key'])}")
+    for s in freshness_items(ws):
+        add('WARNING', 'Źródło', s['title'], s['sub'], 'dane tego źródła zasilają Twoje widoki', 'potwierdź aktualność u właściciela danych',
+            '', s['origin'], '', 'właściciel źródła', s['href'])
+    order = {'APPROVAL': 0, 'ACTION': 1, 'DEADLINE': 2, 'WARNING': 3, 'INFO': 4}
+    return sorted(groups.values(), key=lambda g: (order[g['category']], g['deadline'] or '9999', g['subject']))

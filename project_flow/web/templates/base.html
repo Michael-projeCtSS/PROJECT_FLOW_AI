@@ -46,9 +46,9 @@
     {% if user and user.system_role == 'ADMIN' %}
     <div class="nav-label nav-section">Administracja</div>
     {% for group, links in admin_nav %}
-    <details class="nav-group" {% if active in links|map(attribute=3)|list %}open{% endif %}>
+    <details class="nav-group" {% if active in links|map(attribute=3)|list or (group == 'Ludzie i dostęp' and user.pending_access_requests) %}open{% endif %}>
       <summary class="nav-label">{{ group }}</summary>
-      <nav class="nav" aria-label="{{ group }}">{% for href, label, ico, key in links %}<a href="{{ href }}" {% if active == key %}aria-current="page"{% endif %} title="{{ label }}">{{ icon(ico) }}<span class="label">{{ label }}</span></a>{% endfor %}</nav>
+      <nav class="nav" aria-label="{{ group }}">{% for href, label, ico, key in links %}<a href="{{ href }}" {% if active == key %}aria-current="page"{% endif %} title="{{ label }}">{{ icon(ico) }}<span class="label">{{ label }}{% if key == 'admin-access' and user.pending_access_requests %} <span class="nav-count" aria-label="oczekujące wnioski">{{ user.pending_access_requests }}</span>{% endif %}</span></a>{% endfor %}</nav>
     </details>
     {% endfor %}
     {% endif %}

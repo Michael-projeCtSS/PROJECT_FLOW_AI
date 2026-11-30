@@ -43,8 +43,10 @@ Warunki są sprawdzane ponownie w transakcji wykonania. Odmowa trafia do audytu 
 Wyłącznie z konsoli systemu operacyjnego, z pisemnym uzasadnieniem, zapisany w audycie jako `EMERGENCY_ACCESS_GRANTED` (aktor `console`):
 
 ```powershell
-.\.venv\Scripts\python.exe -m project_flow.ops emergency-access --home KATALOG --username LOGIN --project KOD --role PROJECT_MANAGER --reason "uzasadnienie"
+.\.venv\Scripts\python.exe -m project_flow.ops emergency-access --home KATALOG --username LOGIN --project KOD --role PROJECT_MANAGER --reason "uzasadnienie" --hours 8
 ```
+
+**Wygasanie (Sprint 09):** dostęp awaryjny jest ważny od 1 do 72 godzin (domyślnie 8). Po terminie przestaje działać od razu przy kolejnym żądaniu (sprawdzenie w sesji według zegara rzeczywistego), a utrzymanie (`maintenance.run_once`, harmonogram lub przycisk „Uruchom utrzymanie”) przywraca poprzednią rolę albo odbiera przypisanie i zapisuje `EMERGENCY_ACCESS_EXPIRED` (aktor `system`). Jeśli w międzyczasie rola została zmieniona zwykłą, zatwierdzoną ścieżką, wygaśnięcie jej nie cofa (`SUPERSEDED`). Aktywne nadania z terminem wygaśnięcia są na stronie Diagnostyka w bloku „Wymaga uwagi administratora”, razem z liczbą wniosków o dostęp czekających na drugą osobę (także licznik przy pozycji menu „Wnioski o dostęp”).
 
 ## Granice
 

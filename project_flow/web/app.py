@@ -383,8 +383,20 @@ def create_app(cfg: WebConfig) -> FastAPI:
         return project_page(request, pid, 'documents', build)
 
     @app.get('/p/{pid}/notifications')
-    def notifications(request: Request, pid: str):
-        return project_page(request, pid, 'notifications', lambda d, a: {'items': data.notifications(d, a, cfg.clock())})
+    def notifications(request: Request, pid: str, category: str = '', technical: str = ''):
+        def build(d, a, c):  # Sprint 09 / ETAP I: the information center over the existing queues (no second system)
+            from .. import reminders, workspace
+            now = cfg.clock()
+            ws = data.work(d, c, a, now, cards=False)
+            queue = data.notifications(d, a, now)
+            due = [{**r, 'at_local': reports.local_text(r['created_at'])} for r in reminders.for_role(d, pid, a.role)]
+            groups = workspace.info_center(ws, queue, due, technical=bool(technical))
+            counts = {k: sum(g['category'] == k for g in groups) for k in workspace.CATEGORIES}
+            chosen = category if category in workspace.CATEGORIES else ''
+            return {'items': queue, 'groups': [g for g in groups if not chosen or g['category'] == chosen], 'counts': counts,
+                    'categories': workspace.CATEGORIES, 'category': chosen, 'technical': bool(technical), 'source': data.source_of_ws(ws)}
+        build.control = True
+        return project_page(request, pid, 'notifications', build)
 
     @app.get('/p/{pid}/history')
     def history(request: Request, pid: str):

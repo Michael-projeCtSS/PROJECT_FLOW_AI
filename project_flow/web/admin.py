@@ -65,7 +65,8 @@ def install(app, cfg, dbs, user_of, render) -> None:
                                 'data_schema': dconn.execute('PRAGMA user_version').fetchone()[0],
                                 'control_schema': aconn.execute('PRAGMA user_version').fetchone()[0],
                                 'bind': cfg.bind_host, 'demo': cfg.demo},
-                   'audit': control.audit_entries(aconn, limit=10), 'org': control.organization(aconn)}
+                   'audit': control.audit_entries(aconn, limit=10), 'org': control.organization(aconn),
+                   'pending_requests': user.get('pending_access_requests', 0), 'emergency': control.emergency_grants(aconn)}
         return page(request, 'admin.html', ctx)
 
     # --- organisation & departments ---

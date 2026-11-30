@@ -6,6 +6,14 @@
   <a class="btn" href="/admin/audit">{{ icon('clock', 'i-sm') }}Historia operacji</a>
   <a class="btn btn-primary" href="/admin/projects/new">{{ icon('folder', 'i-sm') }}Nowy projekt</a>
 {% endcall %}
+{% if pending_requests or emergency %}<section class="card ws-section" id="admin-attention" aria-label="Wymaga uwagi administratora">
+  <div class="card-head"><h2>{{ icon('alert') }}Wymaga uwagi administratora</h2></div>
+  <ul class="list ws-list">
+    {% if pending_requests %}<li><span class="attention-mark warn"></span><div class="grow"><div class="title"><a href="/admin/access-requests">Wnioski o dostęp czekające na drugą osobę: {{ pending_requests }}</a></div>
+      <div class="sub">Rozdział obowiązków: zatwierdza administrator niezależny od wnioskodawcy.</div></div></li>{% endif %}
+    {% for g in emergency %}<li><span class="attention-mark danger"></span><div class="grow"><div class="title">Dostęp awaryjny: {{ g.username }} → {{ g.project_id }} ({{ g.role|label }})</div>
+      <div class="sub">wygasa {{ g.expires_at|local }} · nadany {{ g.granted_at|local }} z konsoli · uzasadnienie: {{ g.reason }}{% if g.previous_role %} · po wygaśnięciu wraca rola {{ g.previous_role|label }}{% else %} · po wygaśnięciu dostęp zostanie odebrany{% endif %}</div></div></li>{% endfor %}
+  </ul></section>{% endif %}
 <div class="kpis">
   {{ kpi('Projekty (bez archiwum)', projects|rejectattr('status', 'equalto', 'ARCHIVED')|list|length, 'info', '/admin/projects') }}
   {{ kpi('Aktywne konta', accounts.active ~ ' / ' ~ accounts.total, 'ok', '/admin/users') }}
