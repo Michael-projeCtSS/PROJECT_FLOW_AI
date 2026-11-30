@@ -14,7 +14,7 @@
 | A02 | HIGH | Chronologia statusów integracji | ścieżka DEFERRED: CONFIRMED → **FIXED**; FAILED i spóźniony sukces: **NOT_REPRODUCIBLE** (chronione już przez SUPERSEDED z PF-004) | dwa połączenia z barierą w pobieraniu: spóźnione DEFERRED nadpisało nowszy UNCHANGED | `dc8bdae` | `tests/test_status_chronology.py` (4) |
 | A03 | HIGH | Zatwierdzanie importu | CONFIRMED → **FIXED** | drugie połączenie zapisuje dane w trakcie parsowania przy zatwierdzaniu: starszy podgląd zapisany ponad nowszym importem, ponad B→C→B i ponad innym podglądem; ustawienia zmienialne w trakcie importu | `416bcbd` | `tests/test_import_commit_race.py` (6) |
 | A04 | MEDIUM | Parser Authentication-Results | CONFIRMED → **FIXED** | VERIFIED dla samego `header.i`, powtórzonych właściwości, sprzecznych wyników DKIM, niezamkniętego komentarza i domeny nadrzędnej `header.d=com` | `ea5ca91` | `tests/test_sender_trust_parser.py` (14) |
-| A05 | MEDIUM | Spójność kopii | CONFIRMED → **FIXED** (+ błąd zapisu konfiguracji w Windows znaleziony testem) | `verify_backup` akceptował kopię z uszkodzoną bazą i niezgodnym schematem przy zgodnych skrótach; zapis `config.json` w trakcie kopii zgłaszał `PermissionError`; odczyt podmienianego `config.json` przez kopię zgłaszał surowy `PermissionError` (Windows CI) zamiast ponowienia | `0a5a6f0`, `19e8040`, poprawka CI | `tests/test_backup_consistency.py` (6) |
+| A05 | MEDIUM | Spójność kopii | CONFIRMED → **FIXED** (+ błąd zapisu konfiguracji w Windows znaleziony testem) | `verify_backup` akceptował kopię z uszkodzoną bazą i niezgodnym schematem przy zgodnych skrótach; zapis `config.json` w trakcie kopii zgłaszał `PermissionError`; odczyt podmienianego `config.json` przez kopię zgłaszał surowy `PermissionError` (Windows CI) zamiast ponowienia | `0a5a6f0`, `19e8040`, `53746ec` | `tests/test_backup_consistency.py` (6) |
 | A06 | MEDIUM | ACL kart urządzeń | wyciek przez pole złączenia: **NOT_REPRODUCIBLE**; rodzaje bez listy i konfiguracja relacji: CONFIRMED → **FIXED** | wartość złączenia zawsze równa się kluczowi karty z własnego rekordu (sprawdzone dla każdej roli UAT); przekazanie innych działów pokazane z identyfikatorem; relacja na numerze seryjnym przyjęta | `41b71db` | `tests/test_card_relation_fields.py` (5) |
 | A06+ | — | Spójność z asystentem | znalezione przy A06, CONFIRMED → **FIXED** | „Lista I/O” automatyka kończyła się HTTP 500 (walidator dowodów odrzucał własne dane) | `5c7e60c` | `tests/test_copilot_consistency.py` (2) |
 
@@ -85,7 +85,7 @@
 
 | Obszar | Polecenie lub dowód | Wynik |
 |---|---|---|
-| Pełna regresja (Windows) | `python -X warn_default_encoding -m pytest -q` | **669 passed, 5 skipped** (live, bramkowane); `pip check` bez błędów |
+| Pełna regresja (Windows) | `python -X warn_default_encoding -m pytest -q` | **670 passed, 5 skipped** (live, bramkowane); `pip check` bez błędów |
 | PF-001–PF-013 (regresja) | pliki testów remediacji audytu Codex w pełnym przebiegu | PASS |
 | ACL | `test_purchasing_acl`, `test_device_cards_acl`, `test_card_relation_fields`, `test_copilot_consistency`, `test_admin_content_isolation`, `test_duty_separation` | PASS |
 | Współbieżność | `test_import_chronology`, `test_status_chronology`, `test_import_commit_race`, `test_home_lock`, `test_performance_paths` | PASS |

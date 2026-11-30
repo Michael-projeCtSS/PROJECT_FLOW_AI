@@ -12,7 +12,7 @@
 | A06 karty | `test_card_relation_fields`, `test_copilot_consistency` | PASS |
 | Demonstracje | core CLI, DEMO, DEMO-D ×3, DEMO-E (schemat kontroli 21) | odtwarzalne |
 | Świeża instalacja LOCAL | czysty checkout: init → kreator → BOOTSTRAP → konsola → ENFORCED → backup/verify/diagnose | OK |
-| Regresja | Windows `python -X warn_default_encoding -m pytest -q` | **669 passed, 5 skipped** |
+| Regresja | Windows `python -X warn_default_encoding -m pytest -q` | **670 passed, 5 skipped** |
 
 ## 2026-11-30 — Audit hardening: 13 znalezisk audytu Codex (`fix/audit-hardening`)
 

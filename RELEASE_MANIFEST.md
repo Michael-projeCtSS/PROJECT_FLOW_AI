@@ -4,7 +4,7 @@
 |---|---|
 | Wersja aplikacji | `0.1.0-alpha.2` |
 | Gałąź kandydata | `fix/alpha2-final-hardening` |
-| Zweryfikowane drzewo kodu (SHA) | `0b506c1f566d685677aafb7e579383f27db48906` |
+| Zweryfikowane drzewo kodu (SHA) | `53746ec18447caeff317bc49aad1a51e0b9500e8` |
 | Różnice kodu kandydata względem zweryfikowanego SHA | brak — kandydat dodaje wyłącznie dokumentację |
 | Schemat danych / kontroli | v11 / v21 |
 | Lock zależności (SHA-256) | `7e4a1ff6ebbab37d0ed0766c53cfa281521157c4dbc37a092bc30a654c4415b7` |
@@ -14,9 +14,9 @@
 
 | Środowisko | Wynik |
 |---|---|
-| Windows 11, lokalnie (`python -X warn_default_encoding -m pytest -q`) | **669 passed, 5 skipped** (5 = testy live bramkowane); `pip check` bez błędów; świeża instalacja LOCAL z czystego checkoutu OK |
-| Linux, GitHub Actions | do potwierdzenia w zakładce Checks PR gałęzi `fix/alpha2-final-hardening` |
-| Windows, GitHub Actions | do potwierdzenia w zakładce Checks PR (limit 60 min) |
+| Windows 11, lokalnie (`python -X warn_default_encoding -m pytest -q`) | **670 passed, 5 skipped** (5 = testy live bramkowane); `pip check` bez błędów; świeża instalacja LOCAL z czystego checkoutu OK |
+| Linux, GitHub Actions | do potwierdzenia w zakładce Checks PR gałęzi `fix/alpha2-final-hardening`; poprzedni przebieg (`3760fe8`): 1 failed, 667 passed, 6 skipped — test kopii podczas zmian konfiguracji, naprawione w `53746ec` |
+| Windows, GitHub Actions | do potwierdzenia w zakładce Checks PR (limit 60 min); poprzedni przebieg (`3760fe8`): 1 failed, 668 passed, 5 skipped — surowy `PermissionError` przy odczycie podmienianego `config.json`, naprawione w `53746ec` |
 
 Scenariusze: core CLI, DEMO (P02/P03), DEMO-D (scenariusz, end-to-end, harmonogram), DEMO-E — raporty w `docs/examples/` odtwarzalne (krok CI `git diff --exit-code`). UAT: `tests/test_uat.py`. Szczegóły: `VERIFY.md`, `AUDIT_REMEDIATION.md`.
 
