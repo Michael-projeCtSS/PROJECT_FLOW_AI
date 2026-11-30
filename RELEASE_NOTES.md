@@ -31,11 +31,13 @@ Wewnętrzny kandydat do pilotażu w trybie shadow na danych syntetycznych lub za
 | Baza | Wersja | Nowe w tym wydaniu |
 |---|---|---|
 | dane (`data.sqlite`) | **v11** | v11: `source_observations`, `source_checks.observation`, zdarzenie `SOURCE_READ_SUPERSEDED` (PF-004) |
-| kontrola (`control.sqlite`) | **v19** | v18: `source_operators` (PF-002); v19: `mail_settings.trusted_authserv_id` (PF-003) |
+| kontrola (`control.sqlite`) | **v21** | v18: `source_operators` (PF-002); v19: `mail_settings.trusted_authserv_id` (PF-003); v20: rozdział obowiązków — `credential_issuer`, `duty_separation`, `access_requests` (A01); v21: `observation` statusów źródeł (A02) |
 
 Każda migracja jest testowana od każdej wersji historycznej (`tests/test_migrations.py`). Kopia z nowszej wersji jest odrzucana przy odtwarzaniu. Baza nowsza niż kod wstrzymuje start.
 
 ## Zmiany zachowania wymagające uwagi przy wdrożeniu
+
+- **Rozdział obowiązków (A01, [FINAL_HARDENING.md](FINAL_HARDENING.md)):** po dodaniu z konsoli drugiego, niezależnego administratora (`python -m project_flow.web --add-user LOGIN --admin --home KATALOG`) instalacja przechodzi trwale w tryb ENFORCED. Od tego momentu role w projektach, operatorzy danych, MAIL_TRIAGE, AI_EXTERNAL, konta i rola ADMIN oraz resety haseł kont uprzywilejowanych są wnioskami zatwierdzanymi w `Administracja → Wnioski o dostęp`. Dostęp awaryjny: `python -m project_flow.ops emergency-access`.
 
 - **Operator danych (PF-002):** administrator bez wyznaczenia nie widzi treści arkuszy w kreatorze importu. Operatora wyznacza **inny** administrator (`Administracja → Użytkownicy → Operator danych źródeł`). Pilotaż potrzebuje więc dwóch kont administratora.
 - **Poczta Graph (PF-003):** do czasu wpisania przez IT zaufanego serwera odbiorczego (`authserv-id`) każda wiadomość jest „niezweryfikowana”. Kierownik może potwierdzić nadawcę innym kanałem; czynność jest audytowana.

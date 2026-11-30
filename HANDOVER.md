@@ -34,7 +34,7 @@ Dokument dla osoby, która przejmuje produkt, przegląda kandydata (np. ChatGPT 
 
 | Decyzja | Kto | Odniesienie |
 |---|---|---|
-| Dostęp awaryjny i delegacja ról przy jednym administratorze | PO + IT | PF-002 |
+| Czas trwania i przegląd dostępu awaryjnego (mechanizm konsolowy istnieje — A01) | PO + IT | PF-002, A01, docs/DUTIES.md |
 | `authserv-id` zaufanego serwera odbiorczego i sposób przekazania nagłówków przez Graph | IT | PF-003 |
 | Pola współdzielone kart urządzeń między działami | PO | PF-006, `acl.RELATION_FIELDS` |
 | SLA czasu odpowiedzi | PO | PF-008, docs/PERFORMANCE.md |

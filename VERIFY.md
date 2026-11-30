@@ -1,5 +1,19 @@
 # Raport weryfikacyjny
 
+## 2026-11-30 — Alpha 2 final hardening (`fix/alpha2-final-hardening`)
+
+| Obszar | Test | Wynik |
+|---|---|---|
+| A01 rozdział obowiązków | `test_duty_separation` (HTTP: figurant, przejęcie przez reset, samozatwierdzenie, administrator-figurant, samonadania, dostęp awaryjny z konsoli, dezaktywacja nie przywraca BOOTSTRAP) | PASS |
+| A02 statusy | `test_status_chronology` (dwa połączenia, bariera w pobieraniu) | PASS |
+| A03 zatwierdzanie importu | `test_import_commit_race` (drugie połączenie w trakcie parsowania, B→C→B, drugi podgląd, ustawienia, restart) | PASS |
+| A04 parser | `test_sender_trust_parser` (11 przypadków odrzucenia + kontrakt) | PASS |
+| A05 kopie | `test_backup_consistency` (treść baz, kopie podczas importów odtworzone, konfiguracja, odtworzenie + restart HTTP) | PASS |
+| A06 karty | `test_card_relation_fields`, `test_copilot_consistency` | PASS |
+| Demonstracje | core CLI, DEMO, DEMO-D ×3, DEMO-E (schemat kontroli 21) | odtwarzalne |
+| Świeża instalacja LOCAL | czysty checkout: init → kreator → BOOTSTRAP → konsola → ENFORCED → backup/verify/diagnose | OK |
+| Regresja | Windows `python -X warn_default_encoding -m pytest -q` | **669 passed, 5 skipped** |
+
 ## 2026-11-30 — Audit hardening: 13 znalezisk audytu Codex (`fix/audit-hardening`)
 
 | Obszar | Test | Wynik |

@@ -21,4 +21,6 @@ Stan (2026-11-28): P00 zweryfikowany; P00.1 — PR #1; P01 — PR #2 (baza: P00.
 
 Audyt Codex `5a241cb` (2026-11-30): CT-01…CT-10 / PF-001…PF-013 zrealizowane na `fix/audit-hardening` — stan, commity i testy w `AUDIT_REMEDIATION.md`. Kandydat: `release/v0.1.0-alpha.2`. Otwarte decyzje przed pilotażem (P10): dostęp awaryjny i delegacja ról (PF-002), atestacja nagłówków poczty w tenancie (PF-003), pola współdzielone kart (PF-006), SLA (PF-008), nośnik i podpis kopii (PF-012), progi aktualności biznesowej (PF-013).
 
+Alpha 2 final hardening (2026-11-30): A01–A06 na `fix/alpha2-final-hardening` — `FINAL_HARDENING.md` (statusy, dowody, ryzyka, rekomendacja Sprintu 09). Przed pilotażem: drugi niezależny administrator z konsoli (tryb ENFORCED).
+
 Po P10 dopiero rozważ automatyczne zewnętrzne potwierdzenia, integrację ERP i inne pliki. Nie rozszerzaj zakresu bez zgody. Każde zadanie można dzielić na mniejsze podzadania; nie pomijaj bram bezpieczeństwa.
