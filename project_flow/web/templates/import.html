@@ -21,8 +21,9 @@
       <div class="field"><label for="i-file">Plik XLSX</label><input class="input" id="i-file" type="file" name="file" accept=".xlsx" required></div>
       <div class="actions"><a class="btn" href="/admin/sources/{{ src.source_id|urlencode }}">Anuluj</a><button class="btn btn-primary" type="submit">Prześlij i przejdź dalej</button></div>
     </form>
-    {% if src.path %}<form method="post" action="/admin/sources/{{ src.source_id|urlencode }}/import"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="step" value="3">
-      <button class="btn" type="submit" name="action" value="monitored">Użyj pliku monitorowanego <code>{{ src.path }}</code></button></form>{% endif %}
+    {% if src.path %}<form class="grid" method="post" action="/admin/sources/{{ src.source_id|urlencode }}/import"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="step" value="3">
+      <p class="faint" id="monitored-path">Plik monitorowany: <code class="path">{{ src.path }}</code></p>
+      <div class="actions"><button class="btn" type="submit" name="action" value="monitored" aria-describedby="monitored-path">Użyj pliku monitorowanego</button></div></form>{% endif %}
 {% elif step == 4 %}
     <form class="grid" method="post" action="/admin/sources/{{ src.source_id|urlencode }}/import">{{ carry() }}<input type="hidden" name="step" value="4">
       <p class="faint">Plik SHA-256: <code>{{ state.sha }}</code></p>
