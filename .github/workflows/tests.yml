@@ -20,7 +20,8 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    # GitHub Windows runners are ~8x slower on this SQLite-heavy suite (57% after 13 min); Linux finishes in ~4 min
+    timeout-minutes: ${{ matrix.os == 'windows-latest' && 60 || 15 }}
     defaults:
       run:
         shell: bash
