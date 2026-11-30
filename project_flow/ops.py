@@ -394,12 +394,23 @@ def backup(lay: Layout, reason: str = 'MANUAL', keep: int | None = None) -> Path
                     'files': digests,
                     'excluded': ['klucze API i sekret klienta Graph (Menedżer poświadczeń Windows / zmienne środowiskowe)',
                                  'źródła sieciowe i SharePoint (tylko odczyt, poza aplikacją)', 'sesje (unieważniane po odtworzeniu)']}
-        # unique name (token before the reason, so names still end with -<reason>.zip): two backups in the same second
-        # never share a .part or a target
-        target = lay.backups / f"pf-backup-{_stamp(now)}-{secrets.token_hex(3)}-{re.sub(r'[^a-z0-9_]', '', reason.lower())[:20]}.zip"
-        part = target.with_name(target.name + '.part')
+        # PF-005: the usual name is deterministic (pf-backup-<UTC>-<reason>.zip); a backup made in the same second gets
+        # -2-, -3-, ... before the reason — claimed by creating the .part exclusively, so two attempts never share a file
+        label = re.sub(r'[^a-z0-9_]', '', reason.lower())[:20]
+        for n in range(1, 1000):
+            target = lay.backups / (f'pf-backup-{_stamp(now)}-{label}.zip' if n == 1 else f'pf-backup-{_stamp(now)}-{n}-{label}.zip')
+            part = target.with_name(target.name + '.part')
+            if target.exists():
+                continue
+            try:
+                part.open('xb').close()
+                break
+            except FileExistsError:
+                continue
+        else:
+            raise OpsError('Zbyt wiele kopii zapasowych w tej samej sekundzie — ponów za chwilę.')
         try:
-            with zipfile.ZipFile(part, 'x', compression=zipfile.ZIP_DEFLATED) as archive:
+            with zipfile.ZipFile(part, 'w', compression=zipfile.ZIP_DEFLATED) as archive:  # our own claimed .part
                 for name, path in files.items():
                     archive.write(path, name)
                 archive.writestr('manifest.json', json.dumps(manifest, indent=2, ensure_ascii=False))
