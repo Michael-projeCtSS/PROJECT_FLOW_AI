@@ -50,4 +50,6 @@ Powiadomienia trafiają do ról według reguł routingu projektu (`workflow.rule
 
 ## Administrator techniczny
 
-Patrz PF-002 w `AUDIT_REMEDIATION.md` i [docs/SECURITY.md](SECURITY.md): sam `ADMIN` konfiguruje źródła, ale nie widzi treści arkuszy.
+Sam `ADMIN` konfiguruje źródła, ale nie widzi treści arkuszy (PF-002). Treść w kreatorze importu i zatwierdzenie importu ma tylko operator danych projektu, wyznaczony przez innego administratora ([CONNECT.md](CONNECT.md)). Samonadanie roli w projekcie lub wyznaczenia operatora jest odrzucane i audytowane.
+
+**Ryzyko rezydualne:** przy jednym administratorze, który zakłada konta i widzi hasła tymczasowe, rozdział obowiązków jest organizacyjny (przegląd dziennika audytu). Model dostępu awaryjnego i właściciel decyzji czekają na decyzję PO.

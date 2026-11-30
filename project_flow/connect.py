@@ -310,7 +310,10 @@ def _next_mapping_version(source: dict, cfg: dict) -> int:
 def preview(conn_data, conn_ctl, source: dict, raw: bytes, config: dict, now: datetime, actor: dict | None = None,
             security_now: datetime | None = None) -> dict:
     """Validation and impact without touching the active project state. Returns a one-time approval token bound to
-    the user, the source settings version, the mapping version, the source state used for the impact and a TTL."""
+    the user, the source settings version, the mapping version, the source state used for the impact and a TTL.
+    PF-002: only the project's data operator (a system actor when `actor` is None)."""
+    if actor is not None:
+        control.require_source_operator(conn_ctl, actor, source['project_id'])
     cfg = validate_config(config, source['type'])
     entities, errors = parse(raw, cfg, source.get('owner') or '')
     moment = utc_stamp(now)
@@ -430,6 +433,7 @@ def commit(conn_data, conn_ctl, root: Path, source: dict, token: str, raw: bytes
     record the snapshot (idempotent by identity) -> finalize config + token + audit in one control transaction.
     A failure is never reported as success; an interrupted import is completed or released by recover_imports()."""
     control.require_admin(actor)
+    control.require_source_operator(conn_ctl, actor, source['project_id'])  # PF-002 (again in the reservation below)
     recover_imports(conn_data, conn_ctl)
     row = conn_ctl.execute('SELECT sha256, mapping_hash, config_json, state, actor, source_version, mapping_version, state_ref, '
                            'expires_at, identity, project_id FROM import_previews WHERE token = ? AND source_id = ?',
@@ -458,6 +462,8 @@ def commit(conn_data, conn_ctl, root: Path, source: dict, token: str, raw: bytes
     except (OSError, ConnectError) as exc:
         raise ConnectError('Import nie został zapisany: nie udało się zachować kopii pliku. Stan projektu bez zmian.') from exc
     with control._tx(conn_ctl, actor):
+        # PF-002: a designation withdrawn after the preview wins — checked in the same transaction as the reservation
+        control.require_source_operator(conn_ctl, actor, fresh['project_id'])
         if conn_ctl.execute("UPDATE import_previews SET state = 'COMMITTING' WHERE token = ? AND state = 'PENDING'", (token,)).rowcount != 1:
             raise ConnectError('Podgląd został już użyty — wykonaj nowy podgląd.')
     snapshot = Snapshot(fresh['project_id'], fresh['source_id'], row[9], (), tuple(entities), row[0], row[6], row[1])

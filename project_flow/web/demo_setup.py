@@ -44,6 +44,9 @@ def prepare_demo(base: Path, password: str | None = None, include_demo_d: bool =
     for username, (display, system_role, projects) in DEMO_USERS.items():
         users[username] = password or secrets.token_urlsafe(12)
         auth.create_user(aconn, username, display, users[username], system_role, projects)
+    admin_id = aconn.execute("SELECT id FROM users WHERE username = 'admin'").fetchone()[0]
+    for pid in ('DEMO-C', 'DEMO-A') + (('DEMO-D',) if include_demo_d else ()):  # PF-002: synthetic demo only
+        control.seed_source_operator(aconn, admin_id, pid, 'demo-setup')
     if include_demo_d:  # registry.json first becomes the control database (as on first start), then DEMO-D is added
         control.migrate_registry(aconn, root)
         control.install_registry(workdir / 'web_auth.sqlite', root)

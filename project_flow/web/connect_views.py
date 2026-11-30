@@ -105,15 +105,19 @@ def install(app, cfg, dbs, user_of, render, read_form, one, admin_of) -> None:
     def source_page(request, dconn, aconn, sid: str, **extra):
         src = connect.source(aconn, sid)
         project = project_of(aconn, src['project_id'])
+        operator = control.source_operator(aconn, user_of(request, aconn), src['project_id'])
         row = next(r for r in source_rows(dconn, project) if r['source_id'] == sid)
         checks = [dict(zip(('checked_at', 'outcome', 'error_code', 'recovered'), r)) for r in dconn.execute(
             'SELECT checked_at, outcome, error_code, recovered FROM source_checks WHERE project_id = ? AND source_id = ? '
             'ORDER BY id DESC LIMIT 20', (src['project_id'], connect.engine_id(src)))]
-        live = {'fetch': source_io.status(aconn, sid), 'location_text': source_io.describe(aconn, src), 'roots': source_io.roots(aconn, active_only=True),
+        fetch = source_io.status(aconn, sid)
+        if fetch and not operator:  # PF-002: details may name sheets/columns of the file; the code says what happened
+            fetch = {**fetch, 'detail': source_io.CODES.get(fetch.get('code') or '', '')}
+        live = {'fetch': fetch, 'location_text': source_io.describe(aconn, src), 'roots': source_io.roots(aconn, active_only=True),
                 'codes': source_io.CODES, 'access': source_io.access(aconn, src)}
         return render(request, 'source.html', {'active': 'admin-sources', 'project': project, 'src': {**row, **{k: src[k] for k in (
                                                    'location_kind', 'location', 'refresh_minutes', 'monitored')}}, 'checks': checks, **live,
-                                               'departments': control.departments(aconn, active_only=True), **extra},
+                                               'departments': control.departments(aconn, active_only=True), 'operator': operator, **extra},
                       400 if extra.get('error') else 200)
 
     @app.get('/admin/sources/{sid}')
@@ -277,11 +281,12 @@ def install(app, cfg, dbs, user_of, render, read_form, one, admin_of) -> None:
     @app.get('/admin/sources/{sid}/import')
     def import_start(request: Request, sid: str):
         with dbs() as (_, aconn):
-            admin_of(request, aconn)
+            actor = admin_of(request, aconn)
             try:
                 src = editable(aconn, sid)
             except connect.ConnectError as exc:
                 raise control.ControlError(str(exc)) from exc
+            control.require_source_operator(aconn, actor, src['project_id'])  # PF-002: content only for the data operator
             return wizard(request, aconn, src, 3, {})
 
     def after_upload(request, aconn, src, raw: bytes):
@@ -297,6 +302,7 @@ def install(app, cfg, dbs, user_of, render, read_form, one, admin_of) -> None:
         with dbs() as (_, aconn):
             actor = admin_of(request, aconn)
             src = editable(aconn, sid)
+            control.require_source_operator(aconn, actor, src['project_id'])  # PF-002, before reading the file
             body = await request.body()
             try:
                 if len(body) > cfg.max_upload:
@@ -317,6 +323,7 @@ def install(app, cfg, dbs, user_of, render, read_form, one, admin_of) -> None:
             actor = admin_of(request, aconn)
             form = await read_form(request, actor)
             src = editable(aconn, sid)
+            control.require_source_operator(aconn, actor, src['project_id'])  # PF-002: every step, also refresh/resume
             step = int(one(form, 'step', '3')) if one(form, 'step', '3').isdigit() else 3
             try:
                 if one(form, 'action') == 'monitored':

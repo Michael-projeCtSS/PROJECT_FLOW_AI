@@ -36,5 +36,16 @@
       <button class="btn btn-primary" type="submit">Nadaj dostęp</button>
     </form>
   </section>
+  {% if account.system_role == 'ADMIN' %}<section class="card span-2" id="data-operator">
+    <div class="card-head"><h2>{{ icon('file') }}Operator danych źródeł</h2></div>
+    <p class="faint">Tylko wyznaczony operator widzi treść arkuszy w kreatorze importu i zatwierdza import danego projektu. Wyznacza go inny administrator — nie można wyznaczyć własnego konta.</p>
+    {% if operator_of %}<ul class="list">{% for pid in operator_of %}<li><div class="grow"><div class="title">{{ pid }}</div></div><form method="post" action="/admin/users/{{ account.id }}" data-confirm="Odwołać operatora danych projektu {{ pid }}?"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="operator_off"><input type="hidden" name="project_id" value="{{ pid }}"><button class="btn" type="submit">Odwołaj</button></form></li>{% endfor %}</ul>
+    {% else %}{{ empty('Konto nie jest operatorem danych żadnego projektu') }}{% endif %}
+    <form class="card-foot actions" method="post" action="/admin/users/{{ account.id }}">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="operator_on">
+      <label class="sr-only" for="o-project">Projekt</label><select class="input" id="o-project" name="project_id" required>{% for p in projects %}<option value="{{ p.project_id }}">{{ p.project_id }} · {{ p.name }}</option>{% endfor %}</select>
+      <button class="btn btn-primary" type="submit">Wyznacz operatora danych</button>
+    </form>
+  </section>{% endif %}
 </div>
 {% endblock %}

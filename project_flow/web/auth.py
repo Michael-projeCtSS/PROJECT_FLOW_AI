@@ -442,7 +442,15 @@ INSERT INTO jobs_v17 (id, job_key, job_type, project_id, schedule_kind, schedule
 DROP TABLE jobs;
 ALTER TABLE jobs_v17 RENAME TO jobs;
 """
-MIGRATIONS = (SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9, SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15, SCHEMA_V16, SCHEMA_V17)  # v1 = SCHEMA (created with IF NOT EXISTS, also covers pre-versioned P04 databases)
+# v18 (audit remediation PF-002): data operators — the administrators designated per project (by another
+# administrator) to read source content in the import wizard and approve imports; technical administration needs none.
+SCHEMA_V18 = """
+CREATE TABLE source_operators (
+  project_id TEXT NOT NULL, user_id INTEGER NOT NULL REFERENCES users(id),
+  granted_by TEXT NOT NULL, granted_at TEXT NOT NULL, PRIMARY KEY (project_id, user_id)
+) STRICT;
+"""
+MIGRATIONS = (SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9, SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15, SCHEMA_V16, SCHEMA_V17, SCHEMA_V18)  # v1 = SCHEMA (created with IF NOT EXISTS, also covers pre-versioned P04 databases)
 
 
 def connect(path: Path) -> sqlite3.Connection:
