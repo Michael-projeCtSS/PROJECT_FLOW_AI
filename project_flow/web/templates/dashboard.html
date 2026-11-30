@@ -96,7 +96,8 @@
   {% endif %}
   <section class="card {{ 'span-2' if view.materials is not defined and view.missing_documents is not defined }}" id="source-health">
     <div class="card-head"><h2>{{ icon('database') }}Dostępność danych</h2>{{ badge(view.source.status) }}</div>
-    <div class="card-body"><p class="muted">Źródło <code>{{ view.source.source_id }}</code> · ostatnia poprawna walidacja {{ view.source.last_valid_as_of or 'brak' }} · ostatni odczyt {{ view.source.last_checked_utc or 'brak' }} (UTC).</p></div>
+    <div class="card-body"><p class="muted">Źródło <code>{{ view.source.source_id }}</code> · ostatnia poprawna walidacja {{ view.source.last_valid_as_of or 'brak' }} · ostatni odczyt pliku {{ view.source.last_checked_utc|local or 'brak' }} (aktualność techniczna).</p>
+      <p class="muted">Aktualizacja danych przez właściciela: {{ view.source.business_updated_at or 'brak daty w arkuszu' }}{% if view.source.business_state == 'OLD' %} — <strong>starsze niż {{ view.source.business_max_age_days }} dni, wymagają potwierdzenia</strong>{% endif %} (aktualność biznesowa).</p></div>
   </section>
 </div>
 {% if view.handoffs %}

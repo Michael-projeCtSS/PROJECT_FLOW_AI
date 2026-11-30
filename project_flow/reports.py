@@ -377,7 +377,10 @@ def build(conn: sqlite3.Connection, root: Path, project_id: str, report_type: st
         return {'report_type': report_type, 'title': TITLES[report_type], 'project_id': project_id, 'audience': 'external',
                 'generated_at_local': local.strftime('%Y-%m-%d %H:%M'), 'report_date_local': today.isoformat(),
                 'timezone': TIMEZONE, **_external(conn, project, today)}
-    ps = projection if projection is not None and thresholds is None else         model.project_state(conn, project, _utc(now), today, t['source_max_age_days'])
+    if projection is not None and thresholds is None:
+        ps = projection
+    else:
+        ps = model.project_state(conn, project, _utc(now), today, t['source_max_age_days'])
     src = ps['primary']
     report: dict[str, Any] = {
         'report_type': report_type, 'title': TITLES[report_type], 'project_id': project_id,

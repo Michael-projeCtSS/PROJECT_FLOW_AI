@@ -86,6 +86,7 @@ def create_app(cfg: WebConfig) -> FastAPI:
     templates = Jinja2Templates(directory=str(HERE / 'templates'))
     templates.env.globals.update(t=t, nav=NAV, tone=tone, dept_tone=dept_tone, initials=initials, column=column)
     templates.env.filters['label'] = t
+    templates.env.filters['local'] = lambda v: reports.local_text(v) if v else ''  # UTC text -> Europe/Warsaw
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=list(cfg.allowed_hosts))
     app.mount('/static', StaticFiles(directory=str(HERE / 'static')), name='static')
     throttle = auth.LoginThrottle()

@@ -35,6 +35,31 @@ def source_status(conn: sqlite3.Connection, project_id: str, source_id: str, tod
     return out
 
 
+BUSINESS_MAX_AGE_DAYS = 14  # PF-013 default policy: business data older than this needs confirmation by its owner
+
+
+def business_max_age(entry: dict) -> int:
+    """Per-project policy `workflow.freshness.business_max_age_days` (0-365), default BUSINESS_MAX_AGE_DAYS."""
+    value = ((entry.get('workflow') or {}).get('freshness') or {}).get('business_max_age_days', BUSINESS_MAX_AGE_DAYS)
+    return value if isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 365 else BUSINESS_MAX_AGE_DAYS
+
+
+def business_freshness(conn: sqlite3.Connection, project_id: str, source_id: str, today: date, max_age: int, moment: str) -> dict:
+    """PF-013: when the OWNER last updated the data — distinct from when the file was last read correctly (source_status).
+    The primary schedule carries `updated_at` per task (the snapshot keeps the latest); mapped sources carry no business
+    date. CURRENT / OLD (older than the policy: confirm with the owner) / NO_BUSINESS_DATE / NOT_INGESTED."""
+    row = conn.execute("SELECT s.business_updated_at FROM source_checks c JOIN snapshots s ON s.id = c.snapshot_id "
+                       "WHERE c.project_id = ? AND c.source_id = ? AND c.checked_at <= ? AND c.outcome <> 'FAILED' "
+                       'ORDER BY c.id DESC LIMIT 1', (project_id, source_id, moment)).fetchone()
+    if row is None:
+        return {'business_updated_at': None, 'business_age_days': None, 'business_state': 'NOT_INGESTED', 'business_max_age_days': max_age}
+    if not row[0]:
+        return {'business_updated_at': None, 'business_age_days': None, 'business_state': 'NO_BUSINESS_DATE', 'business_max_age_days': max_age}
+    age = (today - date.fromisoformat(row[0][:10])).days
+    return {'business_updated_at': row[0][:10], 'business_age_days': age, 'business_state': 'OLD' if age > max_age else 'CURRENT',
+            'business_max_age_days': max_age}
+
+
 def project_state(conn: sqlite3.Connection, entry: dict, moment: str, today: date, max_age: int,
                   usable: set[str] | None = None, exclude: str | None = None) -> dict:
     """`usable` overrides the freshness decision for additional sources (tests, explicit selections);

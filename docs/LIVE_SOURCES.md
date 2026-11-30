@@ -74,6 +74,13 @@ Celowy późniejszy powrót do wcześniejszej treści (B→C→B) to nowa obserw
 
 Import z kreatora zatwierdzany przez operatora dostaje numer w chwili zatwierdzenia. Testy: `tests/test_import_chronology.py`, w tym dwa połączenia SQLite z barierą po parsowaniu.
 
+## Dwie aktualności (audyt PF-013)
+- **Techniczna** — kiedy plik ostatnio odczytano i zwalidowano poprawnie (`source_checks`). Steruje stanami AVAILABLE, STALE i UNAVAILABLE.
+- **Biznesowa** — kiedy właściciel ostatnio zaktualizował dane. Dla harmonogramu to `updated_at` zadań; kontrakt P00 i tak odrzuca wiersze starsze niż 7 dni. Źródło dodatkowe może zmapować kolumnę daty na pole `updated_at` — wtedy najnowsza wartość staje się datą biznesową snapshotu. Bez takiej kolumny źródło jest oznaczane jako „bez daty aktualizacji biznesowej”. Poprawny codzienny odczyt listy materiałowej nie potwierdza więc dostaw.
+- **Polityka:** `workflow.freshness.business_max_age_days` (0–365, domyślnie 14). Starsze dane są oznaczane „potwierdź u właściciela danych” w banerze źródła oraz przy każdym rekordzie zadania na listach i w kartach.
+- Interfejs pokazuje obie daty osobno, w strefie Europe/Warsaw. Testy: `tests/test_business_freshness.py`.
+- **Decyzja procesowa (otwarta, PO z właścicielami danych):** progi dla listy materiałowej i harmonogramu oraz kolumny dat aktualizacji w źródłach dodatkowych.
+
 ## Granice nieprzetestowane
 Prawdziwa dzierżawa Microsoft 365, rzeczywisty udział SMB (testy na folderach lokalnych), zgodność QuickXorHash z wartościami zwracanymi przez SharePoint, blokady Excela na udziale sieciowym, uwierzytelnienie certyfikatem (zalecane produkcyjnie zamiast sekretu klienta — przyszły etap, decyzja IT). Brak połączeń z firmowymi systemami podczas developmentu.
 

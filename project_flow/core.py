@@ -65,7 +65,12 @@ class Snapshot:
 
     @property
     def business_updated_at(self) -> str:
-        return max((r['updated_at'] for r in self.rows), default='')
+        """The owner's latest update: the schedule's `updated_at`, or (PF-013) the latest `updated_at` field of a mapped
+        source's records when its mapping has one; '' = the source carries no business date."""
+        dates = [r['updated_at'] for r in self.rows]
+        if not dates:
+            dates = [str(f['updated_at'])[:10] for _, _, _, f in self.entities if isinstance(f, dict) and f.get('updated_at')]
+        return max(dates, default='')
 
     def public_facts(self) -> list[PublicFact]:
         return [PublicFact(r['task_id'], r['row'], r['public_summary'], r['public_status'],

@@ -37,6 +37,9 @@
   </div>
 </div>
 {% endif %}
+{% if source and source.status == 'AVAILABLE' and source.business_state %}{% set undated = (source.extra or [])|selectattr('usable')|selectattr('business_state', 'equalto', 'NO_BUSINESS_DATE')|map(attribute='source_id')|list %}
+<p class="faint" id="source-freshness">Ostatni poprawny odczyt pliku: {{ source.last_checked_utc|local or 'brak' }} · dane zaktualizowane przez właściciela: {% if source.business_updated_at %}{{ source.business_updated_at }} (wiek: {{ source.business_age_days }} d.){% else %}brak daty w arkuszu{% endif %}{% if source.business_state == 'OLD' %} <span class="badge warn plain">starsze niż {{ source.business_max_age_days }} dni — potwierdź u właściciela danych</span>{% endif %}{% if undated %} · bez daty aktualizacji biznesowej (stan potwierdzaj u właściciela): {{ undated|join(', ') }}{% endif %}</p>
+{% endif %}
 {%- endmacro %}
 
 {% macro page_head(title, crumbs=(), subtitle='') -%}
@@ -66,8 +69,8 @@
       <tbody>
       {% for r in rows %}
         <tr id="task-{{ r.task_id }}" data-department="{{ r.department }}" data-status="{{ r.status }}" data-detail-title="{{ r.task_id }} · {{ r.title }}"
-            data-detail='{{ {"Zadanie": r.task_id, "Nazwa": r.title, "Dział": r.department, "Odpowiedzialny": r.owner, "Status": t(r.status), "Gotowość": t(r.readiness), "Termin": r.due_date or "brak", "Klasa terminu": t(r.date_class), "Czeka na": r.waiting_on}|tojson }}'>
-          <td><div class="cell-title"><strong>{{ r.title }}</strong><span>{{ r.task_id }}</span></div></td>
+            data-detail='{{ {"Zadanie": r.task_id, "Nazwa": r.title, "Dział": r.department, "Odpowiedzialny": r.owner, "Status": t(r.status), "Gotowość": t(r.readiness), "Termin": r.due_date or "brak", "Klasa terminu": t(r.date_class), "Czeka na": r.waiting_on, "Aktualizacja przez właściciela": r.updated_at or "brak"}|tojson }}'>
+          <td><div class="cell-title"><strong>{{ r.title }}</strong><span>{{ r.task_id }}{% if r.needs_confirmation %} · <span class="badge warn plain">dane sprzed {{ r.business_age_days }} d. — potwierdź u właściciela</span>{% endif %}</span></div></td>
           <td>{{ dept(r.department, True) }}</td>
           <td data-value="{{ r.status }}">{{ badge(r.status) }}</td>
           <td data-value="{{ r.readiness }}">{{ badge(r.readiness, 'readiness') }}</td>
