@@ -31,3 +31,16 @@ Testy mechanizmów: `tests/test_performance_paths.py` — jedna projekcja na ż�
 - **SLA pilotażu nie zostało jeszcze uzgodnione (decyzja PO).** Propozycja do uzgodnienia: pulpit poniżej 500 ms (p95) dla 5 równoczesnych użytkowników jednego projektu do 2000 zadań, w tym w trakcie importu i kopii.
 - Pomiar obejmuje jeden komputer, jeden proces serwera i krótki przebieg. Nie mierzono długiej historii (lata kontroli), realnych łączy SMB i SharePoint ani dużych kart z relacjami.
 - SQLite pozostaje odpowiedni dla jednego katalogu LOCAL. Zmiana silnika bazy jest uzasadniona dopiero przy wielu procesach serwera lub hostingu współdzielonym.
+
+## Sprint 09 — nowe widoki a wydajność (pomiar 2026-11-30)
+
+Ten sam komputer, te same dane (DEMO-C rozszerzone do 2008 zadań), `tools/bench_http.py --tasks 2000 --rounds 20`, kolejno: drzewo Alpha 2 (`804fc08`, tymczasowy worktree) i `feature/sprint-09`. Mediana / p95 / maksimum w ms.
+
+| Scenariusz | Alpha 2 (`804fc08`) | Sprint 09 |
+|---|---:|---:|
+| 1 użytkownik (kierownik), kolejno | 50 / 57 / 58 | 58 / 62 / 64 |
+| 4 użytkowników równolegle | 199 / 213 / 216 | 232 / 243 / 245 |
+| kierownik podczas importów (administrator odświeża w pętli) | 212 / 252 / 270 | 199 / 302 / 308 |
+| kierownik podczas kopii zapasowych w pętli | 73 / 95 / 102 | 82 / 89 / 90 |
+
+Pulpit Sprintu 09 liczy więcej (panele ról, karty urządzeń na tej samej projekcji, sprawy do decyzji, zadania dodatkowe, korespondencja kierownika, znacznik przeglądu). Kosztuje to ok. 8 ms na żądanie pojedynczego użytkownika (+16%). Przy równoległych użytkownikach koszt mnoży się przez kolejkę `view_gate` (PF-008), a podczas importów p95 wynosi 302 zamiast 252 ms. Wszystkie wartości są wyraźnie poniżej proponowanego SLA (500 ms p95). Model projektu jest nadal liczony **raz** na żądanie (test `test_dashboard_and_project_page_compute_the_model_once_per_request` bez zmian). Nowe widoki (FAT/SAT, Zmiany, Materiały, Źródła danych, Centrum informacji) korzystają z tej samej, jednej projekcji. Nie wprowadzono nowej bazy, usług ani frameworka — modularny monolit z SQLite nadal spełnia wymagania przy tej skali. Uwaga: pomiary bezwzględne zależą od obciążenia komputera (porównanie z tabelą powyżej z innego dnia nie jest miarodajne; miarodajne jest porównanie dwóch drzew w jednym przebiegu).

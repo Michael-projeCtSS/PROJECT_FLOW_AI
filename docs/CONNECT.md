@@ -12,6 +12,17 @@ Cel: projekt korzysta z wielu istniejących Exceli firmowych (harmonogram, lista
 ## Kreator importu
 Plik (upload do katalogu projektu albo zatwierdzone źródło) → arkusz → wiersz nagłówków → podgląd → mapowanie kolumn (typ, wymagalność, normalizacja statusów) → klucz biznesowy → walidacja → **podgląd skutków** (poprawne/błędne, nowe/zmienione/usunięte, konflikty, wpływ na relacje) → zatwierdzenie konfiguracji → import. Podgląd nie zmienia aktywnego stanu. Zatwierdzenie jest związane z hashem pliku i hashem mapowania — zmiana któregokolwiek wymaga nowego podglądu.
 
+## Tryb prosty (Sprint 09 / ETAP E)
+
+Domyślny wybór w formularzu przesłania pliku (oraz przy „Użyj pliku monitorowanego”). `connect.propose` deterministycznie proponuje:
+
+- **arkusz i wiersz nagłówków** — spośród pierwszych 15 wierszy wygrywa ten z największą liczbą rozpoznanych nagłówków (przy remisie: więcej wypełnionych komórek, potem wcześniejszy wiersz); wiersze tytułowe są pomijane;
+- **mapowanie kolumn** według typu źródła (ten sam nagłówek „Nazwa” to tytuł dokumentu, nazwa urządzenia albo opis materiału), dla nagłówków PL i EN (TAG, Oznaczenie, Nazwa urządzenia, Device, Description, Status, Termin, Due Date, ETA, Revision/Rewizja, Ilość/Quantity, Osoba odpowiedzialna/Owner, kolumny list FAT/SAT i list I/O);
+- **poziom pewności** każdej kolumny: z zatwierdzonego mapowania / pewne (znany nagłówek) / prawdopodobne (częściowe dopasowanie) / **niejednoznaczne — wybierz ręcznie** / brak propozycji. Nagłówek pasujący do kilku pól i dwie kolumny wskazujące to samo pole **nie dostają wartości domyślnej**;
+- klucz rekordu i zamianę polskich statusów („zamówiony” → `ORDERED`) — pokazane przed potwierdzeniem.
+
+Nic nie jest stosowane automatycznie: użytkownik zatwierdza „Sprawdziłem propozycję mapowania” i może wybrać tylko pola z listy (inne nazwy — tryb zaawansowany). Propozycja jest odtwarzana z zapisanego pliku po stronie serwera (formularz nie przenosi konfiguracji). Dalej działa **ten sam** `validate_config` → podgląd (krok 9) → zatwierdzenie związane z hashem pliku i mapowania (krok 10). Uprawnienie operatora danych (PF-002), rezerwacja i saga importu bez zmian. Testy: `tests/test_connect_simple.py` (m.in. sześć skoroszytów UAT odtworzonych dokładnie). Widok „Źródła danych” projektu (`/p/{pid}/data-sources`) pokazuje każdemu członkowi projektu nazwę, właściciela, stan odczytu, ostatni poprawny odczyt, aktualność biznesową, liczbę rekordów i zmian w jego zakresie oraz komunikat błędu zrozumiały dla użytkownika.
+
 ## Bezpieczeństwo
 Ochrony P00.1 dla każdego pliku (rozmiar, rozpakowanie, metadane pakietu, makra, połączenia zewnętrzne, formuły), limit wysyłki, nazwy plików nadawane przez system (hash), ścieżki tylko względne w katalogu projektu, bez dowiązań; dane Excela są danymi, nigdy poleceniami; SQL parametryzowany; GUI escapowane.
 
