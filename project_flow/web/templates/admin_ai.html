@@ -1,0 +1,61 @@
+{% extends 'base.html' %}{% from '_ui.html' import icon, page_head %}
+{% block title %}Dostawcy AI — konfiguracja{% endblock %}
+{% block content %}
+{% set badge = {'LOCAL': 'neutral', 'NOT_CONFIGURED': 'neutral', 'DISABLED': 'neutral', 'READY_TO_TEST': 'info', 'CONNECTED': 'ok', 'ERROR': 'danger', 'NO_PERMISSION': 'danger'} %}
+{{ page_head('Dostawcy AI — konfiguracja', (('Administracja', '/admin'), ('Dostawcy AI', '')), 'Klucze API nie są zapisywane w aplikacji, bazie ani repozytorium. Dostawcy modeli są domyślnie wyłączeni; w razie problemu odpowiada lokalny asystent regułowy z jawnym oznaczeniem.') }}
+{% if saved %}<div class="banner info" role="status">{{ icon('check') }}<div><strong>Zapisano konfigurację.</strong><p>Zmiana dostawcy, modelu, adresu lub źródła klucza wymaga ponownego testu połączenia.</p></div></div>{% endif %}
+{% if tested %}<div class="banner info" role="status">{{ icon('check') }}<div><strong>Test połączenia wykonany.</strong><p>Wynik poniżej i w historii wywołań.</p></div></div>{% endif %}
+{% if error %}<div class="banner danger" role="alert">{{ icon('alert') }}<div><strong>{{ error }}</strong></div></div>{% endif %}
+
+<section class="card"><div class="card-body">
+  <h2 class="h3">Stan integracji</h2>
+  <p><span class="badge {{ badge[state.code] }}" id="ai-state">{{ state.state }}</span> · {{ state.label }}{% if state.detail %} · <span class="faint">{{ state.detail }}</span>{% endif %}</p>
+  <p class="faint">Ostatni test: {{ state.checked_at or 'nigdy' }}. Status „połączona” pojawia się wyłącznie po udanym teście dokładnie bieżącej konfiguracji.</p>
+  {% if state.secret.required %}
+  <p>Klucz API: {% if state.secret.present %}<span class="badge ok">obecny ({{ 'zmienna środowiskowa' if state.secret.source == 'ENV' else 'Menedżer poświadczeń Windows' }})</span>{% else %}<span class="badge warn">brak</span>{% endif %}</p>
+  <details><summary>Jak ustawić klucz (poza aplikacją)</summary>
+    <p>Menedżer poświadczeń Windows (zalecane): <code>cmdkey /generic:{{ state.secret.target }} /user:api /pass</code> — polecenie zapyta o klucz, więc nie trafi on do historii powłoki.</p>
+    <p>Albo bezpiecznie wstrzyknięta zmienna środowiskowa procesu: <code>{{ state.secret.env }}</code>. Zmienne <code>ANTHROPIC_API_KEY</code> / <code>OPENAI_API_KEY</code> są celowo ignorowane.</p>
+  </details>
+  {% endif %}
+  <form method="post" action="/admin/ai/test" class="actions"><input type="hidden" name="csrf" value="{{ csrf }}">
+    <button class="btn" type="submit" {% if state.code == 'LOCAL' %}disabled title="Wybierz dostawcę modelu językowego"{% endif %}>{{ icon('refresh') }} Testuj połączenie</button>
+    <span class="faint">Sprawdza klucz i dostępność modelu (odczyt informacji o modelu) — bez generowania tokenów.</span>
+  </form>
+</div></section>
+
+<form class="card" method="post" action="/admin/ai"><div class="card-body grid grid-2">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <div class="field"><label for="ai-provider">Dostawca</label><select class="input" id="ai-provider" name="provider">{% for name, p in providers.items() %}<option value="{{ name }}" {% if settings.provider == name %}selected{% endif %}>{{ p.label }}</option>{% endfor %}</select></div>
+  <div class="field"><label for="ai-model">Model (nazwa, bez kluczy)</label><input class="input" id="ai-model" name="model" value="{{ settings.model }}" maxlength="80" placeholder="np. {{ default_model.anthropic }} (Anthropic)"></div>
+  <div class="field"><label for="ai-endpoint">Adres serwera Ollama (tylko 127.0.0.1)</label><input class="input" id="ai-endpoint" name="endpoint" value="{{ settings.endpoint }}" maxlength="60" placeholder="http://127.0.0.1:11434"></div>
+  <div class="field"><label for="ai-enabled">Dostawcy modeli językowych</label><select class="input" id="ai-enabled" name="external_enabled"><option value="0" {% if not settings.external_enabled %}selected{% endif %}>wyłączeni (domyślnie)</option><option value="1" {% if settings.external_enabled %}selected{% endif %}>włączeni</option></select></div>
+  <div class="field"><label for="ai-timeout">Limit czasu (s)</label><input class="input" id="ai-timeout" name="timeout_s" type="number" min="1" max="120" value="{{ settings.timeout_s }}"></div>
+  <div class="field"><label for="ai-retries">Ponowienia po błędzie przejściowym</label><input class="input" id="ai-retries" name="max_retries" type="number" min="0" max="3" value="{{ settings.max_retries }}"></div>
+  <div class="field"><label for="ai-limit">Limit kontekstu (rekordy)</label><input class="input" id="ai-limit" name="context_limit" type="number" min="10" max="500" value="{{ settings.context_limit }}"></div>
+  <div class="field"><label for="ai-ctx">Limit kontekstu (tokeny wejścia)</label><input class="input" id="ai-ctx" name="max_context_tokens" type="number" min="1000" max="200000" value="{{ settings.max_context_tokens }}"></div>
+  <div class="field"><label for="ai-out">Limit odpowiedzi (tokeny)</label><input class="input" id="ai-out" name="max_output_tokens" type="number" min="100" max="16000" value="{{ settings.max_output_tokens }}"></div>
+  <div class="field"><label for="ai-budget">Budżet miesięczny (tys. tokenów; 0 = brak wywołań zewnętrznych)</label><input class="input" id="ai-budget" name="monthly_budget" type="number" min="0" max="100000" value="{{ settings.monthly_budget }}"></div>
+  <div class="field"><label for="ai-uh">Limit zapytań użytkownika (na godzinę)</label><input class="input" id="ai-uh" name="user_calls_per_hour" type="number" min="1" max="1000" value="{{ settings.user_calls_per_hour }}"></div>
+  <div class="field"><label for="ai-gh">Limit zapytań globalnie (na godzinę)</label><input class="input" id="ai-gh" name="global_calls_per_hour" type="number" min="1" max="10000" value="{{ settings.global_calls_per_hour }}"></div>
+  <div class="field"><label for="ai-pin">Taryfa: wejście (za 1 mln tokenów, opcjonalnie)</label><input class="input" id="ai-pin" name="price_input_per_mtok" inputmode="decimal" value="{{ '%.3f'|format(settings.price_in_nano / 1000) if settings.price_in_nano else '' }}" placeholder="np. 4.00"></div>
+  <div class="field"><label for="ai-pout">Taryfa: wyjście (za 1 mln tokenów)</label><input class="input" id="ai-pout" name="price_output_per_mtok" inputmode="decimal" value="{{ '%.3f'|format(settings.price_out_nano / 1000) if settings.price_out_nano else '' }}" placeholder="np. 20.00"></div>
+  <div class="field"><label for="ai-cur">Waluta taryfy</label><input class="input" id="ai-cur" name="cost_currency" maxlength="3" value="{{ settings.cost_currency }}" placeholder="USD"></div>
+  <div class="field"><label for="ai-cost">Miesięczny limit kosztów (szacunek; puste = brak)</label><input class="input" id="ai-cost" name="monthly_cost_limit" inputmode="decimal" value="{{ '%.2f'|format(settings.cost_limit_nano / 1000000000) if settings.cost_limit_nano else '' }}"></div>
+  <div class="actions span-3"><button class="btn btn-primary" type="submit">Zapisz</button><span class="faint">Ostatnia zmiana: {{ settings.updated_at or '—' }} {{ settings.updated_by }}</span></div>
+</div></form>
+
+<section class="card"><div class="card-body">
+  <h2 class="h3">Użycie w bieżącym miesiącu</h2>
+  <p>Tokeny dostawców zewnętrznych (rozliczone, niepewne i zarezerwowane): <strong>{{ usage.external_tokens }}</strong> z {{ usage.budget_tokens }} (pozostało {{ usage.remaining }}). <span class="faint">Od {{ usage.since }} według zegara rzeczywistego; otwarte rezerwacje: {{ usage.open_reservations }}.</span></p>
+  {% if usage.tariff %}<p>Szacowany koszt: <strong>{{ '%.4f'|format(usage.cost) }} {{ usage.currency }}</strong>{% if usage.cost_limit %} z limitu {{ '%.2f'|format(usage.cost_limit) }} {{ usage.currency }}{% endif %} <span class="faint">— szacunek według skonfigurowanej taryfy, nie faktura dostawcy.</span></p>{% endif %}
+  {% if usage.by_provider %}<div class="table-wrap"><table class="table"><thead><tr><th>Dostawca</th><th>Wywołania</th><th>Udane</th><th>Nieudane/zablokowane</th><th>Tokeny wejścia</th><th>Tokeny wyjścia</th></tr></thead>
+  <tbody>{% for r in usage.by_provider %}<tr><td>{{ r.provider }}</td><td>{{ r.calls }}</td><td>{{ r.ok }}</td><td>{{ r.failed }}</td><td>{{ r.input_tokens }}</td><td>{{ r.output_tokens }}</td></tr>{% endfor %}</tbody></table></div>
+  {% else %}<p class="faint">Brak wywołań modeli w tym miesiącu.</p>{% endif %}
+  <h2 class="h3">Historia błędów</h2>
+  {% if errors %}<div class="table-wrap"><table class="table"><thead><tr><th>Czas (UTC)</th><th>Dostawca</th><th>Cel</th><th>Wynik</th><th>Kod</th><th>Próby</th><th>ID żądania</th></tr></thead>
+  <tbody>{% for e in errors %}<tr><td>{{ e.at }}</td><td>{{ e.provider }} {{ e.model }}</td><td>{{ e.purpose }}</td><td><span class="badge {{ 'warn' if e.outcome in ('BLOCKED', 'REJECTED') else 'danger' }}">{{ e.outcome }}</span></td><td title="{{ error_labels.get(e.error_code, '') }}">{{ e.error_code }}</td><td>{{ e.attempts }}</td><td class="faint">{{ e.request_id or '—' }}</td></tr>{% endfor %}</tbody></table></div>
+  {% else %}<p class="faint">Brak błędów.</p>{% endif %}
+  <p class="faint">Rejestr wywołań zawiera użycie, kody błędów i identyfikatory żądań — nigdy treści pytań, odpowiedzi ani kluczy.</p>
+</div></section>
+{% endblock %}

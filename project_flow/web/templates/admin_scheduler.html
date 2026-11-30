@@ -1,0 +1,27 @@
+{% extends 'base.html' %}{% from '_ui.html' import icon, empty, page_head %}
+{% block title %}Harmonogram automatyzacji{% endblock %}
+{% block content %}
+{% call page_head('Harmonogram automatyzacji', (('Administracja', '/admin'), ('Harmonogram', '')), 'Lokalny harmonogram operacji (podstawa P09). Terminy w czasie Europe/Warsaw, zapis w UTC. Zadania wywołują wyłącznie wewnętrzne funkcje — bez poleceń systemowych, integracji zewnętrznych i wysyłki.') %}
+  <form method="post" action="/admin/scheduler/tick"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn" type="submit" {% if settings.kill_switch %}disabled title="Kill switch jest włączony"{% endif %}>Wykonaj zaległe zadania teraz</button></form>
+{% endcall %}
+{% if done %}<div class="banner info" role="status">{{ icon('check') }}<div><strong>Wykonano: {{ done }}.</strong></div></div>{% endif %}
+<div class="banner {{ 'danger' if settings.kill_switch else 'info' }}" role="status">{{ icon('shield') }}<div><strong>{{ 'Harmonogram zatrzymany (kill switch włączony)' if settings.kill_switch else 'Harmonogram aktywny dla włączonych zadań' }}</strong><p>Wszystkie zadania są domyślnie wyłączone. {{ 'Pętla w tle działa w tej instancji (co 30 s).' if thread else 'Pętla w tle nie działa w tej instancji — użyj „Wykonaj zaległe” lub „Uruchom teraz”.' }} Kolejka: włączone {{ queue.enabled }}, gotowe {{ queue.due_enabled }}, w toku {{ queue.running }}, błędy {{ queue.failed }}.</p></div></div>
+<form class="card" method="post" action="/admin/scheduler/settings"><div class="card-body grid grid-3">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <div class="field"><label for="s-kill">Kill switch</label><select class="input" id="s-kill" name="kill_switch"><option value="1" {% if settings.kill_switch %}selected{% endif %}>włączony — nic nie jest wykonywane automatycznie</option><option value="0" {% if not settings.kill_switch %}selected{% endif %}>wyłączony — włączone zadania działają</option></select></div>
+  <div class="field"><label for="s-max">Maks. zadań na cykl</label><input class="input" id="s-max" name="max_jobs" type="number" min="1" max="200" value="{{ settings.max_jobs_per_tick }}"></div>
+  <div class="actions"><button class="btn" type="submit">Zapisz</button></div>
+</div></form>
+<section class="card"><div class="card-head"><h2>{{ icon('calendar') }}Zadania</h2></div>
+{% if jobs %}<div class="table-wrap"><table class="table"><thead><tr><th>Zadanie</th><th>Projekt</th><th>Harmonogram</th><th>Stan</th><th>Następne (Warszawa)</th><th>Próby</th><th>Ostatni wynik</th><th></th></tr></thead>
+  <tbody>{% for j in jobs %}<tr><td><div class="cell-title"><strong>{{ types[j.job_type] }}</strong><span>{{ j.job_key }}</span></div></td><td>{{ j.project_id or 'wszystkie' }}</td><td>{{ j.describe }}</td>
+    <td>{% if not j.enabled %}<span class="badge neutral">wyłączone</span>{% elif j.status == 'FAILED' %}<span class="badge danger">błąd — wymaga wznowienia</span>{% elif j.status == 'RUNNING' %}<span class="badge warn">w toku</span>{% else %}<span class="badge ok">aktywne</span>{% endif %}</td>
+    <td>{{ j.next_local }}</td><td>{{ j.attempts }}/{{ j.max_attempts }}</td><td class="faint">{{ j.last_error or j.last_result or '—' }}</td>
+    <td class="u-right actions"><form method="post" action="/admin/scheduler/jobs/{{ j.id }}/toggle"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="enabled" value="{{ '0' if j.enabled and j.status != 'FAILED' else '1' }}"><button class="btn" type="submit">{{ 'Zatrzymaj' if j.enabled and j.status != 'FAILED' else 'Wznów' }}</button></form>
+      <form method="post" action="/admin/scheduler/jobs/{{ j.id }}/run"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn" type="submit">Uruchom teraz</button></form></td></tr>{% endfor %}</tbody></table></div>
+{% else %}{{ empty('Brak zadań', 'Zadania domyślne powstają przy starcie aplikacji.', 'calendar') }}{% endif %}</section>
+<section class="card"><div class="card-head"><h2>{{ icon('clock') }}Ostatnie wykonania</h2></div>
+{% if runs %}<div class="table-wrap"><table class="table"><thead><tr><th>Start (UTC)</th><th>Zadanie</th><th>Wyzwalacz</th><th>Wynik</th><th>Szczegóły</th></tr></thead>
+  <tbody>{% for r in runs %}<tr><td>{{ r.started_at }}</td><td>{{ r.job_key }}</td><td>{{ r.trigger }}</td><td><span class="badge {{ 'ok' if r.outcome == 'OK' else 'warn' if r.outcome == 'RUNNING' else 'danger' }}">{{ r.outcome }}</span></td><td class="faint">{{ r.error or r.result_json[:160] }}</td></tr>{% endfor %}</tbody></table></div>
+{% else %}{{ empty('Brak wykonań', '', 'clock') }}{% endif %}</section>
+{% endblock %}

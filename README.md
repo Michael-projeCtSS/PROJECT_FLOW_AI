@@ -18,6 +18,58 @@ py -3.12 -m venv .venv
 
 Linux/macOS: `python3 -m venv .venv`, następnie `.venv/bin/python` zamiast ścieżki Windows. Jeśli używasz aktywnego venv, `python -m pytest -q` oraz `python -m project_flow ...`.
 
+Trwały zapis (P01, lokalny SQLite, domyślnie `runtime/project_flow.sqlite`, ignorowany przez git):
+
+```powershell
+.\.venv\Scripts\python.exe -m project_flow --root fixtures --mail fixtures/mail/status_en.json --as-of 2026-11-28 --db
+.\.venv\Scripts\python.exe -m project_flow --root fixtures --ingest DEMO-A --as-of 2026-11-28 --db
+```
+Ponowne przetworzenie tego samego `message_id` zwraca `already_processed: true` bez nowych zdarzeń. `--now 2026-11-28T12:00:00Z` ustala zegar UTC (testy/demo). Bez `--db` wynik jest identyczny jak w P00.
+
+Demonstracja P02 (syntetyczny projekt DEMO-C, 8 działów, 10 kroków, bez wysyłki):
+
+```powershell
+.\.venv\Scripts\python.exe -m project_flow.demo
+```
+
+Raporty P03 (deterministyczne, bez LLM i poczty; JSON / Markdown / HTML; czas Europe/Warsaw):
+
+```powershell
+.\.venv\Scripts\python.exe -m project_flow.demo --reports-dir docs/examples
+.\.venv\Scripts\python.exe -m project_flow.reports --root fixtures --db runtime/project_flow.sqlite --project DEMO-A --type external --format md
+```
+Typy: `daily` (kierownik), `department --role <ROLA>`, `weekly`, `analytics`, `external` (tylko zatwierdzone i aktualne dane publiczne). Przykłady: `docs/examples/`.
+
+Scenariusz wieloźródłowy Sprint 05 (DEMO-D: projekt, użytkownicy i role, harmonogram + 4 skoroszyty o różnych układach, relacje, wspólny widok, zmiany i ryzyka, awaria i przywrócenie źródła — 16 kroków, bez wysyłki):
+
+```powershell
+.\.venv\Scripts\python.exe -m project_flow.demo_d --report docs/examples/DEMO-D-scenariusz.md
+```
+
+Scenariusz end-to-end Sprintu 06/07 (DEMO-D: reguła → sprawa potwierdzenia → odbiór w aplikacji → gotowość → zagrożenie montażu → asystent z dowodami → zapytanie klienta → szkic → zatwierdzenie → unieważnienie → ponowna akceptacja; nic nie jest wysyłane):
+
+```powershell
+.\.venv\Scripts\python.exe -m project_flow.demo_e2e --report docs/examples/DEMO-D-end-to-end.md
+```
+
+Lokalny harmonogram (Sprint 07, demo C5: zmiana Excela → wykrycie → zdarzenie → sprawy → potwierdzenie → gotowość → asystent → raport 07:00 → restart bez duplikatów; szczegóły `docs/SCHEDULER.md`):
+
+```powershell
+.\.venv\Scripts\python.exe -m project_flow.demo_scheduler --report docs/examples/DEMO-D-harmonogram.md
+```
+
+## Aplikacja WWW (P04, lokalnie)
+Tryb demonstracyjny (nowa, osobna baza syntetyczna DEMO-C + DEMO-A + DEMO-D w `runtime\demo\session-*`; istniejące bazy nie są nadpisywane):
+
+```powershell
+.\start_demo.ps1
+```
+Testy akceptacyjne użytkownika: `UAT.md` (projekt syntetyczny ZK-L3, `python -m project_flow.uat_project --home <katalog>`). Scenariusz pilotażowy DEMO-E (12 kroków + 8 scenariuszy negatywnych, symulatory w procesie): `python -m project_flow.demo_e --report docs/examples/DEMO-E-pilot.md`. Tryb trwały (Sprint 08): `start_local.ps1` — dane w `%LOCALAPPDATA%\ProjectFlowAI`, kreator pierwszego administratora (kod w konsoli), kopie zapasowe i odtwarzanie (`python -m project_flow.ops backup|verify|restore|diagnose`), opis w `docs/OPERATIONS.md`. Skrypt wypisuje adres `http://127.0.0.1:8765/` oraz konta demo (`kierownik`, `elektryk`, `automatyk`, `zakupy`, `monter`, `admin`) z **jednorazowymi hasłami** tej sesji (także w `demo-credentials.txt` w katalogu sesji). Własne hasło demo: zmienna `PROJECTFLOW_DEMO_PASSWORD`. Aplikacja nasłuchuje tylko na 127.0.0.1, nie wysyła wiadomości i nie modyfikuje arkuszy. Projekt wizualny: `DESIGN.md`, propozycje grafik: `DESIGN_ASSETS.md`. Aktualna identyfikacja: Workspace 03 (pulpit z wykresami, Kanban, oś terminów, diagram z zoomem). Administrator: Integration Center (stan wszystkich integracji — `docs/INTEGRATION_CENTER.md`), Źródła danych (kreator importu XLSX w 10 krokach, relacje), Szablony importu, Reguły automatyzacji (edytor, symulator, aktywacja z kill switchem, `docs/AUTOMATE.md`), Lokalizacje źródeł (zatwierdzone foldery sieciowe, SharePoint przez Microsoft Graph — `docs/LIVE_SOURCES.md`), Harmonogram automatyzacji (`docs/SCHEDULER.md`), Dostawcy AI — konfiguracja (Anthropic/OpenAI/Ollama, domyślnie wyłączeni, `docs/AI_PROVIDERS.md`); wszyscy: Zatwierdzenia; kierownik: Centrum korespondencji (`docs/MAIL_CENTER.md`); projekt: Asystent projektu (`docs/COPILOT.md`); projekt: Karty urządzeń (`docs/CONNECT.md`).
+
+Praca na własnych danych: `python -m project_flow.web --root <katalog z registry.json> --data-db runtime/project_flow.sqlite --auth-db runtime/web_auth.sqlite`; użytkownika tworzy `python -m project_flow.web --add-user LOGIN --display-name "Nazwa" --project-role PROJEKT:ROLA` (hasło pobierane bez echa, min. 10 znaków). Brak domyślnych haseł.
+
+Administracja (konto z rolą Administrator): Diagnostyka (`/admin`), Zarządzanie projektami (kreator, cykl życia, archiwizacja), Użytkownicy (hasła tymczasowe, dostęp do projektów, reset, sesje), Działy, Historia operacji. Kierownicy mają Pulpit organizacji (`/organization`). Konfiguracja projektów jest przechowywana w bazie kontrolnej; `registry.json` służy tylko do jednorazowej migracji.
+
 Wynik: JSON z decyzją `DRAFT_REVIEW` albo `MANUAL_REVIEW`, tekstem szkicu, odwołaniami do źródeł i problemami do koordynatora. Nic nie jest wysyłane. W demonstracji nie używa się modelu AI ani sieci. Data --as-of jest jawnie zamrożona dla fixture.
 
 ## Uruchom Claude Code
@@ -32,13 +84,13 @@ Jeśli Git wymaga konfiguracji tożsamości, skonfiguruj ją lokalnie lub pomiń
 ## Praca na podstawowym Claude Pro
 Jedna sesja = jeden etap, nie wczytuj wszystkich dokumentów naraz. Po zaakceptowaniu zmian zrób commit. Po dużym etapie `/clear`, a stan zachowuj w STATUS.md; podczas pracy `/compact` z naciskiem na testy, decyzje i niezakończone zadanie. Użyj standardowego modelu/effort; droższe modele tylko do trudnych decyzji. Nie uruchamiaj wielu agentów równolegle na ograniczonym limicie. Nie kopiuj prawdziwych danych firmy do czatu bez zgody IT.
 
-## Co jest gotowe
-- Syntetyczne pliki XLSX dwóch projektów i przykładowe wiadomości JSON.
-- Ścisła identyfikacja projektu po kodzie w temacie i dozwolonym adresie, walidacja danych, kontrola świeżości, szkice PL/EN wyłącznie z publicznych pól, audyt źródeł. Tryb offline bez wysyłki.
-- Testy regresji, specyfikacje, zadania, instrukcje i źródła techniczne.
+## Co jest gotowe (v0.1.0-alpha.2)
+- Silnik XLSX tylko do odczytu, snapshoty z chronologią odczytów, diff, routing, przekazania, gotowość, raporty (P00–P03).
+- Aplikacja WWW z pulpitami ról i ACL na rekordach i polach, Control (konta, projekty, operator danych), Connect (wiele źródeł, kreator importu, karty urządzeń), zatwierdzenia, Automate, harmonogram, asystent (lokalny lub z dostawcą AI po zgodzie), Centrum korespondencji tylko do odczytu, Operations (LOCAL, kopie weryfikowane, odtwarzanie, blokada katalogu), Integration Center.
+- Scenariusze DEMO, DEMO-D, DEMO-E i UAT; usunięte znaleziska audytu: [AUDIT_REMEDIATION.md](AUDIT_REMEDIATION.md).
 
 ## Czego jeszcze nie ma
-Baza historii, detekcja zmian między snapshotami, panel, harmonogram, rzeczywista AI, poczta/SharePoint, akceptacje użytkowników i wysyłka. Wszystkie są osobnymi zadaniami. Nie ma dostępu do firmowych danych, ani potwierdzenia, że firma używa Microsoft 365. Nie instaluj n8n/React/Docker/PostgreSQL dopóki nie wynika to z potrzeb. Integracje można wymienić bez zmiany logiki domenowej.
+Wysyłki poczty (świadomie), zweryfikowanych integracji live (tenant Microsoft 365, SharePoint, skrzynka, SMB, płatne AI — po zgodzie IT) i pilotażu na danych firmowych. Otwarte decyzje PO/IT: [HANDOVER.md](HANDOVER.md).
 
 ## Dokumentacja
 - `docs/PRODUCT.md` — cel, role, wymagania i KPI.
@@ -50,3 +102,5 @@ Baza historii, detekcja zmian między snapshotami, panel, harmonogram, rzeczywis
 - `docs/ACCEPTANCE.md` — testy i bramy wdrożenia.
 - `docs/SOURCES.md` — oficjalne źródła i decyzje.
 - `TASKS.md`, `STATUS.md` — kolejka i punkt wznowienia pracy.
+- `HANDOVER.md`, `RELEASE_NOTES.md`, `RELEASE_MANIFEST.md`, `AUDIT_REMEDIATION.md` — kandydat v0.1.0-alpha.2.
+- `docs/INSTALL.md`, `docs/IT_REQUIREMENTS.md`, `docs/LICENSES.md`, `docs/PILOT_PLAN.md`, `docs/PRE_DEPLOYMENT_CHECKLIST.md`, `docs/BACKUP_RESTORE_ROLLBACK.md`, `docs/ACL.md`, `docs/PERFORMANCE.md`.

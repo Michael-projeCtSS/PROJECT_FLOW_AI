@@ -1,0 +1,90 @@
+{% extends 'base.html' %}{% from '_ui.html' import icon, badge, empty, page_head %}
+{% block title %}Import · {{ src.name }}{% endblock %}
+{% macro carry() -%}
+<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="sha" value="{{ state.sha }}"><input type="hidden" name="config" value="{{ state_json }}">
+{%- endmacro %}
+{% macro nav_buttons(next_label='Dalej') -%}
+<div class="actions"><button class="btn" type="submit" name="action" value="back" formnovalidate>Wstecz</button><button class="btn btn-primary" type="submit" name="action" value="next">{{ next_label }}</button></div>
+{%- endmacro %}
+{% block content %}
+{{ page_head('Import i mapowanie · ' ~ src.name, (('Administracja', '/admin'), ('Źródła danych', '/admin/sources'), (project.project_id, '/admin/sources?project=' ~ project.project_id), ('Import', '')), 'Krok ' ~ step ~ ' z 10 · ' ~ steps[step - 1] ~ '. Aktywny stan projektu zmienia się dopiero po zatwierdzeniu w kroku 10.') }}
+<ol class="pf-steps" aria-label="Kroki importu">{% for label in steps %}<li class="{{ 'done' if loop.index < step }}" {% if loop.index == step %}aria-current="step"{% endif %}>{{ label }}</li>{% endfor %}</ol>
+{% if message %}<div class="banner info" role="status">{{ icon('check') }}<div><strong>{{ message }}</strong></div></div>{% endif %}
+{% if error %}<div class="banner danger" role="alert">{{ icon('alert') }}<div><strong>{{ error }}</strong></div></div>{% endif %}
+<section class="card">
+  <div class="card-head"><h2>{{ icon('file') }}{{ step }} · {{ steps[step - 1] }}</h2><span class="faint">{{ project.project_id }} · {{ src.type }}</span></div>
+  <div class="card-body grid">
+{% if step == 3 %}
+    <p>Projekt <strong>{{ project.project_id }}</strong> (krok 1) i typ danych <strong>{{ src.type }}</strong> (krok 2) wynikają z wybranego źródła. Prześlij skoroszyt .xlsx (maks. 5 MB). Makra, formuły, obiekty aktywne i połączenia zewnętrzne są odrzucane; dane nie są przeliczane ani wykonywane.</p>
+    <form class="grid" method="post" action="/admin/sources/{{ src.source_id|urlencode }}/import/upload" enctype="multipart/form-data">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <div class="field"><label for="i-file">Plik XLSX</label><input class="input" id="i-file" type="file" name="file" accept=".xlsx" required></div>
+      <div class="actions"><a class="btn" href="/admin/sources/{{ src.source_id|urlencode }}">Anuluj</a><button class="btn btn-primary" type="submit">Prześlij i przejdź dalej</button></div>
+    </form>
+    {% if src.path %}<form class="grid" method="post" action="/admin/sources/{{ src.source_id|urlencode }}/import"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="step" value="3">
+      <p class="faint" id="monitored-path">Plik monitorowany: <code class="path">{{ src.path }}</code></p>
+      <div class="actions"><button class="btn" type="submit" name="action" value="monitored" aria-describedby="monitored-path">Użyj pliku monitorowanego</button></div></form>{% endif %}
+{% elif step == 4 %}
+    <form class="grid" method="post" action="/admin/sources/{{ src.source_id|urlencode }}/import">{{ carry() }}<input type="hidden" name="step" value="4">
+      <p class="faint">Plik SHA-256: <code>{{ state.sha }}</code></p>
+      <div class="field"><label for="i-sheet">Arkusz z danymi</label><select class="input" id="i-sheet" name="sheet">{% for n in state.sheets %}<option value="{{ n }}" {% if n == state.config.sheet %}selected{% endif %}>{{ n }}</option>{% endfor %}</select></div>
+      {{ nav_buttons() }}</form>
+{% elif step == 5 %}
+    <form class="grid" method="post" action="/admin/sources/{{ src.source_id|urlencode }}/import">{{ carry() }}<input type="hidden" name="step" value="5">
+      <div class="field"><label for="i-header">Numer wiersza z nagłówkami kolumn (arkusz „{{ state.config.sheet }}”)</label><input class="input" id="i-header" name="header_row" type="number" min="1" max="50" value="{{ state.config.header_row }}"></div>
+      <div class="actions"><button class="btn" type="submit" name="action" value="refresh">Pokaż podgląd dla tego wiersza</button></div>
+      {% if headers %}<p class="faint">{{ total }} wierszy danych · podgląd pierwszych {{ rows|length }}.</p>
+      <div class="table-wrap"><table class="table"><thead><tr>{% for h in headers %}<th>{{ h or '—' }}</th>{% endfor %}</tr></thead>
+        <tbody>{% for r in rows %}<tr>{% for v in r %}<td>{{ v }}</td>{% endfor %}</tr>{% endfor %}</tbody></table></div>{% endif %}
+      {{ nav_buttons() }}</form>
+{% elif step == 6 %}
+    {% if templates %}<form class="actions" method="post" action="/admin/sources/{{ src.source_id|urlencode }}/import">{{ carry() }}<input type="hidden" name="step" value="6">
+      <select class="input" name="template_id" aria-label="Szablon mapowania">{% for t in templates %}<option value="{{ t.id }}">{{ t.name }} v{{ t.version }}</option>{% endfor %}</select>
+      <button class="btn" type="submit" name="action" value="template">Zastosuj szablon</button></form>{% endif %}
+    <form class="grid" method="post" action="/admin/sources/{{ src.source_id|urlencode }}/import">{{ carry() }}<input type="hidden" name="step" value="6">
+      <p>Wpisz nazwę pola dla każdej kolumny, którą chcesz importować (puste = kolumna pomijana). Propozycje wynikają z nagłówków PL/EN i poprzedniego mapowania — zatwierdzasz je Ty.{% if required %} Wymagane pola dla typu {{ src.type }}: <strong>{{ required|join(', ') }}</strong>.{% endif %}</p>
+      <div class="table-wrap"><table class="table"><thead><tr><th>Kolumna w pliku</th><th>Pole docelowe</th></tr></thead>
+        <tbody>{% for h in headers %}{% if h %}<tr><td>{{ h }}</td><td><input class="input" name="field__{{ loop.index0 }}" value="{{ (state.config.columns[h].field if state.config.columns and h in state.config.columns else suggestions.get(h, '')) }}" aria-label="Pole dla kolumny {{ h }}" maxlength="40"></td></tr>{% endif %}{% endfor %}</tbody></table></div>
+      <div class="field"><label for="i-key">Identyfikator biznesowy (pole unikalne w pliku)</label><input class="input" id="i-key" name="key" value="{{ key }}" required maxlength="40"></div>
+      {{ nav_buttons() }}</form>
+{% elif step == 7 %}
+    <form class="grid" method="post" action="/admin/sources/{{ src.source_id|urlencode }}/import">{{ carry() }}<input type="hidden" name="step" value="7">
+      <p>Typ „tekst” zachowuje zera wiodące (np. 007). Daty: RRRR-MM-DD, DD.MM.RRRR lub data Excela. Wartości logiczne: tak/nie, true/false, 1/0.</p>
+      <div class="table-wrap"><table class="table"><thead><tr><th>Kolumna</th><th>Pole</th><th>Typ</th><th>Wymagane</th></tr></thead>
+        <tbody>{% for h in headers %}{% if h and h in state.config.columns %}{% set c = state.config.columns[h] %}<tr><td>{{ h }}</td><td><code>{{ c.field }}</code></td>
+          <td><select class="input" name="type__{{ loop.index0 }}" aria-label="Typ pola {{ c.field }}">{% for t, label in (('text', 'tekst'), ('number', 'liczba'), ('date', 'data'), ('bool', 'tak/nie')) %}<option value="{{ t }}" {% if c.type == t %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></td>
+          <td><input type="checkbox" name="required__{{ loop.index0 }}" value="1" {% if c.required or c.field == state.config.key %}checked{% endif %} aria-label="Pole {{ c.field }} wymagane"></td></tr>{% endif %}{% endfor %}</tbody></table></div>
+      {{ nav_buttons() }}</form>
+{% elif step == 8 %}
+    <form class="grid" method="post" action="/admin/sources/{{ src.source_id|urlencode }}/import">{{ carry() }}<input type="hidden" name="step" value="8">
+      {% if column %}<p>Wartości w kolumnie „{{ column }}”. Przypisz im status systemowy{% if allowed %} ({{ allowed|join(', ') }}){% endif %}. Puste pole = wartość bez zmian.</p>
+      <div class="table-wrap"><table class="table"><thead><tr><th>Wartość w pliku</th><th>Status po normalizacji</th></tr></thead>
+        <tbody>{% for v in status_values %}<tr><td>{{ v }}<input type="hidden" name="status_from__{{ loop.index0 }}" value="{{ v }}"></td>
+          <td>{% if allowed %}<select class="input" name="status_to__{{ loop.index0 }}" aria-label="Status dla {{ v }}"><option value="">— bez zmian —</option>{% for a in allowed %}<option value="{{ a }}" {% if (state.config.status_map or {}).get(v) == a or (v == a) %}selected{% endif %}>{{ a }}</option>{% endfor %}</select>
+          {% else %}<input class="input" name="status_to__{{ loop.index0 }}" value="{{ (state.config.status_map or {}).get(v, '') }}" maxlength="40" aria-label="Status dla {{ v }}">{% endif %}</td></tr>{% endfor %}</tbody></table></div>
+      {% else %}<p class="faint">Mapowanie nie zawiera pola <code>status</code> — normalizacja nie jest potrzebna.</p>{% endif %}
+      {{ nav_buttons('Waliduj i pokaż podgląd') }}</form>
+{% elif step == 9 %}
+    <div class="grid grid-3"><div><strong>{{ checked.valid }}</strong> <span class="faint">poprawnych rekordów</span></div><div><strong>{{ checked.invalid }}</strong> <span class="faint">wierszy z błędami</span></div><div><span class="faint">Identyfikator:</span> <code>{{ state.config.key }}</code></div></div>
+    {% if checked.errors %}<div class="table-wrap"><table class="table"><thead><tr><th>Wiersz</th><th>Identyfikator</th><th>Problemy</th></tr></thead>
+      <tbody>{% for e in checked.errors %}<tr><td>{{ e.row }}</td><td>{{ e.key or '—' }}</td><td>{{ e.errors|join('; ') }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+    {% if checked.sample %}<p class="faint">Przykładowe rekordy po mapowaniu:</p><div class="table-wrap"><table class="table"><tbody>{% for r in checked.sample %}<tr><td><code>{{ r.key }}</code></td><td>{% for k, v in r.items() if k != 'key' %}{{ k }}=<strong>{{ v }}</strong>{% if not loop.last %}, {% endif %}{% endfor %}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+    <form class="actions" method="post" action="/admin/sources/{{ src.source_id|urlencode }}/import">{{ carry() }}<input type="hidden" name="step" value="9">
+      <input class="input" name="template_name" placeholder="Nazwa szablonu, np. Lista I/O – szafy" maxlength="80" aria-label="Nazwa szablonu">
+      <button class="btn" type="submit" name="action" value="save_template">Zapisz mapowanie jako szablon</button></form>
+    <form method="post" action="/admin/sources/{{ src.source_id|urlencode }}/import">{{ carry() }}<input type="hidden" name="step" value="9">{{ nav_buttons('Przygotuj zatwierdzenie') }}</form>
+{% elif step == 10 %}
+    <div class="grid grid-3">
+      <div><strong>{{ summary.added_count }}</strong> <span class="faint">nowych</span></div><div><strong>{{ summary.modified_count }}</strong> <span class="faint">zmienionych</span></div><div><strong>{{ summary.removed_count }}</strong> <span class="faint">usuniętych względem stanu aktywnego</span></div>
+    </div>
+    <dl class="kv kv-160"><dt class="faint">Plik SHA-256</dt><dd><code>{{ summary.sha256 }}</code></dd><dt class="faint">Mapowanie (hash)</dt><dd><code>{{ summary.mapping_hash }}</code></dd>
+      <dt class="faint">Rekordy</dt><dd>{{ summary.valid }} poprawnych, {{ summary.invalid }} błędnych</dd></dl>
+    {% for label, items in (('Nowe', summary.added), ('Zmienione', summary.modified), ('Usunięte', summary.removed)) if items %}<p><span class="faint">{{ label }}:</span> {{ items|join(', ') }}</p>{% endfor %}
+    {% if summary.relation_issues %}<div class="banner warn" role="status">{{ icon('alert') }}<div><strong>Wpływ na relacje</strong><p>{{ summary.relation_issues|join(' · ') }}</p></div></div>{% endif %}
+    {% if summary.invalid %}<div class="banner danger" role="alert">{{ icon('alert') }}<div><strong>Import zablokowany</strong><p>Plik zawiera {{ summary.invalid }} błędnych wierszy. Popraw plik lub mapowanie.</p></div></div>{% endif %}
+    <form method="post" action="/admin/sources/{{ src.source_id|urlencode }}/import">{{ carry() }}<input type="hidden" name="step" value="10"><input type="hidden" name="token" value="{{ summary.token }}">
+      <div class="actions"><button class="btn" type="submit" name="action" value="back" formnovalidate>Wstecz</button>{% if not summary.invalid %}<button class="btn btn-primary" type="submit" name="action" value="next">Zatwierdź import</button>{% endif %}</div></form>
+{% endif %}
+  </div>
+</section>
+{% endblock %}

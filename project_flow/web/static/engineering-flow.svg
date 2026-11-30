@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 220" fill="none">
+  <defs><pattern id="grid" width="20" height="20" patternUnits="userSpaceOnUse"><path d="M20 0H0V20" stroke="#8DA6CF" stroke-opacity=".16" stroke-width=".7"/></pattern></defs>
+  <rect x="5" y="5" width="550" height="210" rx="18" fill="url(#grid)" stroke="#8DA6CF" stroke-opacity=".18"/>
+  <g stroke="#8DA6CF" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" opacity=".85"><path d="M143 64H207Q220 64 220 77V95H242M143 156H207Q220 156 220 143V125H242M318 110H350Q366 110 366 94V64H418M366 110V156H418"/><path d="M143 64H180V156H143" stroke-dasharray="3 6" opacity=".45"/></g>
+  <g fill="#213550" stroke="#8DA6CF" stroke-width="1.2"><rect x="55" y="35" width="88" height="58" rx="12"/><rect x="55" y="127" width="88" height="58" rx="12"/><rect x="418" y="35" width="88" height="58" rx="12"/><rect x="418" y="127" width="88" height="58" rx="12"/></g>
+  <rect x="242" y="72" width="76" height="76" rx="17" fill="#4263EB" stroke="#9CB0FF" stroke-width="1.4"/>
+  <g stroke="#D8E4F7" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M87 48h19l9 9v22H87zM106 48v10h9M94 64h14M94 70h14"/><rect x="84" y="141" width="30" height="29" rx="3"/><path d="M90 150h18M90 157h18M90 164h9M432 54h60M440 49v22M484 49v22M445 65h34M443 144h38v25h-38zM443 153h38M455 144v25M469 144v25"/></g>
+  <g stroke="#fff" stroke-width="2.7" stroke-linecap="round"><path d="M263 99h13l14 11-14 11h-13M263 110h27"/></g>
+  <g fill="#81DCC6"><circle cx="143" cy="64" r="3.5"/><circle cx="143" cy="156" r="3.5"/><circle cx="418" cy="64" r="3.5"/><circle cx="418" cy="156" r="3.5"/><circle cx="366" cy="110" r="3.5"/></g>
+  <g fill="#A0B4D7" opacity=".6"><circle cx="28" cy="28" r="2"/><circle cx="532" cy="192" r="2"/><circle cx="28" cy="192" r="2"/><circle cx="532" cy="28" r="2"/></g>
+</svg>

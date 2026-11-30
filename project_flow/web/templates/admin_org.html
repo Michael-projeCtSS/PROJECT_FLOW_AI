@@ -1,0 +1,37 @@
+{% extends 'base.html' %}{% from '_ui.html' import icon, badge, empty, page_head %}
+{% block title %}Organizacja i działy{% endblock %}
+{% block content %}
+{{ page_head('Organizacja i działy', (('Administracja', '/admin'), ('Działy', '')), 'Działy są konfigurowalne i mapowane na role przepływu informacji. Zmiany są wersjonowane w historii operacji.') }}
+{% if message %}<div class="banner info" role="status">{{ icon('check') }}<div><strong>{{ message }}</strong></div></div>{% endif %}
+{% if error %}<div class="banner danger" role="alert">{{ icon('alert') }}<div><strong>{{ error }}</strong></div></div>{% endif %}
+<div class="grid grid-2">
+  <section class="card">
+    <div class="card-head"><h2>{{ icon('grid') }}Organizacja</h2></div>
+    <form class="card-body grid" method="post" action="/admin/organization">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="rename">
+      <div class="field"><label for="org-name">Nazwa organizacji</label><input class="input" id="org-name" name="name" value="{{ org.name }}" required minlength="2" maxlength="120"></div>
+      <div><button class="btn btn-primary" type="submit">Zapisz nazwę</button></div>
+    </form>
+  </section>
+  <section class="card">
+    <div class="card-head"><h2>{{ icon('user') }}Nowy dział</h2></div>
+    <form class="card-body grid" method="post" action="/admin/organization">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="department">
+      <div class="field"><label for="dept-name">Nazwa działu</label><input class="input" id="dept-name" name="name" required maxlength="80"></div>
+      <div class="field"><label for="dept-role">Rola przepływu informacji</label><select class="input" id="dept-role" name="role">{% for r in roles %}<option value="{{ r }}">{{ r|label }}</option>{% endfor %}</select></div>
+      <div><button class="btn btn-primary" type="submit">Dodaj dział</button></div>
+    </form>
+  </section>
+  <section class="card span-2" data-table>
+    <div class="toolbar"><input class="input grow" type="search" data-filter="text" placeholder="Filtruj działy…" aria-label="Filtruj działy"></div>
+    <div class="table-wrap"><table class="table"><thead><tr><th data-sort>Dział</th><th data-sort>Rola</th><th>Stan</th><th>Edycja</th></tr></thead>
+      <tbody>{% for d in departments %}<tr><td>{{ d.name }}</td><td>{{ d.role|label }}</td><td>{{ badge('AVAILABLE' if d.active else 'UNAVAILABLE') }}</td>
+        <td><form class="actions" method="post" action="/admin/organization" data-confirm="Zapisać zmiany działu {{ d.name }}?">
+          <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="department"><input type="hidden" name="department_id" value="{{ d.id }}">
+          <label class="sr-only" for="n{{ d.id }}">Nazwa</label><input class="input" id="n{{ d.id }}" name="name" value="{{ d.name }}" maxlength="80" required>
+          <label class="sr-only" for="r{{ d.id }}">Rola</label><select class="input" id="r{{ d.id }}" name="role">{% for r in roles %}<option value="{{ r }}" {% if r == d.role %}selected{% endif %}>{{ r|label }}</option>{% endfor %}</select>
+          <label class="sr-only" for="a{{ d.id }}">Stan</label><select class="input" id="a{{ d.id }}" name="active"><option value="1" {% if d.active %}selected{% endif %}>aktywny</option><option value="0" {% if not d.active %}selected{% endif %}>nieaktywny</option></select>
+          <button class="btn" type="submit">Zapisz</button></form></td></tr>{% endfor %}</tbody></table></div>
+  </section>
+</div>
+{% endblock %}

@@ -1,0 +1,25 @@
+{% extends 'base.html' %}{% from '_ui.html' import icon, page_head %}
+{% block title %}Poczta — konfiguracja{% endblock %}
+{% block content %}
+{{ page_head('Poczta — konfiguracja', (('Administracja', '/admin'), ('Poczta', '')), 'Tylko odczyt jednej skrzynki projektu. Aplikacja nie wysyła wiadomości, nie tworzy szkiców w skrzynce i nie pobiera załączników.') }}
+{% if message %}<div class="banner info" role="status">{{ icon('check') }}<div><strong>{{ message }}</strong></div></div>{% endif %}
+{% if error %}<div class="banner danger" role="alert">{{ icon('alert') }}<div><strong>{{ error }}</strong></div></div>{% endif %}
+<div class="grid grid-2">
+  <form class="card" method="post" action="/admin/mail"><div class="card-head"><h2>{{ icon('mail') }}Dostawca poczty</h2></div>
+    <div class="card-body grid"><input type="hidden" name="csrf" value="{{ csrf }}">
+      <div class="field"><label for="m-provider">Dostawca</label><select class="input" id="m-provider" name="provider"><option value="synthetic" {% if s.provider == 'synthetic' %}selected{% endif %}>syntetyczny (demonstracja, testy)</option><option value="graph" {% if s.provider == 'graph' %}selected{% endif %}>Microsoft Graph (Mail.Read, jedna skrzynka)</option></select></div>
+      <div class="field"><label for="m-mailbox">Skrzynka projektu (UPN lub GUID)</label><input class="input" id="m-mailbox" name="mailbox" value="{{ s.mailbox }}" maxlength="254" placeholder="projekt@firma.example"></div>
+      <div class="field"><label for="m-enabled">Synchronizacja</label><select class="input" id="m-enabled" name="enabled"><option value="0" {% if not s.enabled %}selected{% endif %}>wyłączona (domyślnie)</option><option value="1" {% if s.enabled %}selected{% endif %}>włączona</option></select></div>
+      <div class="field"><label for="m-ret">Retencja treści wiadomości (dni)</label><input class="input" id="m-ret" name="retention_days" type="number" min="1" max="3650" value="{{ s.retention_days }}"></div>
+      <div class="field"><label for="m-ingress">Zaufany serwer odbiorczy (authserv-id, Graph)</label><input class="input" id="m-ingress" name="trusted_authserv_id" maxlength="253" value="{{ s.trusted_authserv_id }}" placeholder="potwierdza IT">
+        <p class="faint">Oceniany jest wyłącznie nagłówek Authentication-Results wystawiony przez ten serwer. Puste pole: każda wiadomość z Graph pozostaje „niezweryfikowana” (kierownik może potwierdzić nadawcę innym kanałem).</p></div>
+      <div class="actions"><button class="btn btn-primary" type="submit">Zapisz</button></div>
+    </div></form>
+  <section class="card"><div class="card-head"><h2>{{ icon('refresh') }}Stan synchronizacji</h2><span class="badge {{ 'ok' if s.last_outcome == 'OK' else 'danger' if s.last_outcome == 'FAILED' else 'warn' if s.last_outcome == 'PARTIAL' else 'neutral' }}" id="mail-sync-state">{{ s.last_outcome or 'nie uruchomiono' }}</span></div>
+    <div class="card-body"><p class="faint">Ostatnia synchronizacja: {{ s.last_sync_at or '—' }}{% if s.last_error %} · błąd {{ s.last_error }}{% endif %}</p>
+      {% if s.provider == 'graph' %}<p>Microsoft Graph: <strong>{{ graph_state.state }}</strong> (konfiguracja w „Lokalizacje źródeł”).</p>{% endif %}
+      <p class="faint">Dla Microsoft Graph wymagane jest tylko uprawnienie aplikacji <strong>Mail.Read</strong>, ograniczone przez IT do skrzynki projektu (Exchange Online RBAC for Applications) — nigdy Mail.Send ani Mail.ReadWrite.</p>
+      <form method="post" action="/admin/mail/sync"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn" type="submit" {% if not s.enabled %}disabled title="Najpierw włącz synchronizację"{% endif %}>{{ icon('refresh') }} Synchronizuj teraz (tylko odczyt)</button></form>
+      <p class="faint">Kursor delta jest przesuwany dopiero po zapisaniu wszystkich wiadomości; ponowne dostarczenie i pełna resynchronizacja nie tworzą duplikatów.</p></div></section>
+</div>
+{% endblock %}

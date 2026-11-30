@@ -1,0 +1,20 @@
+{% extends 'base.html' %}{% from '_ui.html' import icon, badge, empty, page_head, kpi %}
+{% block title %}Pulpit organizacji{% endblock %}
+{% block content %}
+{{ page_head('Pulpit organizacji', (('Organizacja', ''), ('Pulpit organizacji', '')), 'Projekty, którymi kierujesz. Projekty bez aktualnych danych nie są liczone jako zero.') }}
+{% if not complete %}<div class="banner warn" role="status">{{ icon('alert') }}<div><strong>Część projektów nie ma aktualnych danych</strong><p>Sumy obejmują tylko projekty z dostępnym źródłem. Pozostałe oznaczono „brak danych”.</p></div></div>{% endif %}
+<div class="kpis">
+  {{ kpi('Aktywne projekty', active_projects, 'info') }}
+  {{ kpi('Zadania po terminie', totals.overdue, 'danger' if totals.overdue else 'ok') }}
+  {{ kpi('Zagrożenia i blokady', totals.at_risk, 'warn' if totals.at_risk else 'ok') }}
+  {{ kpi('Otwarte przekazania', totals.handoffs, 'warn' if totals.handoffs else 'ok') }}
+  {{ kpi('Braki materiałowe', totals.shortages, 'warn' if totals.shortages else 'ok') }}
+  {{ kpi('Decyzje oczekujące', totals.decisions, 'info' if totals.decisions else 'ok') }}
+</div>
+<section class="card">
+  <div class="table-wrap"><table class="table"><thead><tr><th>Projekt</th><th>Źródło danych</th><th>Po terminie</th><th>Zagrożenia</th><th>Przekazania</th><th>Braki</th><th>Decyzje</th><th></th></tr></thead>
+    <tbody>{% for r in rows %}<tr><td><div class="cell-title"><strong>{{ r.project_id }}</strong><span>{{ meta[r.project_id].name if r.project_id in meta else '' }}</span></div></td><td>{{ badge(r.source.status) }}</td>
+      {% for k in ('overdue', 'at_risk', 'handoffs', 'shortages', 'decisions') %}<td>{% if r.available %}{{ r[k] }}{% else %}<span class="faint">brak danych</span>{% endif %}</td>{% endfor %}
+      <td class="u-right"><a class="btn" href="/p/{{ r.project_id }}/dashboard">Otwórz</a></td></tr>{% endfor %}</tbody></table></div>
+</section>
+{% endblock %}
