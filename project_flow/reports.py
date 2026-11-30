@@ -203,14 +203,19 @@ def _daily(c: _Ctx) -> dict:
 
 
 def _materials(c: _Ctx) -> list[dict]:
+    return material_risks(c.of('Material'), c.of('Task'), c.today)
+
+
+def material_risks(materials: dict[str, dict], tasks: dict[str, dict], today: date) -> list[dict]:
+    """Material risks over the given records only. A caller with a department scope passes the ACL projection
+    (acl.filter_state), so no risk can be derived from a record the scope may not see (PF-001)."""
     items = []
-    tasks = c.of('Task')
-    for mid, m in sorted(c.of('Material').items()):
+    for mid, m in sorted(materials.items()):
         if m.get('status') == 'DELIVERED':
             continue
-        due, eta = tasks.get(m.get('task_id', ''), {}).get('due_date', ''), m.get('eta', '')
+        due, eta = (tasks.get(m.get('task_id') or '') or {}).get('due_date') or '', m.get('eta') or ''
         reasons = (['SHORTAGE'] if m.get('status') == 'SHORTAGE' else []) + \
-            (['ETA_PASSED'] if eta and eta < c.today.isoformat() else []) + \
+            (['ETA_PASSED'] if eta and eta < today.isoformat() else []) + \
             (['ETA_AFTER_TASK_DUE'] if eta and due and eta > due else []) + (['ETA_UNKNOWN'] if not eta else [])
         if reasons:
             items.append({'material_id': mid, 'task_id': m.get('task_id'), 'description': m.get('description', ''),

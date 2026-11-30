@@ -77,7 +77,7 @@
       <thead><tr><th>Materiał</th><th>Dział</th><th>Status</th><th>ETA</th><th>Zadanie</th><th>Wpływ</th></tr></thead>
       <tbody>{% for m in view.materials %}
         <tr><td><div class="cell-title"><strong>{{ m.description }}</strong><span>{{ m.material_id }}</span></div></td><td>{{ dept(m.department, True) }}</td>
-          <td>{{ badge(m.status) }}</td><td>{{ m.eta or 'brak' }}</td><td class="faint">{{ m.task_id }} · {{ m.task_title }} (termin {{ m.task_due or 'brak' }})</td>
+          <td>{{ badge(m.status) }}</td><td>{{ m.eta or 'brak' }}</td><td class="faint">{% if m.task_id %}{{ m.task_id }} · {{ m.task_title }} (termin {{ m.task_due or 'brak' }}){% else %}—{% endif %}</td>
           <td>{% if m.reasons %}{% for r in m.reasons %}<span class="badge danger plain">{{ {'SHORTAGE': 'Brak materiału', 'ETA_PASSED': 'ETA minęła', 'ETA_AFTER_TASK_DUE': 'ETA po terminie zadania', 'ETA_UNKNOWN': 'Brak ETA'}[r] }}</span> {% endfor %}{% else %}<span class="faint">bez wpływu</span>{% endif %}</td></tr>{% endfor %}
       </tbody></table></div>
     {% if not view.materials %}{{ empty('Brak materiałów w arkuszu projektu', '', 'package') }}{% endif %}

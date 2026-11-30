@@ -78,7 +78,8 @@ def build_context(conn_ctl, conn_data, user: dict, project_id: str, now: datetim
     moment = store.utc_stamp(now)
     ps = connect.project_state(conn_data, entry, moment)
     state = acl.filter_state(ps['state'] or {}, scope)
-    raw = {k: v for k, v in ps['raw'].items() if k in state}
+    shown = None if scope.is_pm else acl.visible_tasks(ps['state'] or {}, scope)  # field-level ACL also for raw records
+    raw = {k: v if shown is None else acl.redact(k[0], v, shown) for k, v in ps['raw'].items() if k in state}
     events = []
     for eid, etype, kind, key, fld, old, new, at in conn_data.execute(
             "SELECT id, event_type, entity_kind, entity_key, coalesce(field, ''), coalesce(old_value, ''), coalesce(new_value, ''), created_at "
@@ -222,8 +223,10 @@ class DeterministicProvider(Provider):
                       else 'ETA minęła' if m.get('eta') and m['eta'] < ctx.today.isoformat() and m.get('status') != 'DELIVERED'
                       else 'brak ETA' if not m.get('eta') and m.get('status') != 'DELIVERED' else '')
             if reason:
-                eid = ctx.cite('Material', mid, f"{m.get('status', '')} · ETA {m.get('eta') or 'brak'} · zadanie {m.get('task_id', '')}")
-                rows.append(f"{mid} {m.get('description', '')}: {reason} (ETA {m.get('eta') or 'brak'}, zadanie {m.get('task_id', '')} termin {due or 'brak'}) [{eid}]")
+                task = f" · zadanie {m['task_id']}" if m.get('task_id') else ''  # empty when the task is outside the scope
+                eid = ctx.cite('Material', mid, f"{m.get('status', '')} · ETA {m.get('eta') or 'brak'}{task}")
+                link = f", zadanie {m['task_id']} termin {due or 'brak'}" if m.get('task_id') else ''
+                rows.append(f"{mid} {m.get('description', '')}: {reason} (ETA {m.get('eta') or 'brak'}{link}) [{eid}]")
         return (['Materiały wymagające uwagi:'] + rows) if rows else [self._none('braków materiałowych', ctx)], []
 
     def _devices(self, ctx: Context, q: str):

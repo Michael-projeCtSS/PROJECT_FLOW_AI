@@ -10,7 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-from .. import connect, reports
+from .. import acl, connect, reports
 
 PM = 'PROJECT_MANAGER'
 OPEN_HANDOFF = ('PENDING', 'READY', 'REJECTED')
@@ -187,20 +187,24 @@ def dashboard(conn: sqlite3.Connection, root: Path, access: Access, now: datetim
                 handoffs=[h for h in handoff_rows(state, access) if h['status'] in OPEN_HANDOFF][:6],
                 events=recent_events(conn, state, access, now, 8))
     if access.role == 'PURCHASING' or access.is_pm:
-        daily = report if access.is_pm else reports.build(conn, root, access.project_id, 'daily', now)
-        view['materials'] = materials(state, daily['sections']['material_shortages'])
+        view['materials'] = materials(state, acl.scope_for(access.entry, access.role), today)
     if access.role == 'ASSEMBLY':
         view['missing_documents'] = [h for h in handoff_rows(state, access, only_mine=True)
                                      if h['incoming'] and h['status'] != 'ACCEPTED']
     return view
 
 
-def materials(state: dict, risks: list[dict]) -> list[dict]:
-    reasons = {m['material_id']: m['reasons'] for m in risks}
-    tasks = of(state, 'Task')
-    return [{'material_id': mid, **m, 'task_title': tasks.get(m.get('task_id', ''), {}).get('title', ''),
-             'task_due': tasks.get(m.get('task_id', ''), {}).get('due_date', ''), 'reasons': reasons.get(mid, [])}
-            for mid, m in sorted(of(state, 'Material').items())]
+def materials(state: dict, scope: acl.Scope, today: date) -> list[dict]:
+    """Materials table (PF-001) on the shared ACL projection: only materials the scope may see, with the linked task's
+    id, title and due date only when the scope may also see that task (otherwise the row looks like a material without
+    a linked task). Risks are computed on the same projection, so a risk derived from an invisible task cannot appear.
+    The coordinator's projection is the full state."""
+    view = acl.filter_state(state, scope)
+    tasks, items = of(view, 'Task'), of(view, 'Material')
+    reasons = {m['material_id']: m['reasons'] for m in reports.material_risks(items, tasks, today)}
+    return [{'material_id': mid, **m, 'task_title': tasks.get(m.get('task_id') or '', {}).get('title', ''),
+             'task_due': tasks.get(m.get('task_id') or '', {}).get('due_date', ''), 'reasons': reasons.get(mid, [])}
+            for mid, m in sorted(items.items())]
 
 
 def flow(state: dict, access: Access) -> dict:
