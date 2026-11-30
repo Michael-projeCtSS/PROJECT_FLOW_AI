@@ -169,7 +169,7 @@ def _event_department(ev: dict, ctx: _Ctx) -> str:
         return ctx.state.get(('Task', key), {}).get('department') or UNKNOWN
     if kind in ('Handoff', 'HandoffState'):
         return ctx.state.get((kind, key), {}).get('from_department') or UNKNOWN
-    if kind in ('Document', 'Material', 'Change'):
+    if kind in ('Document', 'Material', 'Change', 'Equipment', 'IOPoint', 'Commissioning'):  # Sprint 09: mapped records too
         return ctx.state.get((kind, key), {}).get('department') or UNKNOWN
     if kind == 'Dependency':
         task_id = ctx.state.get((kind, key), {}).get('task_id', '')

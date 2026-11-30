@@ -6,7 +6,7 @@ Dane syntetyczne, środowisko LOCAL (127.0.0.1). Model językowy i Microsoft Gra
 
 ### 1. Trwałe środowisko LOCAL (127.0.0.1) i pierwszy administrator z kreatora
 - **tryb**: LOCAL
-- **schemat**: {"dane": 11, "kontrola": 21}
+- **schemat**: {"dane": 12, "kontrola": 22}
 - **kreator_zamknięty**: true
 
 ### 2. Projekt DEMO-D i zespół (działy, konta ról, cztery zmapowane skoroszyty)
@@ -54,7 +54,7 @@ Dane syntetyczne, środowisko LOCAL (127.0.0.1). Model językowy i Microsoft Gra
 ### 11. Kopia zapasowa obu baz, konfiguracji i plików źródłowych (bez sekretów)
 - **kopia**: pf-backup-20261128T111000Z-manual.zip
 - **pliki**: 12
-- **schemat**: {"data": 11, "control": 21}
+- **schemat**: {"data": 12, "control": 22}
 - **stan**: {"snapshoty": 7, "zdarzenia": 11, "wiadomości": 1, "sprawy": 2}
 
 ### 12. Restart i odtworzenie kopii bez duplikatów
