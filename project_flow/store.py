@@ -655,8 +655,12 @@ SUPERSEDED = {'outcome': 'SUPERSEDED', 'snapshot_id': None, 'activated': False, 
 
 def _record_snapshot(conn: sqlite3.Connection, snapshot: Snapshot, as_of: date, stamp: str,
                      workflow: dict | None = None, context: State | None = None, consolidated: bool = False,
-                     observation: int | None = None) -> dict:
+                     observation: int | None = None, expected_activation: int | None = None) -> dict:
     ident = (snapshot.project_id, snapshot.source_id)
+    if expected_activation is not None:  # A03: the preview's source state, checked in THIS write transaction
+        current = conn.execute('SELECT coalesce(max(id), 0) FROM snapshot_activations WHERE project_id = ? AND source_id = ?', ident).fetchone()[0]
+        if current != expected_activation:
+            raise StoreError('STALE_PREVIEW')
     if observation is None:  # a caller without a reservation: the read is observed now (newest)
         observation = _next_observation(conn, *ident)
     elif _superseded(conn, *ident, observation, stamp, 'SUCCESS'):
@@ -841,7 +845,7 @@ def raw_state_at(conn: sqlite3.Connection, project_id: str, source_id: str, mome
 
 
 def record_source(conn: sqlite3.Connection, snapshot: Snapshot, as_of: date, now: datetime, workflow: dict | None = None,
-                  context: State | None = None, observation: int | None = None) -> dict:
+                  context: State | None = None, observation: int | None = None, expected_activation: int | None = None) -> dict:
     """Record a successful read of any source (primary or mapped import) in one transaction. `context`: current
     entities of the project's other sources, used only to resolve notification recipients. `observation`: the number
     reserved before the read (PF-004); a read older than an already persisted one returns outcome SUPERSEDED."""
@@ -849,7 +853,8 @@ def record_source(conn: sqlite3.Connection, snapshot: Snapshot, as_of: date, now
     try:
         with transaction(conn):
             _ensure_project(conn, snapshot.project_id)
-            return _record_snapshot(conn, snapshot, as_of, stamp, workflow, context, observation=observation)
+            return _record_snapshot(conn, snapshot, as_of, stamp, workflow, context, observation=observation,
+                                    expected_activation=expected_activation)
     except StoreError:
         raise
     except Exception as exc:

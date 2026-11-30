@@ -401,10 +401,15 @@ def _finalize(conn_ctl, token: str, actor: dict, result: dict, recovered: bool) 
         if row is None:
             raise ConnectError('Import nie jest w toku.')
         cfg = json.loads(row[4])
-        old = json.loads(conn_ctl.execute('SELECT config_json FROM data_sources WHERE source_id = ?', (row[1],)).fetchone()[0])
-        if old != cfg:
-            conn_ctl.execute('UPDATE data_sources SET config_json = ?, mapping_version = ?, config_version = config_version + 1 '
-                             'WHERE source_id = ?', (json.dumps(cfg, ensure_ascii=False), row[3], row[1]))
+        current = conn_ctl.execute('SELECT config_json, config_version FROM data_sources WHERE source_id = ?', (row[1],)).fetchone()
+        expected = conn_ctl.execute('SELECT source_version FROM import_previews WHERE token = ?', (token,)).fetchone()[0]
+        if json.loads(current[0]) != cfg:
+            if current[1] == expected:  # A03: only on top of the settings the preview was made with — never over newer ones
+                conn_ctl.execute('UPDATE data_sources SET config_json = ?, mapping_version = ?, config_version = config_version + 1 '
+                                 'WHERE source_id = ? AND config_version = ?', (json.dumps(cfg, ensure_ascii=False), row[3], row[1], expected))
+            else:
+                control.audit(conn_ctl, actor, 'SOURCE_IMPORT_CONFIG_KEPT', project_id=row[0], target=row[1],
+                              new={'kept_config_version': current[1], 'preview_config_version': expected})
         conn_ctl.execute("UPDATE import_previews SET state = 'USED', used = 1 WHERE token = ?", (token,))
         control.audit(conn_ctl, actor, 'SOURCE_IMPORTED', project_id=row[0], target=row[1],
                       new={'sha256': row[2], 'snapshot_identity': row[5], 'mapping_version': row[3],
@@ -465,16 +470,23 @@ def commit(conn_data, conn_ctl, root: Path, source: dict, token: str, raw: bytes
     with control._tx(conn_ctl, actor):
         # PF-002: a designation withdrawn after the preview wins — checked in the same transaction as the reservation
         control.require_source_operator(conn_ctl, actor, fresh['project_id'])
+        now_cfg = conn_ctl.execute('SELECT config_version, active FROM data_sources WHERE source_id = ?', (fresh['source_id'],)).fetchone()
+        if now_cfg is None or now_cfg[0] != row[5] or not now_cfg[1]:  # A03: settings changed while the file was parsed
+            raise ConnectError('Zmieniły się ustawienia źródła od podglądu — wykonaj nowy podgląd.')
         if conn_ctl.execute("UPDATE import_previews SET state = 'COMMITTING' WHERE token = ? AND state = 'PENDING'", (token,)).rowcount != 1:
             raise ConnectError('Podgląd został już użyty — wykonaj nowy podgląd.')
     snapshot = Snapshot(fresh['project_id'], fresh['source_id'], row[9], (), tuple(entities), row[0], row[6], row[1])
-    try:
-        result = record_source(conn_data, snapshot, as_of, now, workflow, routing_context(conn_data, entry, fresh['source_id'], utc_stamp(now)))
+    try:  # A03: the preview's source state (state_ref) is re-checked inside the data transaction that records it
+        result = record_source(conn_data, snapshot, as_of, now, workflow, routing_context(conn_data, entry, fresh['source_id'], utc_stamp(now)),
+                               expected_activation=row[7])
     except Exception as exc:
+        stale = getattr(exc, 'code', '') == 'STALE_PREVIEW'
         with control._tx(conn_ctl):  # release without re-checking the actor: the approval must never stay reserved
             conn_ctl.execute("UPDATE import_previews SET state = 'PENDING' WHERE token = ? AND state = 'COMMITTING'", (token,))
-            control.audit(conn_ctl, actor, 'SOURCE_IMPORT_FAILED', project_id=fresh['project_id'], target=fresh['source_id'],
-                          new={'sha256': row[0]}, result='ERROR')
+            control.audit(conn_ctl, actor, 'SOURCE_IMPORT_STALE' if stale else 'SOURCE_IMPORT_FAILED', project_id=fresh['project_id'],
+                          target=fresh['source_id'], new={'sha256': row[0]}, result='ERROR')
+        if stale:
+            raise ConnectError('Zmienił się stan źródła od podglądu (inny import zapisał nowsze dane) — wykonaj nowy podgląd.') from exc
         raise ConnectError('Import nie został zapisany (błąd zapisu danych). Stan projektu bez zmian — możesz ponowić zatwierdzenie.') from exc
     try:
         _finalize(conn_ctl, token, actor, result, recovered=False)
@@ -504,8 +516,8 @@ def ingest(conn_data, root: Path, source: dict, as_of: date, now: datetime, work
         code = 'IMPORT_REJECTED'
     if code:
         if not record_source_failure(conn_data, source['project_id'], source['source_id'], code, as_of, now, workflow, observation):
-            return {'outcome': 'SUPERSEDED', 'error_code': None, 'observation': observation}
-        return {'outcome': 'FAILED', 'error_code': code, 'observation': observation}
+            return {'outcome': 'SUPERSEDED', 'error_code': None}
+        return {'outcome': 'FAILED', 'error_code': code}
     sha, mh = file_sha(raw), mapping_hash(cfg)
     snapshot = Snapshot(source['project_id'], source['source_id'], snapshot_identity(sha, mh, source.get('owner') or '', source['type']),
                         (), tuple(entities), sha, source['mapping_version'], mh)
@@ -513,7 +525,7 @@ def ingest(conn_data, root: Path, source: dict, as_of: date, now: datetime, work
                            observation=observation)
     if result['outcome'] != 'SUPERSEDED':
         detect_consolidated(conn_data, entry, now)
-    return {**result, 'observation': observation}
+    return result
 
 
 def _freshness(entry: dict, moment: str) -> tuple[date, int]:
@@ -741,6 +753,8 @@ def _load_source(conn_ctl, source_id: str) -> dict:
 def update_source(conn_ctl, actor: dict, root: Path, source_id: str, form: dict) -> None:
     control.require_admin(actor)
     old = source(conn_ctl, source_id)
+    if conn_ctl.execute("SELECT 1 FROM import_previews WHERE source_id = ? AND state = 'COMMITTING'", (source_id,)).fetchone():
+        raise ConnectError('Trwa zatwierdzanie importu tego źródła — zmień ustawienia po jego zakończeniu.')  # A03
     if old['is_primary']:
         # Sprint 08 / L09: the primary Tasks workbook may be read from an approved network folder or SharePoint; its
         # identity (the registry path, used by snapshots, events and reports) never changes here

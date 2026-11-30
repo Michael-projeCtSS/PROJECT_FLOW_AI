@@ -46,3 +46,10 @@ Ochrony P00.1 dla każdego pliku (rozmiar, rozpakowanie, metadane pakietu, makra
 - Źródło główne (Tasks) pozostaje w kontrakcie P00/P02 — nie jest mapowane kreatorem; raport zewnętrzny korzysta tylko z zatwierdzonych faktów publicznych źródła głównego.
 - Odświeżanie źródeł monitorowanych jest ręczne (przycisk) — harmonogram odczytów to P09; CLI P00 (`--ingest`) bez dostawcy rejestru nie uruchamia detekcji skonsolidowanej.
 - Tylko lokalne pliki XLSX; SharePoint/SMB — P07.
+
+## Zatwierdzanie importu a równoległe zapisy (A03)
+- Aktualność podglądu (`state_ref` = ostatnia aktywacja źródła) jest sprawdzana **w transakcji danych, która zapisuje snapshot**. Jeśli między podglądem a zapisem inny proces zapisał nowsze dane (import automatyczny, drugi podgląd, powrót B→C→B), zatwierdzenie zostaje odrzucone. Token wraca do stanu `PENDING`, w audycie pojawia się `SOURCE_IMPORT_STALE`, nie powstają żadne zdarzenia.
+- Wersja ustawień źródła jest sprawdzana w transakcji rezerwacji. W trakcie zatwierdzania (`COMMITTING`) ustawień źródła nie można zmienić.
+- Finalizacja zapisuje mapowanie tylko na wersji ustawień, z której powstał podgląd. Nowszych ustawień nigdy nie nadpisuje (`SOURCE_IMPORT_CONFIG_KEPT`).
+- Przerwanie między rezerwacją a finalizacją dokańcza `recover_imports`.
+- Testy: `tests/test_import_commit_race.py`.
