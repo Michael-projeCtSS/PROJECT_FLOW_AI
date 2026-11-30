@@ -16,7 +16,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from . import control, model, reports
+from . import acl, control, model, reports
 from .core import MAX_FILE, InputError, Snapshot, day, safe_workbook
 from .store import is_consolidated, raw_state_at, record_consolidated, record_source, record_source_failure, utc_stamp
 from .workflow import derive
@@ -553,11 +553,25 @@ def cleanup(conn_ctl, root: Path, now: datetime) -> dict:
     return {'previews': previews, 'files': files}
 
 
-def device_cards(conn_data, conn_ctl, entry: dict, moment: str) -> dict:
+def device_cards(conn_data, conn_ctl, entry: dict, moment: str, scope: acl.Scope | None = None) -> dict:
     """Cards joined only through explicitly configured relations; diagnostics for missing keys, duplicates,
-    ambiguous 1:1 matches and orphans. Unavailable sources are reported, never filled with older data."""
-    usable = {s['source_id'] for s in project_state(conn_data, entry, moment)['sources'] if s['usable']}
-    srcs = {s['source_id']: s for s in control.sources(conn_ctl, entry['project_id']) if s['active'] and s['source_id'] in usable}
+    ambiguous 1:1 matches and orphans. Unavailable sources are reported, never filled with older data.
+
+    PF-006: every record carries its provenance (`meta`: source, kind, record key) and, when the consolidated model keeps
+    another source's record for the same key (source priority), that winning source — a card never silently shows a
+    value other screens do not use. With a department `scope` the cards are projected record by record by
+    acl.project_cards (diagnostics are for the coordinator only)."""
+    ps = project_state(conn_data, entry, moment)
+    usable = {s['source_id'] for s in ps['sources'] if s['usable']}
+    every = control.sources(conn_ctl, entry['project_id'])
+    kinds = {s['source_id']: KIND_BY_TYPE.get(s['type'], '') for s in every}
+    srcs = {s['source_id']: s for s in every if s['active'] and s['source_id'] in usable}
+    origin = ps.get('origin') or {}
+
+    def provenance(sid: str, kind: str, key: str, join: str) -> dict:
+        winner = origin.get((kind, key))
+        return {'source_id': sid, 'kind': kind, 'record_key': key, 'join_field': join,
+                'model_source': winner if winner and winner != sid else None}
     relations = conn_ctl.execute('SELECT name, from_source_id, from_field, to_source_id, to_field, cardinality FROM source_relations '
                                  'WHERE project_id = ? AND active = 1 ORDER BY id', (entry['project_id'],)).fetchall()
     cache: dict[str, dict | None] = {}
@@ -588,16 +602,24 @@ def device_cards(conn_data, conn_ctl, entry: dict, moment: str) -> dict:
         for value, keys in by_value.items():
             if len(keys) > 1:
                 diagnostics.append({'kind': 'DUPLICATE', 'relation': name, 'detail': f'{fsrc}: {value} w rekordach {", ".join(keys)}'})
-            c = cards.setdefault(value, {'key': value, 'records': {fsrc: anchors[keys[0]]}, 'links': {}})
+            c = cards.setdefault(value, {'key': value, 'records': {}, 'meta': {}, 'links': {}})
+            if fsrc not in c['records']:
+                c['records'][fsrc] = anchors[keys[0]]
+                c['meta'][fsrc] = provenance(fsrc, kinds.get(fsrc, ''), keys[0], ffield)
             matches = [] if targets is None else [{'key': k, **f} for k, f in sorted(targets.items()) if f.get(tfield) == value]
             if card == '1:1' and len(matches) > 1:
                 diagnostics.append({'kind': 'AMBIGUOUS', 'relation': name, 'detail': f'{value}: {len(matches)} dopasowania w {tsrc}'})
-            c['links'][name] = {'source': tsrc, 'available': targets is not None, 'matches': matches}
+            c['links'][name] = {'source': tsrc, 'kind': kinds.get(tsrc, ''), 'field': tfield, 'available': targets is not None,
+                                'matches': matches,
+                                'meta': {m['key']: provenance(tsrc, kinds.get(tsrc, ''), m['key'], tfield) for m in matches}}
         if targets is not None:
             for key, f in sorted(targets.items()):
                 if f.get(tfield) and f.get(tfield) not in by_value:
                     diagnostics.append({'kind': 'ORPHAN', 'relation': name, 'detail': f'{tsrc} {key}: {tfield}={f.get(tfield)} bez rekordu w {fsrc}'})
-    return {'cards': [cards[k] for k in sorted(cards)], 'diagnostics': diagnostics,
+    result = [cards[k] for k in sorted(cards)]
+    if scope is not None and not scope.is_pm:
+        result, diagnostics = acl.project_cards(result, ps['state'] or {}, scope), []
+    return {'cards': result, 'diagnostics': diagnostics,
             'relations': [{'name': r[0], 'from': f'{r[1]}.{r[2]}', 'to': f'{r[3]}.{r[4]}', 'cardinality': r[5]} for r in relations]}
 
 

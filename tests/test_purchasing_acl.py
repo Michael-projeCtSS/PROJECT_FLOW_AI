@@ -177,3 +177,20 @@ def test_copilot_material_answer_follows_the_same_projection(plant):
     assert tid not in text + cited and title not in text and due not in text
     assert all(tid not in json.dumps(v, ensure_ascii=False) for v in ctx.raw.values())
     assert tid in pm_text and FOREIGN[0] in pm_text
+
+
+def test_revoked_role_loses_the_materials_on_the_next_request(tmp_path):
+    """CT-01: a role change is effective on the very next request of an existing session (no cached projection)."""
+    from project_flow import control
+    ws = prepare_demo(tmp_path, password=PASSWORD)
+    client = make_client(ws)
+    assert login(client, 'zakupy').status_code == 303
+    assert 'M-01' in client.get(f'/p/{PID}/dashboard').text
+    ctl, data = dbs(ws)
+    try:
+        control.set_project_role(ctl, user(ctl, 'admin'), user(ctl, 'zakupy')['id'], PID, None)
+    finally:
+        ctl.close()
+        data.close()
+    response = client.get(f'/p/{PID}/dashboard')
+    assert response.status_code == 403 and 'M-01' not in response.text

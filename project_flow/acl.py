@@ -58,7 +58,16 @@ def visible(state: dict, kind: str, key: str, scope: Scope | None, tasks: set[st
         return (kind, key) in state
     if scope.role is None or (kind, key) not in state:
         return False
-    e, depts = state[(kind, key)], scope.departments
+    return visible_record(state, kind, key, state[(kind, key)], scope, tasks)
+
+
+def visible_record(state: dict, kind: str, key: str, e: dict, scope: Scope, tasks: set[str] | None = None) -> bool:
+    """The record rule applied to given fields `e` (e.g. a source's own record shown next to the model's value)."""
+    if scope.is_pm:
+        return True
+    if scope.role is None:
+        return False
+    depts = scope.departments
     if kind in ('Task', 'Readiness', 'Dependency', 'Material', 'Change') and tasks is None:
         tasks = visible_tasks(state, scope)
     if kind in ('Task', 'Readiness'):
@@ -99,3 +108,55 @@ def filter_state(state: dict, scope: Scope | None) -> dict:
     tasks = visible_tasks(state, scope) if scope.role is not None else set()
     return {k: redact(k[0], v, tasks) for k, v in state.items()
             if k[0] != 'Finding' and visible(state, k[0], k[1], scope, tasks)}
+
+
+# PF-006: the one explicit cross-department exception. On a device card (records joined ONLY by relations an
+# administrator configured), a record of another department that is linked to a card the scope may see is shown with
+# these fields and the relation's join field — enough for the I/O signal and FAT/SAT context of a device, without
+# serial numbers, quantities, dates of deliveries, owners or task links. Pilot default until the Product Owner
+# confirms the field list per department (docs/ACL.md); everything not listed stays hidden.
+RELATION_FIELDS = {
+    'Equipment': ('tag', 'name', 'description', 'cabinet'),
+    'IOPoint': ('io_tag', 'device', 'signal', 'cabinet', 'channel', 'doc_id'),
+    'Commissioning': ('test_id', 'device', 'test_type', 'planned_date', 'test_result'),
+    'Change': ('change_id', 'title', 'status', 'device'),
+    'Document': ('doc_id', 'title', 'revision', 'status'),
+    'Material': ('material_id', 'description', 'status'),
+}
+
+
+def relation_fields(kind: str, fields: dict, join_field: str) -> dict:
+    allowed = set(RELATION_FIELDS.get(kind, ())) | {join_field}
+    return {f: v for f, v in fields.items() if f in allowed}
+
+
+def project_cards(cards: list[dict], state: dict, scope: Scope | None) -> list[dict]:
+    """Device cards under the shared rule (PF-006), record by record: a card is shown when at least one of its records
+    is visible to the scope; visible records keep their fields (with task links redacted), records of other departments
+    keep only relation_fields and are marked as shared. The coordinator (and the system) sees the full cards."""
+    if scope is None or scope.is_pm:
+        return cards
+    tasks = visible_tasks(state, scope) if scope.role is not None else set()
+    out = []
+    for card in cards:
+        records, meta, own_any = {}, {}, False
+        for sid, fields in card['records'].items():
+            m = dict(card['meta'][sid])
+            own = visible_record(state, m['kind'], m['record_key'], fields, scope, tasks)
+            own_any |= own
+            records[sid] = redact(m['kind'], fields, tasks) if own else relation_fields(m['kind'], fields, m['join_field'])
+            meta[sid] = {**m, 'shared': not own}
+        links = {}
+        for name, link in card['links'].items():
+            matches, link_meta = [], {}
+            for match in link['matches']:
+                key, fields = match['key'], {f: v for f, v in match.items() if f != 'key'}
+                own = visible_record(state, link['kind'], key, fields, scope, tasks)
+                own_any |= own
+                shown = redact(link['kind'], fields, tasks) if own else relation_fields(link['kind'], fields, link['field'])
+                matches.append({'key': key, **shown})
+                link_meta[key] = {**link['meta'].get(key, {}), 'shared': not own}
+            links[name] = {**link, 'matches': matches, 'meta': link_meta}
+        if own_any:
+            out.append({**card, 'records': records, 'meta': meta, 'links': links})
+    return out

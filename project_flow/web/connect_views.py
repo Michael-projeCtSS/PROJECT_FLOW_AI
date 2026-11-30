@@ -12,7 +12,7 @@ from urllib.parse import quote
 from fastapi import Request
 from fastapi.responses import RedirectResponse
 
-from .. import connect, control, maintenance, reports, source_io, store
+from .. import acl, connect, control, maintenance, reports, source_io, store
 from ..core import MAX_FILE
 from . import auth, data
 
@@ -479,10 +479,7 @@ def install(app, cfg, dbs, user_of, render, read_form, one, admin_of) -> None:
             user = user_of(request, aconn)
             access = data.access_for(user, pid, cfg.root)
             src = data.snapshot(dconn, access, cfg.clock())[0]
-            view = connect.device_cards(dconn, aconn, access.entry, reports.utc_text(cfg.clock()))
-            if not access.is_pm:  # department users see only cards that contain their department's records
-                def mine(card):
-                    records = list(card['records'].values()) + [m for link in card['links'].values() for m in link['matches']]
-                    return any(r.get('department') in access.departments for r in records)
-                view = {**view, 'cards': [c for c in view['cards'] if mine(c)], 'diagnostics': []}
+            # PF-006: the shared rule record by record (acl.project_cards), not a whole-card filter
+            view = connect.device_cards(dconn, aconn, access.entry, reports.utc_text(cfg.clock()),
+                                        scope=acl.scope_for(access.entry, access.role))
         return render(request, 'cards.html', {'access': access, 'active': 'cards', 'source': src, 'view': view})
