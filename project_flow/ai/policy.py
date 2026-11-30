@@ -96,6 +96,9 @@ def set_permission(conn_ctl, actor: dict, user_id: int, permission: str, granted
     if permission not in PERMISSIONS:
         raise ValueError('Nieznane uprawnienie.')
     target = control.user(conn_ctl, user_id)
+    if granted:  # A01: a second administrator approves it in ENFORCED mode (also for oneself). AI_EXTERNAL adds no
+        # content access — it lets data the user can already see reach an external model — so no hard self-ban
+        control.gate(conn_ctl, actor, 'PERMISSION', user_id, payload={'permission': permission})
     with control._tx(conn_ctl, actor):
         if granted:
             conn_ctl.execute('INSERT INTO user_permissions VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING',

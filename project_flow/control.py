@@ -11,7 +11,7 @@ import json
 import re
 import secrets
 import sqlite3
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -166,13 +166,18 @@ def create_user(conn: sqlite3.Connection, actor: dict, username: str, display_na
         raise ControlError('Nieprawidłowa rola systemowa.')
     if conn.execute('SELECT 1 FROM users WHERE username = ?', (username,)).fetchone():
         raise ControlError('Login jest już zajęty.')
+    mode = gate(conn, actor, 'CREATE_ADMIN', None, payload={'username': username, 'display_name': display_name,
+                                                            'department_id': department_id}) if system_role == 'ADMIN' else None
     password = temporary_password()
     with _tx(conn, actor):
         user_id = conn.execute('INSERT INTO users (username, display_name, password_hash, system_role, must_change_password, '
-                               'department_id) VALUES (?, ?, ?, ?, 1, ?)',
-                               (username, display_name, auth.hash_password(password), system_role, department_id)).lastrowid
+                               'department_id, credential_issuer) VALUES (?, ?, ?, ?, 1, ?, ?)',
+                               (username, display_name, auth.hash_password(password), system_role, department_id,
+                                actor.get('username') or 'system')).lastrowid
         audit(conn, actor, 'USER_CREATED', target=username,
-              new={'display_name': display_name, 'system_role': system_role, 'department_id': department_id})
+              new={'display_name': display_name, 'system_role': system_role, 'department_id': department_id,
+                   **({'duty_separation': mode} if mode else {})})
+        _refresh_duty_mode(conn, actor)
     return user_id, password
 
 
@@ -186,6 +191,14 @@ def update_user(conn: sqlite3.Connection, actor: dict, user_id: int, display_nam
     old = user(conn, user_id)
     if system_role not in ('USER', 'ADMIN') or not 2 <= len(display_name.strip()) <= 80:
         raise ControlError('Sprawdź nazwę wyświetlaną i rolę systemową.')
+    if old['system_role'] != 'ADMIN' and system_role == 'ADMIN':  # A01: promotion is a privileged change
+        if _self(actor, user_id):
+            raise ControlError(SELF_GRANT)
+        try:
+            gate(conn, actor, 'ADMIN_ROLE', user_id)
+        except AccessRequested:
+            update_user(conn, actor, user_id, display_name, 'USER', department_id)  # the other fields apply now
+            raise
     with _tx(conn, actor):
         old = user(conn, user_id)  # re-read inside the transaction: the last-admin rule is checked atomically
         if old['system_role'] == 'ADMIN' and system_role != 'ADMIN' and old['active'] and _active_admins(conn) <= 1:
@@ -194,6 +207,7 @@ def update_user(conn: sqlite3.Connection, actor: dict, user_id: int, display_nam
                      (display_name.strip(), system_role, department_id, user_id))
         if old['system_role'] != system_role:
             conn.execute('DELETE FROM sessions WHERE user_id = ?', (user_id,))  # changed rights: sign in again
+            _refresh_duty_mode(conn, actor)
         audit(conn, actor, 'USER_UPDATED', target=old['username'],
               old={'display_name': old['display_name'], 'system_role': old['system_role'], 'department_id': old['department_id']},
               new={'display_name': display_name.strip(), 'system_role': system_role, 'department_id': department_id})
@@ -202,6 +216,10 @@ def update_user(conn: sqlite3.Connection, actor: dict, user_id: int, display_nam
 def set_active(conn: sqlite3.Connection, actor: dict, user_id: int, active: bool) -> None:
     require_admin(actor)
     old = user(conn, user_id)
+    if active and not old['active'] and _privileged(conn, user_id):  # A01: restores privileges
+        if _self(actor, user_id):
+            raise ControlError(SELF_GRANT)
+        gate(conn, actor, 'REACTIVATE', user_id)
     with _tx(conn, actor):
         old = user(conn, user_id)
         if not active and old['system_role'] == 'ADMIN' and old['active'] and _active_admins(conn) <= 1:
@@ -211,6 +229,8 @@ def set_active(conn: sqlite3.Connection, actor: dict, user_id: int, active: bool
             conn.execute('DELETE FROM sessions WHERE user_id = ?', (user_id,))
         audit(conn, actor, 'USER_ACTIVATED' if active else 'USER_DEACTIVATED', target=old['username'],
               old={'active': old['active']}, new={'active': active})
+        if active:
+            _refresh_duty_mode(conn, actor)
 
 
 def set_project_role(conn: sqlite3.Connection, actor: dict, user_id: int, project_id: str, role: str | None) -> None:
@@ -225,6 +245,7 @@ def set_project_role(conn: sqlite3.Connection, actor: dict, user_id: int, projec
         audit(conn, actor, 'PROJECT_ACCESS_SELF_GRANT_DENIED', project_id=project_id, target=old['username'], new={'role': role},
               result='DENIED')
         raise ControlError(SELF_GRANT)
+    mode = gate(conn, actor, 'PROJECT_ROLE', user_id, project_id, {'role': role}) if role is not None else None
     with _tx(conn, actor):
         if role is None:
             conn.execute('DELETE FROM user_projects WHERE user_id = ? AND project_id = ?', (user_id, project_id))
@@ -232,7 +253,8 @@ def set_project_role(conn: sqlite3.Connection, actor: dict, user_id: int, projec
             conn.execute('INSERT INTO user_projects VALUES (?, ?, ?) ON CONFLICT (user_id, project_id) DO UPDATE SET role = excluded.role',
                          (user_id, project_id, role))
         audit(conn, actor, 'PROJECT_ACCESS_REVOKED' if role is None else 'PROJECT_ACCESS_GRANTED', project_id=project_id,
-              target=old['username'], old={'role': old['projects'].get(project_id)}, new={'role': role})
+              target=old['username'], old={'role': old['projects'].get(project_id)},
+              new={'role': role, **({'duty_separation': mode} if mode else {})})
 
 
 SELF_GRANT = 'Nie można nadać dostępu do treści projektu własnemu kontu — zrobi to inny administrator (rozdział obowiązków).'
@@ -276,6 +298,7 @@ def set_source_operator(conn: sqlite3.Connection, actor: dict, user_id: int, pro
             raise ControlError(SELF_GRANT)
         if target['system_role'] != 'ADMIN' or not target['active']:
             raise ControlError('Operatorem danych może zostać tylko aktywne konto administratora.')
+        gate(conn, actor, 'SOURCE_OPERATOR', user_id, project_id)
     with _tx(conn, actor):
         if enabled:
             conn.execute('INSERT INTO source_operators VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING',
@@ -304,9 +327,13 @@ def source_operators(conn: sqlite3.Connection, user_id: int | None = None) -> li
 def reset_password(conn: sqlite3.Connection, actor: dict, user_id: int) -> str:
     require_admin(actor)
     old = user(conn, user_id)
+    mode = gate(conn, actor, 'PASSWORD_RESET', user_id) if not _self(actor, user_id) and _privileged(conn, user_id) else None
     password = temporary_password()
     with _tx(conn, actor):
-        conn.execute('UPDATE users SET password_hash = ?, must_change_password = 1 WHERE id = ?', (auth.hash_password(password), user_id))
+        conn.execute('UPDATE users SET password_hash = ?, must_change_password = 1, credential_issuer = ? WHERE id = ?',
+                     (auth.hash_password(password), actor.get('username') or 'system', user_id))
+        if mode:
+            audit(conn, actor, 'PRIVILEGED_PASSWORD_RESET', target=old['username'], new={'duty_separation': mode})
         conn.execute('DELETE FROM sessions WHERE user_id = ?', (user_id,))
         audit(conn, actor, 'PASSWORD_RESET', target=old['username'])
     return password
@@ -449,6 +476,7 @@ def create_project(conn: sqlite3.Connection, actor: dict, root: Path, form: dict
         raise ControlError(' '.join(errors))
     workflow = _default_workflow([known[d] for d in dept_ids])
     stamp = _now()
+    enforced = actor.get('id') is not None and duty_mode(conn) == 'ENFORCED'  # A01: the manager role is then a request
     with _tx(conn, actor):
         conn.execute('INSERT INTO projects (project_id, name, description, customer, manager_user_id, planned_start, planned_end, '
                      'status, workflow_json, senders_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
@@ -458,12 +486,17 @@ def create_project(conn: sqlite3.Connection, actor: dict, root: Path, form: dict
         conn.executemany('INSERT INTO project_departments VALUES (?, ?)', [(pid, d) for d in dept_ids])
         conn.execute('INSERT INTO data_sources (source_id, project_id, name, type, path, is_primary, created_at) '
                      "VALUES (?, ?, ?, 'Tasks', ?, 1, ?)", (f'{pid}:tasks', pid, 'Harmonogram (Tasks)', source_path, stamp))
-        if manager_id is not None:
+        if manager_id is not None and not enforced:
             conn.execute("INSERT INTO user_projects VALUES (?, ?, 'PROJECT_MANAGER') ON CONFLICT (user_id, project_id) "
                          "DO UPDATE SET role = 'PROJECT_MANAGER'", (manager_id, pid))
         audit(conn, actor, 'PROJECT_CREATED', project_id=pid, target=pid,
               new={'name': name, 'status': status, 'departments': [known[d]['name'] for d in dept_ids],
                    'source': source_path, 'manager_user_id': manager_id, **dates})
+    if manager_id is not None and enforced:
+        try:
+            gate(conn, actor, 'PROJECT_ROLE', manager_id, pid, {'role': 'PROJECT_MANAGER'})
+        except AccessRequested:
+            pass  # the project exists; its manager role waits for the second administrator
     return pid
 
 
@@ -579,3 +612,227 @@ def audit_entries(conn: sqlite3.Connection, project_id: str = '', actor: str = '
     rows = conn.execute(sql + ' ORDER BY id DESC LIMIT ?', (*args, limit)).fetchall()
     keys = ('id', 'at', 'actor', 'action', 'project_id', 'target', 'old', 'new', 'result')
     return [dict(zip(keys, r)) for r in rows]
+
+
+# --- A01: separation of duties (Alpha 2 final hardening) ------------------------------------------------------------
+# Three duties: technical administration (sources, scheduler, backups, non-privileged accounts), identity management
+# (credentials) and access to project content (project roles, data operators, MAIL_TRIAGE, AI_EXTERNAL, ADMIN role).
+# The app separates them as far as an application can: in ENFORCED mode every privileged change is a persistent
+# request approved by a SECOND administrator who is independent of the requester (neither issued the other's
+# credential). When the requester issued the target's current credential, the approval re-issues it to the approver,
+# so nobody can hand content access to an account whose password they know. BOOTSTRAP (fewer than two independent
+# administrators — a new installation) keeps the installation configurable by one person; every privileged change is
+# then marked in the audit and the admin pages say that separation is not active. An OS administrator with access to the
+# SQLite files is outside this boundary (documented, FINAL_HARDENING.md).
+
+REQUEST_TTL_DAYS = 7
+PRIVILEGED_PERMISSIONS = ('MAIL_TRIAGE', 'AI_EXTERNAL')
+UNTRUSTED_ISSUERS = ('system',)  # synthetic or unknown provenance: never establishes independence
+
+
+class AccessRequested(Exception):
+    """A privileged change was turned into a request for a second administrator (ENFORCED mode)."""
+
+    def __init__(self, request_id: int):
+        super().__init__(f'Utworzono wniosek nr {request_id} — zmiana wymaga zatwierdzenia przez drugiego, niezależnego administratora.')
+        self.request_id = request_id
+
+
+def _account(conn: sqlite3.Connection, user_id: int) -> dict | None:
+    row = conn.execute('SELECT id, username, system_role, active, must_change_password, credential_issuer FROM users WHERE id = ?',
+                       (user_id,)).fetchone()
+    return None if row is None else dict(zip(('id', 'username', 'system_role', 'active', 'must_change_password', 'credential_issuer'), row))
+
+
+def independent(a: dict, b: dict) -> bool:
+    """Two accounts are independent when neither issued the other's current credential."""
+    return a['username'] != b['username'] and a['credential_issuer'] != b['username'] and b['credential_issuer'] != a['username']
+
+
+def _independent_admin_pair(conn: sqlite3.Connection) -> bool:
+    admins = [_account(conn, uid) for (uid,) in conn.execute("SELECT id FROM users WHERE system_role = 'ADMIN' AND active = 1")]
+    trusted = [a for a in admins if a['credential_issuer'] not in UNTRUSTED_ISSUERS]
+    return any(independent(a, b) for i, a in enumerate(trusted) for b in trusted[i + 1:])
+
+
+def duty_mode(conn: sqlite3.Connection) -> str:
+    row = conn.execute('SELECT duty_separation FROM organization WHERE id = 1').fetchone()
+    if row and row[0] == 'ENFORCED':
+        return 'ENFORCED'
+    return 'ENFORCED' if _independent_admin_pair(conn) else 'BOOTSTRAP'
+
+
+def _refresh_duty_mode(conn: sqlite3.Connection, actor: dict | None) -> None:
+    """Inside a write transaction: once two independent administrators exist, ENFORCED is persisted for good."""
+    row = conn.execute('SELECT duty_separation FROM organization WHERE id = 1').fetchone()
+    if row and row[0] != 'ENFORCED' and _independent_admin_pair(conn):
+        conn.execute("UPDATE organization SET duty_separation = 'ENFORCED' WHERE id = 1")
+        audit(conn, actor, 'DUTY_SEPARATION_ENFORCED', new={'mode': 'ENFORCED'})
+
+
+def _privileged(conn: sqlite3.Connection, user_id: int) -> bool:
+    u = _account(conn, user_id)
+    if u is None:
+        return False
+    return u['system_role'] == 'ADMIN' or any(conn.execute(sql, (user_id,)).fetchone() for sql in (
+        'SELECT 1 FROM user_projects WHERE user_id = ?', 'SELECT 1 FROM source_operators WHERE user_id = ?',
+        'SELECT 1 FROM user_permissions WHERE user_id = ?'))
+
+
+def gate(conn: sqlite3.Connection, actor: dict, kind: str, target_user_id: int | None, project_id: str | None = None,
+         payload: dict | None = None) -> str:
+    """Before a privileged change: BOOTSTRAP -> returns 'BOOTSTRAP' (the caller applies it and marks the audit);
+    ENFORCED -> stores a request and raises AccessRequested. A system actor (id None: setup scripts) applies directly."""
+    if actor.get('id') is None:
+        return 'SYSTEM'
+    if duty_mode(conn) != 'ENFORCED':
+        return 'BOOTSTRAP'
+    now = datetime.now(timezone.utc)
+    with _tx(conn, actor):
+        request_id = conn.execute('INSERT INTO access_requests (kind, target_user_id, project_id, payload_json, requested_by, requested_by_id, '
+                                  'requested_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+                                  (kind, target_user_id, project_id, json.dumps(payload or {}, ensure_ascii=False, sort_keys=True),
+                                   actor['username'], actor['id'], now.strftime('%Y-%m-%dT%H:%M:%SZ'),
+                                   (now + timedelta(days=REQUEST_TTL_DAYS)).strftime('%Y-%m-%dT%H:%M:%SZ'))).lastrowid
+        audit(conn, actor, 'ACCESS_REQUESTED', project_id=project_id, target=str(target_user_id or (payload or {}).get('username', '')),
+              new={'request': request_id, 'kind': kind, **(payload or {})})
+    raise AccessRequested(request_id)
+
+
+def access_requests(conn: sqlite3.Connection, state: str | None = 'PENDING') -> list[dict]:
+    now = _now()
+    keys = ('id', 'kind', 'target_user_id', 'project_id', 'payload_json', 'requested_by', 'requested_by_id', 'requested_at', 'expires_at',
+            'state', 'decided_by', 'decided_at', 'reason')
+    rows = conn.execute(f'SELECT {", ".join(keys)} FROM access_requests' + (' WHERE state = ?' if state else '') + ' ORDER BY id DESC LIMIT 200',
+                        (state,) if state else ()).fetchall()
+    out = []
+    for r in rows:
+        item = dict(zip(keys, r))
+        item['payload'] = json.loads(item.pop('payload_json'))
+        target = _account(conn, item['target_user_id']) if item['target_user_id'] else None
+        item['target'] = target
+        item['expired'] = item['state'] == 'PENDING' and item['expires_at'] < now
+        out.append(item)
+    return out
+
+
+def _reissue(conn: sqlite3.Connection, approver: dict, target: dict) -> str:
+    password = temporary_password()
+    conn.execute('UPDATE users SET password_hash = ?, must_change_password = 1, credential_issuer = ? WHERE id = ?',
+                 (auth.hash_password(password), approver['username'], target['id']))
+    conn.execute('DELETE FROM sessions WHERE user_id = ?', (target['id'],))
+    return password
+
+
+def decide_request(conn: sqlite3.Connection, actor: dict, request_id: int, approve: bool, reason: str = '') -> dict:
+    """Approve (apply) or reject a request. The approver: an active administrator, not the requester, not the target,
+    independent of the requester and not the issuer of the target's current credential. Re-checked in the transaction.
+    Returns {'temporary': password} when the approval issued a credential (shown ONCE to the approver only)."""
+    require_admin(actor)
+    out: dict = {}
+    denied: list[str] = []
+    with _tx(conn, actor):
+        row = conn.execute('SELECT kind, target_user_id, project_id, payload_json, requested_by_id, state, expires_at FROM access_requests '
+                           'WHERE id = ?', (request_id,)).fetchone()
+        if row is None or row[5] != 'PENDING':
+            raise ControlError('Wniosek nie istnieje albo został już rozpatrzony.')
+        kind, target_id, project_id, payload, requester_id, _, expires = row[0], row[1], row[2], json.loads(row[3]), row[4], row[5], row[6]
+        me, requester = _account(conn, actor['id']), _account(conn, requester_id)
+        if expires < _now():
+            conn.execute("UPDATE access_requests SET state = 'EXPIRED', decided_at = ? WHERE id = ?", (_now(), request_id))
+            out['expired'] = True
+            return out
+        if not approve:
+            if me is None:
+                raise ControlError('Brak konta.')
+            conn.execute("UPDATE access_requests SET state = 'REJECTED', decided_by = ?, decided_at = ?, reason = ? WHERE id = ?",
+                         (me['username'], _now(), reason.strip()[:300], request_id))
+            audit(conn, actor, 'ACCESS_REQUEST_REJECTED', project_id=project_id, target=str(target_id or ''), new={'request': request_id})
+            return out
+        target = _account(conn, target_id) if target_id else None
+        problems = []
+        if me is None or requester is None or me['id'] == requester['id']:
+            problems.append('wniosek zatwierdza inny administrator niż wnioskodawca')
+        elif not independent(me, requester):
+            problems.append('zatwierdzający i wnioskodawca nie są niezależni (jeden wydał hasło drugiemu)')
+        if requester is None or requester['system_role'] != 'ADMIN' or not requester['active']:
+            problems.append('wnioskodawca nie jest już aktywnym administratorem')
+        if target is not None and me is not None and (target['id'] == me['id'] or target['credential_issuer'] == me['username']):
+            problems.append('zatwierdzający nie może być celem wniosku ani wystawcą jego hasła')
+        if problems:  # the refusal itself is committed to the audit log (the transaction ends normally)
+            audit(conn, actor, 'ACCESS_REQUEST_APPROVAL_DENIED', project_id=project_id, target=str(target_id or ''),
+                  new={'request': request_id, 'reasons': problems}, result='DENIED')
+            denied = problems
+    if denied:
+        raise ControlError('Nie można zatwierdzić: ' + '; '.join(denied) + '.')
+    with _tx(conn, actor):
+        row = conn.execute('SELECT state FROM access_requests WHERE id = ?', (request_id,)).fetchone()
+        if row is None or row[0] != 'PENDING':
+            raise ControlError('Wniosek został już rozpatrzony.')
+        me, requester = _account(conn, actor['id']), _account(conn, requester_id)
+        target = _account(conn, target_id) if target_id else None
+        if (me is None or requester is None or not independent(me, requester) or requester['system_role'] != 'ADMIN'
+                or not requester['active'] or (target is not None and (target['id'] == me['id'] or target['credential_issuer'] == me['username']))):
+            raise ControlError('Zmienił się stan kont od sprawdzenia — ponów zatwierdzenie.')
+        reissue = target is not None and requester is not None and target['credential_issuer'] == requester['username']
+        if kind == 'PROJECT_ROLE':
+            conn.execute('INSERT INTO user_projects VALUES (?, ?, ?) ON CONFLICT (user_id, project_id) DO UPDATE SET role = excluded.role',
+                         (target['id'], project_id, payload['role']))
+        elif kind == 'SOURCE_OPERATOR':
+            if target['system_role'] != 'ADMIN' or not target['active']:
+                raise ControlError('Operatorem danych może zostać tylko aktywne konto administratora.')
+            conn.execute('INSERT INTO source_operators VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING', (project_id, target['id'], me['username'], _now()))
+        elif kind == 'PERMISSION':
+            conn.execute('INSERT INTO user_permissions VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING', (target['id'], payload['permission'], _now(), me['username']))
+        elif kind == 'ADMIN_ROLE':
+            conn.execute("UPDATE users SET system_role = 'ADMIN' WHERE id = ?", (target['id'],))
+            conn.execute('DELETE FROM sessions WHERE user_id = ?', (target['id'],))
+        elif kind == 'REACTIVATE':
+            conn.execute('UPDATE users SET active = 1 WHERE id = ?', (target['id'],))
+        elif kind == 'PASSWORD_RESET':
+            reissue = True
+        elif kind == 'CREATE_ADMIN':
+            if conn.execute('SELECT 1 FROM users WHERE username = ?', (payload['username'],)).fetchone():
+                raise ControlError('Login jest już zajęty.')
+            password = temporary_password()
+            new_id = conn.execute("INSERT INTO users (username, display_name, password_hash, system_role, must_change_password, department_id, "
+                                  "credential_issuer) VALUES (?, ?, ?, 'ADMIN', 1, ?, ?)",
+                                  (payload['username'], payload['display_name'], auth.hash_password(password), payload.get('department_id'),
+                                   me['username'])).lastrowid
+            target_id, out['temporary'] = new_id, password
+        if reissue and target is not None:
+            out['temporary'] = _reissue(conn, me, target)
+        conn.execute("UPDATE access_requests SET state = 'APPROVED', decided_by = ?, decided_at = ?, target_user_id = ? WHERE id = ?",
+                     (me['username'], _now(), target_id, request_id))
+        audit(conn, actor, 'ACCESS_REQUEST_APPROVED', project_id=project_id, target=str(target_id or ''),
+              new={'request': request_id, 'kind': kind, 'requested_by': requester['username'], 'credential_reissued': 'temporary' in out, **payload})
+        _refresh_duty_mode(conn, actor)
+    return out
+
+
+def console_create_user(conn: sqlite3.Connection, username: str, display_name: str, password: str, system_role: str = 'USER',
+                        projects: dict[str, str] | None = None) -> int:
+    """OS-level CLI (python -m project_flow.web --add-user): the credential is issued by the console, outside the app's
+    administrators — the way to add a second, independent administrator (and so to enter ENFORCED mode)."""
+    user_id = auth.create_user(conn, username, display_name, password, system_role, projects, issuer='console')
+    with _tx(conn):
+        audit(conn, {'username': 'console'}, 'USER_CREATED_CONSOLE', target=username, new={'system_role': system_role, 'projects': projects or {}})
+        _refresh_duty_mode(conn, {'username': 'console'})
+    return user_id
+
+
+def emergency_access(conn: sqlite3.Connection, username: str, project_id: str, role: str, reason: str) -> None:
+    """Break-glass from the OS console (python -m project_flow.ops emergency-access): a project role without a second
+    administrator, only with a written reason; audited as EMERGENCY_ACCESS_GRANTED and listed on the admin dashboard."""
+    if len(reason.strip()) < 10:
+        raise ControlError('Podaj uzasadnienie dostępu awaryjnego (co najmniej 10 znaków).')
+    if role not in ROLES:
+        raise ControlError('Nieznana rola projektowa.')
+    row = conn.execute('SELECT id FROM users WHERE username = ? AND active = 1', (username,)).fetchone()
+    if row is None or not conn.execute('SELECT 1 FROM projects WHERE project_id = ?', (project_id,)).fetchone():
+        raise ControlError('Nie znaleziono aktywnego konta lub projektu.')
+    with _tx(conn):
+        conn.execute('INSERT INTO user_projects VALUES (?, ?, ?) ON CONFLICT (user_id, project_id) DO UPDATE SET role = excluded.role',
+                     (row[0], project_id, role))
+        audit(conn, {'username': 'console'}, 'EMERGENCY_ACCESS_GRANTED', project_id=project_id, target=username,
+              new={'role': role, 'reason': reason.strip()[:300]})

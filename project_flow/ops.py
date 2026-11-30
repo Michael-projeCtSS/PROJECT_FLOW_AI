@@ -720,7 +720,8 @@ def create_first_admin(conn_ctl, org_name: str, username: str, display_name: str
     try:
         if not setup_needed(conn_ctl):
             raise OpsError('Administrator już istnieje — kreator pierwszego uruchomienia jest zamknięty.')
-        user_id = conn_ctl.execute("INSERT INTO users (username, display_name, password_hash, system_role) VALUES (?, ?, ?, 'ADMIN')",
+        user_id = conn_ctl.execute("INSERT INTO users (username, display_name, password_hash, system_role, credential_issuer) "
+                                   "VALUES (?, ?, ?, 'ADMIN', 'setup')",
                                    (username, display_name or username, digest)).lastrowid
         conn_ctl.execute('UPDATE users SET must_change_password = 0 WHERE id = ?', (user_id,))  # chosen by the person right now
         conn_ctl.execute('INSERT INTO organization (id, name) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET name = excluded.name', (org_name,))
@@ -806,11 +807,15 @@ def diagnostics(lay: Layout) -> dict:
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description='ProjectFlow AI — operacje trybu LOCAL (kopie, odtwarzanie, diagnostyka, retencja)')
-    p.add_argument('command', choices=('init', 'diagnose', 'backup', 'verify', 'restore', 'retention'))
+    p.add_argument('command', choices=('init', 'diagnose', 'backup', 'verify', 'restore', 'retention', 'emergency-access'))
     p.add_argument('archive', nargs='?', type=Path)
     p.add_argument('--home', type=Path, default=None)
     p.add_argument('--mode', default='LOCAL', choices=('LOCAL', 'TEST'))
     p.add_argument('--recover', action='store_true', help='restore: only complete an interrupted restore')
+    p.add_argument('--username', default='', help='emergency-access: account')
+    p.add_argument('--project', default='', help='emergency-access: project')
+    p.add_argument('--role', default='PROJECT_MANAGER', help='emergency-access: project role')
+    p.add_argument('--reason', default='', help='emergency-access: written reason (audited)')
     args = p.parse_args(argv)
     lay = Layout(args.home or default_home())
     try:
@@ -828,6 +833,17 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(result, indent=2, ensure_ascii=False, default=str))
         elif args.command == 'retention':
             print(json.dumps(apply_retention(lay), ensure_ascii=False))
+        elif args.command == 'emergency-access':  # A01: break-glass at the OS console, outside the app's administrators
+            from . import control
+            from .web import auth
+            conn = auth.connect(lay.auth_db)
+            try:
+                control.emergency_access(conn, args.username, args.project, args.role, args.reason)
+            except control.ControlError as exc:
+                raise OpsError(str(exc)) from exc
+            finally:
+                conn.close()
+            print(f'Dostęp awaryjny: {args.username} → {args.project} ({args.role}); zapisano w audycie EMERGENCY_ACCESS_GRANTED.')
     except OpsError as exc:
         print(f'Błąd: {exc}', file=sys.stderr)
         return 2

@@ -169,6 +169,11 @@ def create_app(cfg: WebConfig) -> FastAPI:
             return JSONResponse({'error': 'password change required'}, status_code=403)
         return RedirectResponse('/account/password', status_code=303)
 
+    @app.exception_handler(control.AccessRequested)
+    async def access_requested(request: Request, exc: control.AccessRequested):  # A01: a request, not an error
+        return render(request, 'error.html', {'title': 'Wniosek czeka na zatwierdzenie',
+                                              'message': f'{exc} Zatwierdza go inny administrator w „Wnioski o dostęp” (/admin/access-requests).'}, 202)
+
     @app.exception_handler(control.ControlError)
     @app.exception_handler(connect.ConnectError)
     @app.exception_handler(automate.AutomateError)

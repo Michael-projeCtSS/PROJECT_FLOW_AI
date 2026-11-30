@@ -455,7 +455,27 @@ CREATE TABLE source_operators (
 SCHEMA_V19 = """
 ALTER TABLE mail_settings ADD COLUMN trusted_authserv_id TEXT NOT NULL DEFAULT '';
 """
-MIGRATIONS = (SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9, SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15, SCHEMA_V16, SCHEMA_V17, SCHEMA_V18, SCHEMA_V19)  # v1 = SCHEMA (created with IF NOT EXISTS, also covers pre-versioned P04 databases)
+# v20 (Alpha 2 final hardening A01): separation of duties. `credential_issuer` = who issued the account's current
+# password (`setup` first-run wizard, `console` OS-level CLI, `system` synthetic setups/unknown, or the username of the
+# administrator who created/reset it — reconstructed from the audit log for existing accounts). `duty_separation`:
+# BOOTSTRAP until two mutually independent administrators exist, then ENFORCED for good. `access_requests`: privileged
+# changes waiting for a second administrator.
+SCHEMA_V20 = """
+ALTER TABLE users ADD COLUMN credential_issuer TEXT NOT NULL DEFAULT 'system';
+UPDATE users SET credential_issuer = 'setup' WHERE username IN (SELECT target FROM audit_log WHERE action = 'FIRST_ADMIN_CREATED');
+UPDATE users SET credential_issuer = coalesce((SELECT a.actor FROM audit_log a WHERE a.target = users.username
+  AND a.action IN ('USER_CREATED', 'PASSWORD_RESET') ORDER BY a.id DESC LIMIT 1), credential_issuer);
+ALTER TABLE organization ADD COLUMN duty_separation TEXT NOT NULL DEFAULT 'BOOTSTRAP' CHECK (duty_separation IN ('BOOTSTRAP', 'ENFORCED'));
+CREATE TABLE access_requests (
+  id INTEGER PRIMARY KEY,
+  kind TEXT NOT NULL CHECK (kind IN ('PROJECT_ROLE', 'SOURCE_OPERATOR', 'PERMISSION', 'ADMIN_ROLE', 'CREATE_ADMIN', 'PASSWORD_RESET', 'REACTIVATE')),
+  target_user_id INTEGER REFERENCES users(id), project_id TEXT, payload_json TEXT NOT NULL CHECK (json_valid(payload_json)),
+  requested_by TEXT NOT NULL, requested_by_id INTEGER NOT NULL REFERENCES users(id), requested_at TEXT NOT NULL, expires_at TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'PENDING' CHECK (state IN ('PENDING', 'APPROVED', 'REJECTED', 'EXPIRED')),
+  decided_by TEXT, decided_at TEXT, reason TEXT NOT NULL DEFAULT ''
+) STRICT;
+"""
+MIGRATIONS = (SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9, SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15, SCHEMA_V16, SCHEMA_V17, SCHEMA_V18, SCHEMA_V19, SCHEMA_V20)  # v1 = SCHEMA (created with IF NOT EXISTS, also covers pre-versioned P04 databases)
 
 
 def connect(path: Path) -> sqlite3.Connection:
@@ -502,13 +522,14 @@ def verify_password(password: str, stored: str) -> bool:
 
 
 def create_user(conn: sqlite3.Connection, username: str, display_name: str, password: str,
-                system_role: str = 'USER', projects: dict[str, str] | None = None) -> int:
+                system_role: str = 'USER', projects: dict[str, str] | None = None, issuer: str = 'system') -> int:
+    """Direct account creation outside the web UI: synthetic setups (`system`) and the OS-level CLI (`console`)."""
     if any(role not in ROLES for role in (projects or {}).values()):
         raise ValueError('unknown project role')
     with conn:
         conn.execute('BEGIN IMMEDIATE')
-        user_id = conn.execute('INSERT INTO users (username, display_name, password_hash, system_role) VALUES (?, ?, ?, ?)',
-                               (username, display_name, hash_password(password), system_role)).lastrowid
+        user_id = conn.execute('INSERT INTO users (username, display_name, password_hash, system_role, credential_issuer) VALUES (?, ?, ?, ?, ?)',
+                               (username, display_name, hash_password(password), system_role, issuer)).lastrowid
         conn.executemany('INSERT INTO user_projects VALUES (?, ?, ?)',
                          [(user_id, pid, role) for pid, role in sorted((projects or {}).items())])
     return user_id
