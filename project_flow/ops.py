@@ -389,7 +389,6 @@ def backup(lay: Layout, reason: str = 'MANUAL', keep: int | None = None) -> Path
         files = {'data/data.sqlite': work / 'data.sqlite', 'data/control.sqlite': work / 'control.sqlite'}
         live = []
         if lay.config.exists():
-            _no_secrets(json.loads(lay.config.read_text(encoding='utf-8')))
             live.append(('config.json', lay.config))
         for path in sorted(lay.projects.rglob('*')) if lay.projects.exists() else []:
             if path.is_file() and not path.is_symlink():
@@ -398,6 +397,8 @@ def backup(lay: Layout, reason: str = 'MANUAL', keep: int | None = None) -> Path
             copy = work / 'files' / name
             digests[name] = _stable_copy(path, copy, name)
             files[name] = copy
+        if 'config.json' in files:  # A05: the secret check reads the stored copy — the very version in the archive
+            _no_secrets(json.loads(files['config.json'].read_text(encoding='utf-8')))
         from .web.admin import APP_VERSION
         manifest = {'format': FORMAT, 'app_version': APP_VERSION, 'created_at': now.isoformat(), 'reason': reason[:40], 'schema': versions,
                     'files': digests,
@@ -441,6 +442,7 @@ def backup(lay: Layout, reason: str = 'MANUAL', keep: int | None = None) -> Path
 
 
 STABLE_READ_ATTEMPTS = 3
+STABLE_READ_PAUSE = 0.05  # seconds, growing with each retry
 STALE_PARTIAL_SECONDS = 3600
 
 
@@ -448,7 +450,10 @@ def _stable_copy(src: Path, dst: Path, name: str) -> str:
     """One read of a live file into `dst`, hashing exactly the bytes written. The file must not change while it is read
     (size and modification time before == after, copy complete); retried, then a clear error instead of a torn copy."""
     dst.parent.mkdir(parents=True, exist_ok=True)
-    for _ in range(STABLE_READ_ATTEMPTS):
+    locked = False
+    for attempt in range(STABLE_READ_ATTEMPTS):
+        if attempt:
+            time.sleep(STABLE_READ_PAUSE * attempt)  # give a writer the time to finish its save
         try:
             before = src.stat()
             h = hashlib.sha256()
@@ -459,9 +464,13 @@ def _stable_copy(src: Path, dst: Path, name: str) -> str:
             after = src.stat()
         except FileNotFoundError as exc:
             raise OpsError(f'Plik {name} zniknął podczas tworzenia kopii — ponów kopię.') from exc
+        except PermissionError:  # Windows: the file is being replaced (or held by another program) right now — retried
+            locked = True
+            continue
         if (before.st_size, before.st_mtime_ns) == (after.st_size, after.st_mtime_ns) == (dst.stat().st_size, after.st_mtime_ns):
             return h.hexdigest()
-    raise OpsError(f'Plik {name} zmieniał się podczas tworzenia kopii — ponów kopię, gdy zapis się zakończy.')
+    hint = ' lub był zablokowany przez inny program' if locked else ''
+    raise OpsError(f'Plik {name} zmieniał się podczas tworzenia kopii{hint} — ponów kopię, gdy zapis się zakończy.')
 
 
 def cleanup_partial(lay: Layout) -> int:

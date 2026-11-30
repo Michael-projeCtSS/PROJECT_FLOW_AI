@@ -11,6 +11,7 @@ import hashlib
 import json
 import re
 import threading
+import time
 import zipfile
 from datetime import timedelta
 from pathlib import Path
@@ -106,33 +107,70 @@ def test_backups_taken_during_imports_restore_into_a_consistent_installation(env
 
 
 def test_backup_while_the_configuration_changes_holds_one_complete_version(home):
+    """Configuration saves (atomic replace, far more often than an administrator saves settings) run during backups.
+    Each backup either stores one complete version of config.json and verifies, or is refused with the clear 'retry'
+    message — never a torn archive, never a raw OS error (Windows refuses to open a file while it is being replaced),
+    and a save never fails."""
     seed(home)
     base = json.loads(home.config.read_text(encoding='utf-8'))
     versions = [json.dumps({**base, 'backup_keep': k}, indent=2) for k in (7, 9)]
-    stop, errors = threading.Event(), []
+    ops._atomic_write(home.config, versions[0])
+    stop, errors, saves = threading.Event(), [], {'n': 0}
 
     def rewrite_config():
-        i = 0
         try:
             while not stop.is_set():
-                ops._atomic_write(home.config, versions[i % 2])
-                i += 1
+                ops._atomic_write(home.config, versions[saves['n'] % 2])
+                saves['n'] += 1
+                time.sleep(0.01)  # an administrator saving settings, not a busy loop
         except Exception as exc:  # noqa: BLE001 - a config save must not fail because a backup reads the file
             errors.append(exc)
     writer = threading.Thread(target=rewrite_config)
     writer.start()
+    archives, refused = [], []
     try:
-        archives = [ops.backup(home, 'MANUAL', keep=50) for _ in range(5)]
+        for _ in range(5):
+            try:
+                archives.append(ops.backup(home, 'MANUAL', keep=50))
+            except ops.OpsError as exc:
+                assert 'zmieniał się podczas tworzenia kopii' in str(exc), exc
+                refused.append(exc)
     finally:
         stop.set()
         writer.join(10)
     assert not errors, errors
+    assert saves['n'] >= 5 and archives, (saves, refused)  # the file really changed during the backups
     for archive in archives:
         with zipfile.ZipFile(archive) as z:
             stored = z.read('config.json').decode('utf-8').replace('\r\n', '\n')  # the platform's line endings
             assert stored in versions  # one complete version, never a torn mix
         ops.verify_backup(archive)
 
+
+def test_a_file_locked_while_it_is_read_is_retried_then_refused_cleanly(home, monkeypatch):
+    """Windows: opening a file that another process is replacing raises PermissionError. The read is retried (the
+    backup succeeds once the save is done); a file that stays locked gives the clear error, earlier backups survive."""
+    seed(home)
+    earlier = ops.backup(home, 'MANUAL')
+    real_open, state = Path.open, {'n': 0, 'locked_for': 1}
+
+    def locked(self, mode='r', *args, **kwargs):
+        if self == home.config and mode == 'rb':
+            state['n'] += 1
+            if state['n'] <= state['locked_for']:
+                raise PermissionError(13, 'Permission denied', str(self))
+        return real_open(self, mode, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'open', locked)
+    archive = ops.backup(home, 'MANUAL', keep=50)  # locked for the first read only
+    ops.verify_backup(archive)
+    assert state['n'] == 2
+    state.update(n=0, locked_for=10 ** 6)
+    with pytest.raises(ops.OpsError, match='zablokowany przez inny program'):
+        ops.backup(home, 'MANUAL', keep=50)
+    assert state['n'] == ops.STABLE_READ_ATTEMPTS
+    assert sorted(home.backups.glob('pf-backup-*.zip')) == sorted([earlier, archive])
+    assert not list(home.backups.glob('*.part')) and not list(home.backups.glob('.work-*'))
 
 def test_real_restore_and_restart_serve_the_restored_installation(home):
     seed(home)
