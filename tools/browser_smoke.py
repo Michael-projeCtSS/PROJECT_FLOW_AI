@@ -16,6 +16,7 @@ import argparse
 import base64
 import json
 import os
+import re
 import shutil
 import socket
 import struct
@@ -104,7 +105,11 @@ class Browser:
         self.profile = tempfile.mkdtemp(prefix='pf-browser-')
         self.proc = subprocess.Popen([executable, '--headless=new', '--remote-debugging-port=0', f'--user-data-dir={self.profile}',
                                       '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-gpu',
-                                      '--disable-features=Translate', '--hide-scrollbars', 'about:blank'],
+                                      '--disable-features=Translate', '--hide-scrollbars',
+                                      # containers (root) and Linux CI runners without user namespaces: headless Chrome visits only
+                                      # the local test server with synthetic data there
+                                      *(['--no-sandbox'] if (hasattr(os, 'geteuid') and os.geteuid() == 0)
+                                        or (os.environ.get('CI') == 'true' and sys.platform.startswith('linux')) else []), 'about:blank'],
                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         port_file = Path(self.profile) / 'DevToolsActivePort'
         for _ in range(200):
@@ -226,7 +231,7 @@ def login(b: Browser, base: str, username: str, password: str) -> bool:
     return '/login' not in b.js('location.pathname')
 
 
-def run(base: str, users: dict, viewports: list[str], themes: list[str], shots: Path | None, keyboard: bool) -> dict:
+def run(base: str, users: dict, viewports: list[str], themes: list[str], shots: Path | None, keyboard: bool, shot_filter: str = '') -> dict:
     executable = find_browser()
     if not executable:
         return {'skipped': 'brak przeglądarki Chrome/Edge w systemie'}
@@ -249,8 +254,8 @@ def run(base: str, users: dict, viewports: list[str], themes: list[str], shots: 
                                **metrics, 'errors': b.errors()}
                         if keyboard and vp == 'laptop' and theme == themes[0]:
                             row['tab_order'] = b.tab_order()
-                        if shots is not None:
-                            name = f"{username}{page.replace('/', '_')}_{vp}_{theme}.png"
+                        if shots is not None and (not shot_filter or re.search(shot_filter, f'{username}{page}_{vp}_{theme}')):
+                            name = re.sub(r'[^A-Za-z0-9_.-]+', '_', f"{username}{page}_{vp}_{theme}") + '.png'  # safe on Windows too
                             b.screenshot(shots / name)
                             row['screenshot'] = name
                         report['results'].append(row)
@@ -268,11 +273,13 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument('--viewports', default='desktop,laptop,tablet,phone')
     p.add_argument('--themes', default='light,dark')
     p.add_argument('--keyboard', action='store_true')
+    p.add_argument('--shot-filter', default='', help='regex on user+page_viewport_theme: screenshots only for matching views')
     a = p.parse_args(argv)
     if urlparse(a.base).hostname not in ('127.0.0.1', 'localhost'):
         print('Tylko lokalna instancja (127.0.0.1/localhost).', file=sys.stderr)
         return 2
-    report = run(a.base, json.loads(a.users.read_text(encoding='utf-8')), a.viewports.split(','), a.themes.split(','), a.shots, a.keyboard)
+    report = run(a.base, json.loads(a.users.read_text(encoding='utf-8')), a.viewports.split(','), a.themes.split(','), a.shots, a.keyboard,
+                 a.shot_filter)
     a.out.write_text(json.dumps(report, indent=1, ensure_ascii=False), encoding='utf-8')
     bad = [r for r in report.get('results', []) if r['status'] != 200 or r['errors'] or r.get('overflow', 0) > 1]
     print(f"{len(report.get('results', []))} widoków, problemów: {len(bad)}" if 'results' in report else report['skipped'])

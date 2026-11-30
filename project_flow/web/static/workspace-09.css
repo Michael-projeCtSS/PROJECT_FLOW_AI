@@ -87,3 +87,6 @@
 fieldset { border:0; padding:0; margin:0; } legend { font-weight:600; margin-bottom:6px; }
 .ws-ask { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin:0 0 12px; }
 .ws-ask form { margin:0; }
+.ws-freshness { margin:0 0 10px; font-size:12.5px; }
+.ws-inline { display:inline; } .ws-inline > summary { display:inline; cursor:pointer; text-decoration:underline dotted; }
+.ws-inline[open] > summary { margin-right:4px; }

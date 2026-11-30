@@ -364,7 +364,7 @@ def panel_cross_blockers(ws):
                           f"Może rozwiązać: {p.get('department')} · {p.get('owner') or 'właściciel zadania'}"
                           + (f" · termin poprzednika {p['due_date']}" if p.get('due_date') else ''),
                           ws.href('project', f'task-{pre}'), ws.source_of('Task', pre), 'wniosek systemu: zależność między zadaniami'))
-    return _p('cross_blockers', 'Blokady między działami', 'flow', items[:8], 'Żaden dział nie czeka na inny.', ws.href('flow'),
+    return _p('cross_blockers', 'Blokady między działami', 'flow', items[:5], 'Żaden dział nie czeka na inny.', ws.href('flow'),
               'Przepływ informacji')
 
 
@@ -383,7 +383,7 @@ def panel_since(ws):
     evs = new_events(ws)
     title = 'Nowe od ostatniego przeglądu' if ws.seen_event is not None else 'Ostatnie zmiany'
     items = [item('info', label(ev['event_type']), f"{ev['entity_key']}" + (f" · {label(ev['old']) or '—'} → {label(ev['new']) or '—'}" if ev['old'] or ev['new'] else '')
-                  + f" · {ev['at_local']}", ws.href('history'), 'historia zdarzeń') for ev in evs[:8]]
+                  + f" · {ev['at_local']}", ws.href('history'), 'historia zdarzeń') for ev in evs[:6]]
     panel = _p('since', title, 'clock', items, 'Nic nowego od ostatniego przeglądu.', ws.href('history'), 'Historia zmian')
     panel['mark_seen'] = bool(evs)
     return panel
