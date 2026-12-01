@@ -79,7 +79,7 @@ Wszystkie scenariusze ≤ 3 kliknięć (budżet spec. §5). Cel „podstawowa ob
 | Regresja (przed ostatnimi poprawkami) | `python -X warn_default_encoding -m pytest -q` | 796 passed, 1 failed, 22 skipped — błąd: etykieta rodzaju `IOPoint` w polityce pól współdzielonych (poprawiona, `test_organisation` 8 passed) |
 | Regresja końcowa (`1c60419`) | Windows `python -X warn_default_encoding -m pytest -q` | **800 passed, 22 skipped** (5 live, 3 przeglądarkowe bez `PF_BROWSER_TESTS`, 14 pakietowe bez `PF_INSTALLER_TESTS`), 0 failed |
 | Zbudowany pakiet (przebieg 1) | `PF_INSTALLER_TESTS=1 tests/test_windows_installer.py` (bieżący + 9.9.9-upgrade-test), pakiet z drzewa roboczego po `d8e4595` (bez dwóch późniejszych zmian szablonów) | **14 passed** (19 min) — w tym kroki 05/07/09/10/11, które padały w CI Beta 1 |
-| Zbudowany pakiet (końcowy) | ten sam test na pakiecie zbudowanym z czystego `HEAD` | *uzupełniane po przebiegu* |
+| Zbudowany pakiet (końcowy) | ten sam test na pakiecie zbudowanym z czystego drzewa `28ecdce`: `dist\ProjectFlowAI-Setup-x64.exe`, 39 704 576 B, SHA-256 `e6515baefeba4525f51c525d199bdb14b62232f89d6507054718e986c26e99bb` (lokalny, niepodpisany, nieopublikowany; wersja w pakiecie `0.2.0-beta.1`) | **14 passed** (19 min) |
 | CI | GitHub Actions (Windows z instalatorem, Linux z przeglądarką) | *uzupełniane po publikacji gałęzi* |
 
 ## Ograniczenia (świadome, do decyzji)

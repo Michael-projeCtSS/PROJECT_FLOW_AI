@@ -14,6 +14,7 @@
 | Regresja (pośrednia) | Windows `python -X warn_default_encoding -m pytest -q` | 796 passed, 1 failed (etykieta `IOPoint` — poprawiona), 22 skipped |
 | Regresja końcowa | Windows `python -X warn_default_encoding -m pytest -q` @ `1c60419` | **800 passed, 22 skipped**, 0 failed |
 | Zbudowany pakiet | `test_windows_installer` (`PF_INSTALLER_TESTS=1`, pakiet bieżący + 9.9.9-upgrade-test) | **14 passed** (19 min) |
+| Zbudowany pakiet (końcowy, `28ecdce`) | ten sam test; SHA-256 `e6515baefeba4525f51c525d199bdb14b62232f89d6507054718e986c26e99bb` | **14 passed** (19 min) |
 
 ## 2026-12-01 — Sprint 10: Deployment, Configuration & Pilot Readiness (`feature/sprint-10`, kandydat `release/v0.2.0-beta.1`)
 
