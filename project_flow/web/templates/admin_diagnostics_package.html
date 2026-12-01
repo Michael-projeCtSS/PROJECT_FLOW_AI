@@ -1,0 +1,10 @@
+{% extends 'base.html' %}{% from '_ui.html' import icon %}
+{% block title %}Pakiet diagnostyczny{% endblock %}
+{% block content %}
+<header class="ws-head"><div><h1>Pakiet diagnostyczny — zawartość przed eksportem</h1>
+  <p class="faint">Zanonimizowany: projekty jako P1, P2…; bez loginów, nazw projektów, źródeł i plików; ścieżki, adresy e-mail, adresy URL i długie ciągi zastąpione.</p></div>
+  <div class="actions"><form method="post" action="/admin/diagnostics/package"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn btn-primary" type="submit">{{ icon('download', 'i-sm') }}Pobierz pakiet (ZIP)</button></form></div></header>
+<section class="card"><div class="card-head"><h2>{{ icon('shield') }}Nie zawiera</h2></div><ul class="list ws-list">{% for e in content.excluded %}<li><div class="grow">{{ e }}</div></li>{% endfor %}</ul></section>
+<section class="card ws-section"><div class="card-head"><h2>{{ icon('file') }}diagnostic.json</h2></div><pre class="ws-pre">{{ pretty }}</pre></section>
+<section class="card ws-section"><div class="card-head"><h2>{{ icon('file') }}log-excerpt.txt</h2><span class="faint">{{ content.log_excerpt|length }} linii (po anonimizacji)</span></div><pre class="ws-pre">{{ content.log_excerpt|join('\n') }}</pre></section>
+{% endblock %}

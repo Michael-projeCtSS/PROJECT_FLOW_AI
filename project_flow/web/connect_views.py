@@ -289,6 +289,10 @@ def install(app, cfg, dbs, user_of, render, read_form, one, admin_of) -> None:
             control.require_source_operator(aconn, actor, src['project_id'])  # PF-002: content only for the data operator
             return wizard(request, aconn, src, 3, {})
 
+    def org_dictionary(aconn) -> dict:
+        from .. import dictionaries
+        return dictionaries.active(aconn)['content']
+
     def simple_step(request, aconn, src, state, proposal, chosen=None, error=''):
         """Sprint 09 / ETAP E: one screen — proposed sheet, header row and mapping with confidence; the user confirms."""
         chosen = chosen if chosen is not None else {c['header']: c['field'] for c in proposal['columns']}
@@ -299,7 +303,7 @@ def install(app, cfg, dbs, user_of, render, read_form, one, admin_of) -> None:
     def after_upload(request, aconn, src, raw: bytes, mode: str = 'advanced'):
         sha = connect.store_upload(cfg.root, src['project_id'], raw)
         if mode == 'simple':
-            return simple_step(request, aconn, src, {'sha': sha, 'config': {}}, connect.propose(raw, src['type'], src['config']))
+            return simple_step(request, aconn, src, {'sha': sha, 'config': {}}, connect.propose(raw, src['type'], src['config'], org_dictionary(aconn)))
         names = connect.sheets(raw)
         current = src['config'].get('sheet')
         return wizard(request, aconn, src, 4, {'sha': sha, 'sheets': names,
@@ -356,7 +360,7 @@ def install(app, cfg, dbs, user_of, render, read_form, one, admin_of) -> None:
         state = {'sha': sha, 'config': config}
         back = one(form, 'action') == 'back'
         if step == 20:  # simple mode: the confirmed proposal (rebuilt from the stored file, never taken from the form)
-            proposal = connect.propose(raw, src['type'], src['config'])
+            proposal = connect.propose(raw, src['type'], src['config'], org_dictionary(aconn))
             if one(form, 'action') == 'advanced':
                 return wizard(request, aconn, src, 4, {'sha': sha, 'sheets': connect.sheets(raw),
                                                        'config': {'sheet': proposal['sheet'], 'header_row': proposal['header_row']}})

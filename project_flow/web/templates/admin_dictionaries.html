@@ -1,0 +1,50 @@
+{% extends 'base.html' %}{% from '_ui.html' import icon, badge %}
+{% block title %}Słowniki organizacji{% endblock %}
+{% block content %}
+<header class="ws-head"><div><h1>Słowniki organizacji</h1>
+  <p class="faint">Firmowe nazwy kolumn, statusów, wyników testów FAT/SAT i skróty działów — uzupełnienie wartości wbudowanych. Aktywna wersja: {{ ('v' ~ active_version) if active_version else 'brak (tylko wartości wbudowane)' }}.</p></div>
+  <div class="actions"><form method="post" action="/admin/dictionaries/draft"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn btn-primary" type="submit">Nowa wersja robocza</button></form></div></header>
+{% if message %}<div class="banner info" role="status">{{ icon('check') }}<div><p>{{ message }}</p></div></div>{% endif %}
+{% if error %}<div class="banner danger" role="alert">{{ icon('alert') }}<div><p>{{ error }}</p></div></div>{% endif %}
+<p class="ws-note">Nagłówki, statusy i skróty działów zmieniają wyłącznie <strong>nowe propozycje</strong> trybu prostego Excel Connect — zatwierdzone dane zmienia tylko nowy import przez podgląd i zatwierdzenie. Wyniki FAT/SAT są klasyfikowane przy wyświetlaniu: przed aktywacją pokazany jest wpływ, a widok FAT/SAT podaje użytą wersję słownika. Wpis zmieniający znaczenie wbudowane wymaga zaznaczenia „świadome nadpisanie”.</p>
+{% if draft %}
+<section class="card ws-section"><div class="card-head"><h2>{{ icon('copy') }}Wersja robocza v{{ draft.version }}{% if draft.restored_from %} (przywrócona z v{{ draft.restored_from }}){% endif %}</h2><span class="faint">{{ draft.entries }} wpisów</span></div>
+  <form class="ws-filters" method="post" action="/admin/dictionaries/{{ draft.version }}/entry" aria-label="Dodaj wpis">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <select class="input" name="category" aria-label="Kategoria"><option value="headers">Nagłówek kolumny</option><option value="statuses">Status</option><option value="test_results">Wynik testu FAT/SAT</option><option value="departments">Skrót działu</option></select>
+    <select class="input" name="kind" aria-label="Rodzaj źródła (nagłówki, statusy)">{% for k in kinds %}<option value="{{ k }}">{{ k|label }}</option>{% endfor %}</select>
+    <input class="input grow" name="word" required maxlength="80" placeholder="Słowo lub nagłówek z plików firmy" aria-label="Słowo">
+    <select class="input" name="field" aria-label="Pole (nagłówek)">{% for k in kinds %}<optgroup label="{{ k|label }}">{% for f in fields[k] %}<option value="{{ f }}">{{ f|col }}</option>{% endfor %}</optgroup>{% endfor %}</select>
+    <select class="input" name="status" aria-label="Status (słownik aplikacji)">{% for k, values in status_kinds.items() %}<optgroup label="{{ k|label }}">{% for v in values %}<option value="{{ v }}">{{ v }}</option>{% endfor %}</optgroup>{% endfor %}</select>
+    <select class="input" name="result" aria-label="Wynik testu">{% for k, v in test_targets.items() %}<option value="{{ k }}">{{ k }} — {{ v }}</option>{% endfor %}</select>
+    <select class="input" name="department" aria-label="Dział">{% for d in departments %}<option value="{{ d }}">{{ d }}</option>{% endfor %}</select>
+    <label class="faint"><input type="checkbox" name="override" value="1"> świadome nadpisanie</label>
+    <button class="btn" type="submit">Dodaj</button>
+  </form>
+  <form method="post" action="/admin/dictionaries/{{ draft.version }}/remove"><input type="hidden" name="csrf" value="{{ csrf }}">
+  <div class="table-wrap"><table class="table"><thead><tr><th></th><th>Kategoria</th><th>Słowo z plików firmy</th><th>Znaczenie w aplikacji</th></tr></thead><tbody>
+    {% for kind, f in draft.content.headers.items() %}{% for field, words in f.items() %}{% for w in words %}<tr><td><input type="checkbox" name="entry" value="headers|{{ kind }}|{{ field }}|{{ w }}" aria-label="Usuń"></td><td>nagłówek · {{ kind|label }}</td><td>{{ w }}</td><td>{{ field|col }}</td></tr>{% endfor %}{% endfor %}{% endfor %}
+    {% for kind, words in draft.content.statuses.items() %}{% for w, s in words.items() %}<tr><td><input type="checkbox" name="entry" value="statuses|{{ kind }}|{{ w }}" aria-label="Usuń"></td><td>status · {{ kind|label }}</td><td>{{ w }}</td><td>{{ s }}</td></tr>{% endfor %}{% endfor %}
+    {% for w, s in draft.content.test_results.items() %}<tr><td><input type="checkbox" name="entry" value="test_results|{{ w }}" aria-label="Usuń"></td><td>wynik FAT/SAT</td><td>{{ w }}</td><td>{{ s }} — {{ test_targets[s] }}</td></tr>{% endfor %}
+    {% for w, d in draft.content.departments.items() %}<tr><td><input type="checkbox" name="entry" value="departments|{{ w }}" aria-label="Usuń"></td><td>skrót działu</td><td>{{ w }}</td><td>{{ d }}</td></tr>{% endfor %}
+  </tbody></table></div>
+  {% if draft.entries %}<div class="card-foot ws-foot"><button class="btn" type="submit">Usuń zaznaczone</button></div>{% endif %}</form>
+  {% if draft.content.overrides %}<p class="ws-note">Świadome nadpisania: {{ draft.content.overrides|join(', ') }}</p>{% endif %}
+  <div class="card-body">
+    <h3>Kontrola przed aktywacją</h3>
+    {% if conflicts %}<ul>{% for c in conflicts %}<li class="ws-fact">{{ c }}</li>{% endfor %}</ul>{% else %}<p class="ws-note">Brak sprzecznych mapowań.</p>{% endif %}
+    <h3>Wpływ</h3>
+    {% if impact and impact.fat_sat %}<ul>{% for p in impact.fat_sat %}<li>{{ p.project_id }}: {{ p.total }} testów zmieni klasyfikację ({% for k, n in p.changes.items() %}{{ k }}: {{ n }}{% if not loop.last %}; {% endif %}{% endfor %})</li>{% endfor %}</ul>
+    {% else %}<p class="ws-note">Klasyfikacja wyników FAT/SAT w projektach nie zmieni się.</p>{% endif %}
+    <p class="ws-note">Nagłówki, statusy i skróty działów: tylko nowe propozycje mapowania (bez zmiany zatwierdzonych danych).</p>
+    <form method="post" action="/admin/dictionaries/{{ draft.version }}/activate"><input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="btn btn-primary" type="submit" {% if conflicts %}disabled{% endif %}>Aktywuj v{{ draft.version }}</button></form>
+  </div></section>
+{% endif %}
+<section class="card ws-section"><div class="card-head"><h2>{{ icon('clock') }}Historia wersji</h2></div>
+  {% if versions %}<div class="table-wrap"><table class="table"><thead><tr><th>Wersja</th><th>Stan</th><th>Wpisy</th><th>Utworzył</th><th>Aktywował</th><th></th></tr></thead><tbody>
+  {% for v in versions %}<tr><td>v{{ v.version }}{% if v.restored_from %} <span class="faint">(z v{{ v.restored_from }})</span>{% endif %}</td><td>{{ badge('APPROVED' if v.state == 'ACTIVE' else 'DRAFT' if v.state == 'DRAFT' else 'DONE') }} {{ v.state }}</td><td>{{ v.entries }}</td>
+    <td>{{ v.created_by }} · {{ v.created_at|local }}</td><td>{% if v.activated_at %}{{ v.activated_by }} · {{ v.activated_at|local }}{% else %}—{% endif %}</td>
+    <td>{% if v.state == 'ARCHIVED' %}<form method="post" action="/admin/dictionaries/draft"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="base" value="{{ v.version }}"><button class="btn btn-sm" type="submit">Przywróć jako wersję roboczą</button></form>{% elif v.state == 'DRAFT' %}<a href="/admin/dictionaries?draft={{ v.version }}">Otwórz</a>{% endif %}</td></tr>{% endfor %}
+  </tbody></table></div>{% else %}<p class="ws-empty">Brak wersji — działają wyłącznie wartości wbudowane.</p>{% endif %}</section>
+{% endblock %}

@@ -40,7 +40,8 @@ BUSINESS_MAX_AGE_DAYS = 14  # PF-013 default policy: business data older than th
 
 def business_max_age(entry: dict) -> int:
     """Per-project policy `workflow.freshness.business_max_age_days` (0-365), default BUSINESS_MAX_AGE_DAYS."""
-    value = ((entry.get('workflow') or {}).get('freshness') or {}).get('business_max_age_days', BUSINESS_MAX_AGE_DAYS)
+    default = entry.get('org_business_max_age', BUSINESS_MAX_AGE_DAYS)  # Sprint 10: the organisation default (org settings)
+    value = ((entry.get('workflow') or {}).get('freshness') or {}).get('business_max_age_days', default)
     return value if isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 365 else BUSINESS_MAX_AGE_DAYS
 
 

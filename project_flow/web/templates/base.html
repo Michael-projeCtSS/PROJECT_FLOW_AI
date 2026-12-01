@@ -19,6 +19,7 @@
 <div class="app" id="app">
   <aside class="sidebar" aria-label="Nawigacja główna">
     <a class="brand" href="/"><img src="/static/brand-mark.svg" alt="" width="30" height="30"><span class="brand-text"><strong>ProjectFlow <span class="brand-ai">AI</span></strong><small>Engineering. Connected.</small></span></a>
+    {% if org_logo and user %}<img class="org-logo" src="/org/logo.png?v={{ org_logo[:8] }}" alt="Logo organizacji" height="28">{% endif %}
     {% set mail_ok = user and ('PROJECT_MANAGER' in user.projects.values() or user.mail_triage) %}
     <nav class="nav" aria-label="Praca">
       {% if access %}<div class="nav-label" title="Bieżący projekt">{{ access.project_id }}</div>

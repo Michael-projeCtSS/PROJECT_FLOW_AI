@@ -903,7 +903,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument('--project', default='', help='emergency-access: project')
     p.add_argument('--role', default='PROJECT_MANAGER', help='emergency-access: project role')
     p.add_argument('--reason', default='', help='emergency-access: written reason (audited)')
-    p.add_argument('--hours', type=int, default=8, help='emergency-access: validity in hours (1-72, then the grant expires)')
+    p.add_argument('--hours', type=int, default=8, help='emergency-access: validity in hours (1-24 under the pilot policy, then the grant expires)')
     args = p.parse_args(argv)
     lay = Layout(args.home or default_home())
     try:

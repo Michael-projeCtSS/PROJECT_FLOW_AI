@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 from datetime import datetime, timedelta
 
-from . import connect, control, reports, store
+from . import connect, control, reports, store, org_settings
 
 KINDS = ('TASK_DUE_SOON', 'TASK_OVERDUE', 'TASK_ESCALATION', 'HANDOFF_WAITING', 'HANDOFF_ESCALATION', 'APPROVAL_PENDING',
          'APPROVAL_ESCALATION')
@@ -67,6 +67,7 @@ def plan(conn_ctl, conn_data, entry: dict, now: datetime) -> list[dict]:
     # task and handoff reminders need a complete model; approval cases live in the control database
     state, today = (ps['state'] or {}) if ps['status'] == 'FULL' else {}, reports.warsaw(now).date()
     roles = (entry.get('workflow') or {}).get('departments', {})
+    workdays = org_settings.explicit(conn_ctl, 'working_days')  # Sprint 10: working days once the organisation set them
     out = []
 
     def add(kind, ekind, key, role, stage, **detail):
@@ -79,7 +80,7 @@ def plan(conn_ctl, conn_data, entry: dict, now: datetime) -> list[dict]:
             continue
         due = datetime.fromisoformat(t['due_date']).date()
         owner = roles.get(t.get('department', ''))
-        if today <= due <= today + timedelta(days=cfg['before_due_days']):
+        if today <= due and (org_settings.working_days_until(today, due, workdays) if workdays else (due - today).days) <= cfg['before_due_days']:
             add('TASK_DUE_SOON', 'Task', tid, owner, t['due_date'], due_date=t['due_date'], title=t.get('title', ''))
         elif due < today:
             add('TASK_OVERDUE', 'Task', tid, owner, t['due_date'], due_date=t['due_date'], days=(today - due).days)

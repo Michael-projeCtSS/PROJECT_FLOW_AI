@@ -500,7 +500,27 @@ CREATE TABLE emergency_grants (
   ended_at TEXT, end_reason TEXT
 ) STRICT;
 """
-MIGRATIONS = (SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9, SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15, SCHEMA_V16, SCHEMA_V17, SCHEMA_V18, SCHEMA_V19, SCHEMA_V20, SCHEMA_V21, SCHEMA_V22)  # v1 = SCHEMA (created with IF NOT EXISTS, also covers pre-versioned P04 databases)
+# v23 (Sprint 10): organisation settings (audited key/value), the organisation logo, versioned organisation dictionaries
+# (Excel Connect headers and statuses, FAT/SAT results, department aliases) and the post-review of break-glass grants.
+SCHEMA_V23 = """
+CREATE TABLE org_settings (
+  key TEXT PRIMARY KEY, value_json TEXT NOT NULL CHECK (json_valid(value_json)), updated_at TEXT NOT NULL, updated_by TEXT NOT NULL
+) STRICT;
+CREATE TABLE org_assets (
+  name TEXT PRIMARY KEY, mime TEXT NOT NULL, data BLOB NOT NULL, sha256 TEXT NOT NULL, updated_at TEXT NOT NULL, updated_by TEXT NOT NULL
+) STRICT;
+CREATE TABLE dictionary_versions (
+  id INTEGER PRIMARY KEY, version INTEGER NOT NULL UNIQUE CHECK (version >= 1), content_json TEXT NOT NULL CHECK (json_valid(content_json)),
+  state TEXT NOT NULL CHECK (state IN ('DRAFT', 'ACTIVE', 'ARCHIVED')), comment TEXT NOT NULL DEFAULT '', restored_from INTEGER,
+  created_by TEXT NOT NULL, created_at TEXT NOT NULL, activated_by TEXT, activated_at TEXT
+) STRICT;
+CREATE UNIQUE INDEX dictionary_one_active ON dictionary_versions (state) WHERE state = 'ACTIVE';
+ALTER TABLE emergency_grants ADD COLUMN reviewed_by TEXT;
+ALTER TABLE emergency_grants ADD COLUMN reviewed_at TEXT;
+ALTER TABLE emergency_grants ADD COLUMN review_note TEXT;
+ALTER TABLE emergency_grants ADD COLUMN policy_max_hours INTEGER;
+"""
+MIGRATIONS = (SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9, SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15, SCHEMA_V16, SCHEMA_V17, SCHEMA_V18, SCHEMA_V19, SCHEMA_V20, SCHEMA_V21, SCHEMA_V22, SCHEMA_V23)  # v1 = SCHEMA (created with IF NOT EXISTS, also covers pre-versioned P04 databases)
 
 
 def connect(path: Path) -> sqlite3.Connection:

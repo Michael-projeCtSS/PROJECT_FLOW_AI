@@ -125,11 +125,19 @@ def _norm(text: str) -> str:
     return re.sub(r'[^a-z0-9/ ]+', ' ', text.casefold().translate(PL)).strip()
 
 
-def _vocabulary(kind: str) -> dict[str, tuple[str, ...]]:
+def _vocabulary(kind: str, org: dict | None = None) -> dict[str, tuple[str, ...]]:
     fields = FIELDS_BY_KIND.get(kind, ())
     vocab = {f: tuple(SYNONYMS.get(f, ())) + tuple(COMMON_EXTRA.get(f, ())) for f in fields}
     for f, syns in KIND_SYNONYMS.get(kind, {}).items():
         vocab[f] = tuple(syns)  # the kind's own meaning of a header wins
+    if org:  # Sprint 10: organisation dictionary (validated: no conflicts with built-ins unless explicitly overridden)
+        from .dictionaries import header_synonyms, norm
+        overrides = set(org.get('overrides') or [])
+        for f, syns in header_synonyms(org, kind).items():
+            for syn in syns:
+                if f'headers:{kind}:{norm(syn)}' in overrides:
+                    vocab = {g: tuple(x for x in s if _norm(x) != _norm(syn)) for g, s in vocab.items()}
+            vocab[f] = tuple(vocab.get(f, ())) + tuple(syns)
     return {f: tuple({_norm(x) for x in syns} | {_norm(f.replace('_', ' '))}) for f, syns in vocab.items()}
 
 
@@ -160,11 +168,14 @@ def _rows_of(raw: bytes, sheet: str, limit: int = 15) -> list[list[str]]:
         wb.close()
 
 
-def propose(raw: bytes, source_type: str, current: dict | None = None) -> dict:
+def propose(raw: bytes, source_type: str, current: dict | None = None, dictionary: dict | None = None) -> dict:
     """Deterministic proposal for the simple mode. Header row = the row (of the first 15) with the most cells matching
     the vocabulary of the source's kind (ties: more filled text cells, then the earlier row). Never final."""
     kind = KIND_BY_TYPE.get(source_type, '')
-    vocab = _vocabulary(kind)
+    vocab = _vocabulary(kind, dictionary)
+    from .dictionaries import department_aliases, norm as _dict_norm, status_words
+    org_status = status_words(dictionary or {}, kind)
+    aliases = department_aliases(dictionary or {})
     names = sheets(raw)
     approved = (current or {}).get('columns') or {}
     best = None
@@ -208,9 +219,19 @@ def propose(raw: bytes, source_type: str, current: dict | None = None) -> dict:
         idx = headers.index(status_col)
         for r in rows:
             v = r[idx] if idx < len(r) else ''
-            if v and v.upper() not in allowed and STATUS_WORDS.get(v.casefold()) in allowed:
-                status_map[v] = STATUS_WORDS[v.casefold()]
+            word = org_status.get(_dict_norm(v)) or STATUS_WORDS.get(v.casefold())
+            if v and v.upper() not in allowed and word in allowed:
+                status_map[v] = word
+    department_map = {}
+    dept_col = next((c['header'] for c in columns if c['field'] == 'department'), None)
+    if dept_col and aliases:
+        idx = headers.index(dept_col)
+        for r in rows:
+            v = r[idx] if idx < len(r) else ''
+            if v and aliases.get(_dict_norm(v)) and aliases[_dict_norm(v)] != v:
+                department_map[v] = aliases[_dict_norm(v)]
     return {'kind': kind, 'sheets': names, 'sheet': sheet, 'header_row': header_row, 'headers': headers, 'rows': rows[:8], 'total': total,
+            'department_map': department_map,
             'columns': columns, 'key': key if key in mapped else '', 'required': REQUIRED_FIELDS.get(kind, ()), 'status_map': status_map,
             'fields': FIELDS_BY_KIND.get(kind, ()), 'detected': best is not None}
 
@@ -224,7 +245,8 @@ def config_from_proposal(proposal: dict, chosen: dict[str, str], key: str, statu
         if field:
             columns[c['header']] = {'field': field, 'type': FIELD_TYPE.get(field, 'text'), 'required': field in required}
     return {'sheet': proposal['sheet'], 'header_row': proposal['header_row'], 'key': key, 'columns': columns,
-            'status_map': dict(status_map if status_map is not None else proposal['status_map'])}
+            'status_map': dict(status_map if status_map is not None else proposal['status_map']),
+            'department_map': dict(proposal.get('department_map') or {})}
 
 
 def engine_id(source: dict) -> str:
@@ -343,8 +365,14 @@ def validate_config(config: dict, source_type: str) -> dict:
     status_map = {str(k).strip(): str(v).strip() for k, v in (config.get('status_map') or {}).items() if str(k).strip()}
     if len(status_map) > 200:
         raise ConnectError('Zbyt wiele reguł normalizacji statusów.')
-    return {'sheet': str(config.get('sheet', '')), 'header_row': header_row, 'kind': kind, 'key': key,
-            'columns': columns, 'status_map': status_map}
+    department_map = {str(k).strip(): str(v).strip() for k, v in (config.get('department_map') or {}).items() if str(k).strip()}
+    if len(department_map) > 200:
+        raise ConnectError('Zbyt wiele reguł zamiany nazw działów.')
+    out = {'sheet': str(config.get('sheet', '')), 'header_row': header_row, 'kind': kind, 'key': key,
+           'columns': columns, 'status_map': status_map}
+    if department_map:  # Sprint 10: organisation department aliases, approved with the mapping
+        out['department_map'] = department_map
+    return out
 
 
 def _convert(value: Any, ftype: str) -> str:
@@ -381,6 +409,7 @@ def parse(raw: bytes, config: dict, owner_department: str = '') -> tuple[list[tu
     if absent:
         raise ConnectError('Brak kolumn w arkuszu: ' + ', '.join(absent))
     status_map = {k.casefold(): v for k, v in config.get('status_map', {}).items()}
+    department_map = {k.casefold(): v for k, v in config.get('department_map', {}).items()}
     entities, errors, seen = [], [], {}
     for row_index, values in rows:
         fields, problems = {}, []
@@ -393,6 +422,8 @@ def parse(raw: bytes, config: dict, owner_department: str = '') -> tuple[list[tu
                 continue
             if spec['field'] == 'status' and value:
                 value = status_map.get(value.casefold(), value)
+            if spec['field'] == 'department' and value:
+                value = department_map.get(value.casefold(), value)
             if not value and spec['required']:
                 problems.append(f'{header}: pole wymagane')
             elif value:

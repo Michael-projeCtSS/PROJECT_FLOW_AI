@@ -45,16 +45,17 @@ MORE_NAV = (('project', 'Harmonogram projektu', 'calendar'), ('notifications', '
             ('flow', 'Przepływ informacji', 'flow'), ('reports', 'Raporty', 'chart'), ('history', 'Historia zmian', 'clock'),
             ('reminders', 'Przypomnienia', 'clock'), ('data-sources', 'Źródła danych', 'database'))
 ADMIN_NAV = (  # (group, ((href, label, icon, active key), ...))
-    ('Ludzie i dostęp', (('/admin/users', 'Użytkownicy', 'user', 'admin-users'), ('/admin/access-requests', 'Wnioski o dostęp', 'check', 'admin-access'),
-                         ('/admin/organization', 'Działy', 'grid', 'admin-org'))),
+    ('Organizacja', (('/admin/settings', 'Ustawienia organizacji', 'settings', 'admin-settings'), ('/admin/organization', 'Działy', 'grid', 'admin-org'),
+                     ('/admin/dictionaries', 'Słowniki', 'copy', 'admin-dictionaries'), ('/admin/policies', 'Polityki dostępu', 'shield', 'admin-policies'))),
+    ('Ludzie i dostęp', (('/admin/users', 'Użytkownicy', 'user', 'admin-users'), ('/admin/access-requests', 'Wnioski o dostęp', 'check', 'admin-access'))),
     ('Projekty i dane', (('/admin/projects', 'Projekty', 'folder', 'admin-projects'), ('/admin/sources', 'Źródła danych', 'file', 'admin-sources'),
                          ('/admin/templates', 'Szablony importu', 'copy', 'admin-templates'),
                          ('/admin/source-locations', 'Lokalizacje źródeł', 'folder', 'admin-locations'))),
     ('Automatyzacja', (('/admin/automation', 'Reguły automatyzacji', 'spark', 'admin-automation'),
                        ('/admin/scheduler', 'Harmonogram zadań', 'calendar', 'admin-scheduler'))),
-    ('System', (('/admin/integrations', 'Integracje', 'grid', 'admin-integrations'), ('/admin/operations', 'Operacje i kopie', 'database', 'admin-operations'),
+    ('System', (('/admin/diagnostics', 'Centrum diagnostyki', 'database', 'admin-diagnostics'), ('/admin/integrations', 'Integracje', 'grid', 'admin-integrations'), ('/admin/operations', 'Operacje i kopie', 'database', 'admin-operations'),
                 ('/admin/mail', 'Poczta — konfiguracja', 'mail', 'admin-mail'), ('/admin/ai', 'Dostawcy AI', 'settings', 'admin-ai'),
-                ('/admin', 'Diagnostyka', 'database', 'admin'), ('/admin/audit', 'Historia operacji', 'clock', 'admin-audit'))),
+                ('/admin', 'Pulpit administratora', 'home', 'admin'), ('/admin/audit', 'Historia operacji', 'clock', 'admin-audit'))),
 )
 
 
@@ -158,7 +159,7 @@ def create_app(cfg: WebConfig) -> FastAPI:
         user = getattr(request.state, 'user', None)
         base = {'user': user, 'demo': cfg.demo, 'today_text': polish_date(cfg.clock()),
                 'now_local': reports.warsaw(cfg.clock()).strftime('%d.%m.%Y %H:%M'), 'csrf': user['csrf'] if user else '',
-                'path': request.url.path, 'access': None, 'source': None, 'active': ''}
+                'path': request.url.path, 'access': None, 'source': None, 'active': '', 'org_logo': getattr(app.state, 'org_logo_sha', None)}
         return templates.TemplateResponse(request, name, {**base, **ctx}, status_code=status)
 
     view_gate = threading.Lock()  # PF-008: see project_page
@@ -479,6 +480,8 @@ def create_app(cfg: WebConfig) -> FastAPI:
     install_wizard(app, cfg, dbs, user_of, render)  # before /admin/projects/{pid}: '/wizard' is not a project code
     from .admin import install as install_admin
     install_admin(app, cfg, dbs, user_of, render)
+    from .org_views import install as install_org
+    install_org(app, cfg, dbs, user_of, render)
     from .workspace_views import install as install_workspace
     install_workspace(app, cfg, dbs, user_of, render, project_page)
     # one source of truth: migrate registry.json once into the control database, then serve the engine from it

@@ -66,8 +66,22 @@ def install(app, cfg, dbs, user_of, render) -> None:
                                 'control_schema': aconn.execute('PRAGMA user_version').fetchone()[0],
                                 'bind': cfg.bind_host, 'demo': cfg.demo},
                    'audit': control.audit_entries(aconn, limit=10), 'org': control.organization(aconn),
-                   'pending_requests': user.get('pending_access_requests', 0), 'emergency': control.emergency_grants(aconn)}
+                   'pending_requests': user.get('pending_access_requests', 0), 'emergency': control.emergency_grants(aconn),
+                   'to_review': control.grants_to_review(aconn), 'message': request.query_params.get('message', '')[:200],
+                   'error': request.query_params.get('error', '')[:200]}
         return page(request, 'admin.html', ctx)
+
+    @app.post('/admin/emergency/{grant_id}/review')
+    async def emergency_review(request: Request, grant_id: int):
+        """Sprint 10: the review after the fact of an ended break-glass grant (audited, never by its user)."""
+        with dbs() as (_, aconn):
+            actor = admin_of(request, aconn)
+            form = await read_form(request, actor)
+            try:
+                control.review_emergency(aconn, actor, grant_id, one(form, 'note'))
+            except control.ControlError as exc:
+                return RedirectResponse('/admin?error=' + quote(str(exc)), status_code=303)
+        return RedirectResponse('/admin?message=' + quote('Zapisano przegląd dostępu awaryjnego.'), status_code=303)
 
     # --- organisation & departments ---
 

@@ -540,6 +540,8 @@ def set_project_status(conn: sqlite3.Connection, actor: dict, project_id: str, s
 def registry(conn: sqlite3.Connection) -> list[dict]:
     """Engine view of the registry (same shape as registry.json entries). Archived projects are excluded."""
     out = []
+    from . import org_settings
+    org_age = org_settings.explicit(conn, 'business_max_age_days')
     for pid, wf, senders in conn.execute("SELECT project_id, workflow_json, senders_json FROM projects "
                                          "WHERE status <> 'ARCHIVED' ORDER BY project_id").fetchall():
         primary = conn.execute('SELECT path FROM data_sources WHERE project_id = ? AND is_primary = 1 AND active = 1',
@@ -554,6 +556,8 @@ def registry(conn: sqlite3.Connection) -> list[dict]:
         workflow = json.loads(wf)
         if workflow:
             entry['workflow'] = workflow
+        if org_age is not None:  # Sprint 10: organisation default of the business-freshness threshold (outside workflow: approval bindings unchanged)
+            entry['org_business_max_age'] = org_age
         out.append(entry)
     return out
 
@@ -821,7 +825,9 @@ def console_create_user(conn: sqlite3.Connection, username: str, display_name: s
     return user_id
 
 
-EMERGENCY_DEFAULT_HOURS, EMERGENCY_MAX_HOURS = 8, 72
+# Sprint 10 pilot policy (a proposal for the pilot, not a company policy): 8 h by default, 24 h at most. Grants issued under
+# the earlier 72 h limit are NOT shortened — they keep their expiry and are marked as issued under the previous policy.
+EMERGENCY_DEFAULT_HOURS, EMERGENCY_MAX_HOURS, EMERGENCY_PREVIOUS_MAX_HOURS = 8, 24, 72
 
 
 def emergency_access(conn: sqlite3.Connection, username: str, project_id: str, role: str, reason: str, hours: int = EMERGENCY_DEFAULT_HOURS,
@@ -851,8 +857,8 @@ def emergency_access(conn: sqlite3.Connection, username: str, project_id: str, r
                      (stamp(now), row[0], project_id))
         conn.execute('INSERT INTO user_projects VALUES (?, ?, ?) ON CONFLICT (user_id, project_id) DO UPDATE SET role = excluded.role',
                      (row[0], project_id, role))
-        conn.execute('INSERT INTO emergency_grants (user_id, project_id, role, previous_role, reason, granted_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-                     (row[0], project_id, role, previous, reason.strip()[:300], stamp(now), expires))
+        conn.execute('INSERT INTO emergency_grants (user_id, project_id, role, previous_role, reason, granted_at, expires_at, policy_max_hours) '
+                     'VALUES (?, ?, ?, ?, ?, ?, ?, ?)', (row[0], project_id, role, previous, reason.strip()[:300], stamp(now), expires, EMERGENCY_MAX_HOURS))
         audit(conn, {'username': 'console'}, 'EMERGENCY_ACCESS_GRANTED', project_id=project_id, target=username,
               new={'role': role, 'reason': reason.strip()[:300], 'expires_at': expires})
     return expires
@@ -889,8 +895,41 @@ def expire_emergency(conn: sqlite3.Connection, now: datetime) -> int:
 
 
 def emergency_grants(conn: sqlite3.Connection, active_only: bool = True) -> list[dict]:
-    keys = ('id', 'username', 'project_id', 'role', 'previous_role', 'reason', 'granted_at', 'expires_at', 'ended_at', 'end_reason')
-    rows = conn.execute('SELECT g.id, u.username, g.project_id, g.role, g.previous_role, g.reason, g.granted_at, g.expires_at, g.ended_at, g.end_reason '
+    keys = ('id', 'username', 'project_id', 'role', 'previous_role', 'reason', 'granted_at', 'expires_at', 'ended_at', 'end_reason',
+            'reviewed_by', 'reviewed_at', 'review_note', 'policy_max_hours')
+    rows = conn.execute('SELECT g.id, u.username, g.project_id, g.role, g.previous_role, g.reason, g.granted_at, g.expires_at, g.ended_at, g.end_reason, '
+                        'g.reviewed_by, g.reviewed_at, g.review_note, g.policy_max_hours '
                         'FROM emergency_grants g JOIN users u ON u.id = g.user_id' + (' WHERE g.ended_at IS NULL' if active_only else '')
                         + ' ORDER BY g.id DESC LIMIT 100').fetchall()
-    return [dict(zip(keys, r)) for r in rows]
+    out = []
+    for r in rows:
+        g = dict(zip(keys, r))
+        hours = (datetime.fromisoformat(g['expires_at'].replace('Z', '+00:00')) - datetime.fromisoformat(g['granted_at'].replace('Z', '+00:00'))).total_seconds() / 3600
+        g['legacy_policy'] = hours > EMERGENCY_MAX_HOURS + 0.01  # issued under the earlier 72 h limit: kept, but shown as such
+        out.append(g)
+    return out
+
+
+def grants_to_review(conn: sqlite3.Connection) -> list[dict]:
+    """Ended break-glass grants nobody has reviewed yet (Sprint 10: a review after the fact is part of the policy)."""
+    return [g for g in emergency_grants(conn, active_only=False) if g['ended_at'] and not g['reviewed_at']]
+
+
+def review_emergency(conn: sqlite3.Connection, actor: dict, grant_id: int, note: str) -> None:
+    """An administrator records the review of an ended grant — never the person who used the grant."""
+    require_admin(actor)
+    note = (note or '').strip()
+    if len(note) < 10:
+        raise ControlError('Opisz przegląd dostępu awaryjnego (co najmniej 10 znaków): co zrobiono i czy dostęp był uzasadniony.')
+    with _tx(conn, actor):
+        row = conn.execute('SELECT g.ended_at, g.reviewed_at, u.username, g.project_id FROM emergency_grants g JOIN users u ON u.id = g.user_id '
+                           'WHERE g.id = ?', (grant_id,)).fetchone()
+        if row is None or row[0] is None:
+            raise ControlError('Przegląd dotyczy zakończonego dostępu awaryjnego.')
+        if row[1] is not None:
+            raise ControlError('Ten dostęp awaryjny ma już przegląd.')
+        if row[2] == actor.get('username'):
+            raise ControlError('Przeglądu nie wykonuje osoba, która korzystała z dostępu awaryjnego.')
+        conn.execute('UPDATE emergency_grants SET reviewed_by = ?, reviewed_at = ?, review_note = ? WHERE id = ?',
+                     (actor['username'], _now(), note[:1000], grant_id))
+        audit(conn, actor, 'EMERGENCY_ACCESS_REVIEWED', project_id=row[3], target=row[2], new={'grant': grant_id, 'note': note[:300]})

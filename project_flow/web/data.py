@@ -253,8 +253,10 @@ def work(conn: sqlite3.Connection, conn_ctl: sqlite3.Connection, access: Access,
                          events=recent_events(conn, ps['state'], access, now, 60), cards=card_view, report=report or {},
                          cases=workspace.pending_cases(conn_ctl, access.user, access.project_id), mail=mail,
                          seen_event=seen_mark(conn_ctl, access))
-    from .. import local_tasks
+    from .. import dictionaries, local_tasks
     ws.extra = local_tasks.listing(conn, conn_ctl, access.user, access.project_id)
+    org = dictionaries.active(conn_ctl)
+    ws.test_words, ws.dictionary_version = dictionaries.test_words(org['content']), org['version']
     ws.sources = sources
     ws.banner = source_of(ps)  # the page's source banner from the same projection (PF-008)
     return ws
