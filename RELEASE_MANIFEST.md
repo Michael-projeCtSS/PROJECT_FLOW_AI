@@ -24,7 +24,7 @@
 
 Suma dotyczy pakietu zbudowanego na tym komputerze. Inny interpreter bazowy albo inne pliki zależności dają inną sumę; zawartość jest wtedy opisana przez `build-manifest.json` i `files.sha256` w pakiecie. Podpisany pakiet będzie miał nową sumę, którą trzeba wpisać do notatek wydania.
 
-Pakiet testowany w scenariuszach z [SPRINT_10_REPORT.md](SPRINT_10_REPORT.md) (14 passed) był zbudowany z drzewa `9cef2d3` + zmian zatwierdzonych jako `a875b63`. Porównanie `files.sha256` z pakietem finalnym: wszystkie 14 289 plików identyczne poza `Dokumentacja/INSTALL.md` (opis trybu bez interfejsu) i `release.json` (commit). Test powtórzony na pakiecie finalnym: w toku przy publikacji (01–07 PASS).
+Pakiet testowany w scenariuszach z [SPRINT_10_REPORT.md](SPRINT_10_REPORT.md) (14 passed) był zbudowany z drzewa `9cef2d3` + zmian zatwierdzonych jako `a875b63`. Porównanie `files.sha256` z pakietem finalnym: wszystkie 14 289 plików identyczne poza `Dokumentacja/INSTALL.md` (opis trybu bez interfejsu) i `release.json` (commit). Test powtórzony na pakiecie finalnym `dc963aeb…`: **14 passed** (17 min 40 s).
 
 ## Wyniki testów (drzewo `454fde6`)
 

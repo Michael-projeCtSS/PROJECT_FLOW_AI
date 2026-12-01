@@ -197,7 +197,7 @@ Kod jest teraz odporny niezależnie od przyczyny (`a875b63`):
 |---|---|---|
 | Pełna regresja `python -X warn_default_encoding -m pytest -q` | Windows 11, lokalnie, kod kandydata | **763 passed, 22 skipped** — pominięte: 5 testów live (bramki), 3 przeglądarkowe (bez `PF_BROWSER_TESTS=1`), 14 testów pakietu (bez `PF_INSTALLER_TESTS=1`) |
 | Przeglądarka rzeczywista (`PF_BROWSER_TESTS=1`) | Windows 11, Chrome | **3 passed** (pulpity UAT; logowanie każdego konta obu demonstracji) |
-| Zbudowany pakiet (`PF_INSTALLER_TESTS=1`) | Windows 11, lokalnie | **14 passed** — szczegóły w sekcji „Instalator”; powtórzone na pakiecie finalnym `dc963aeb…`: w toku przy publikacji (01–07 PASS) |
+| Zbudowany pakiet (`PF_INSTALLER_TESTS=1`) | Windows 11, lokalnie | **14 passed** — szczegóły w sekcji „Instalator”; powtórzone na pakiecie finalnym `dc963aeb…`: **14 passed** |
 | Scenariusze launchera | Windows 11, pakiet zainstalowany | 3 × PASS |
 | Demonstracje: DEMO, DEMO-D ×3, DEMO-E, DEMO-F, CLI | Windows 11 | raporty odtwarzalne, bez różnic względem `docs/examples` |
 | UAT | `tests/test_uat.py` w regresji | PASS |
