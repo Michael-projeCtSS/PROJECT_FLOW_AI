@@ -58,7 +58,20 @@ DEMO-F po poprawce C: ścieżka krytyczna **P1-AK-01 → P1-AU-01 → P1-CO-01**
 
 ## Kandydat 0.3.0-beta.1
 
-Wersja `0.3.0-beta.1`, gałąź `release/v0.3.0-beta.1`. Sumy, drzewo i wyniki: [RELEASE_MANIFEST.md](RELEASE_MANIFEST.md); zmiany: [RELEASE_NOTES.md](RELEASE_NOTES.md). Aktualizacja z 0.2.0-beta.1 sprawdzona na zbudowanych pakietach (`tests/test_windows_upgrade_previous.py`): wycofanie przed pierwszym startem, migracja danych v12 → v13 przy starcie z zachowaniem konta, odmowa późnego wycofania (po potwierdzeniu aktualizacji) z zachowaną zweryfikowaną kopią PRE_UPGRADE, odmowa Beta 1 na danych v13. **Ograniczenie istniejącego mechanizmu (Sprint 10):** po pierwszym udanym starcie nowej wersji wycofanie z instalatora nie jest już możliwe — pozostaje odtworzenie kopii PRE_UPGRADE przez IT; do decyzji PO, czy przed pilotażem wydłużyć okno wycofania (np. potwierdzenie ręczne).
+Wersja `0.3.0-beta.1`, gałąź `release/v0.3.0-beta.1`. Sumy, drzewo i wyniki: [RELEASE_MANIFEST.md](RELEASE_MANIFEST.md); zmiany: [RELEASE_NOTES.md](RELEASE_NOTES.md). Aktualizacja z 0.2.0-beta.1 sprawdzona na zbudowanych pakietach (`tests/test_windows_upgrade_previous.py`): wycofanie przed pierwszym startem, migracja danych v12 → v13 przy starcie z zachowaniem konta, odmowa późnego wycofania (po potwierdzeniu aktualizacji) z zachowaną zweryfikowaną kopią PRE_UPGRADE, odmowa Beta 1 na danych v13. Okno wycofania: od tej wersji do świadomego zatwierdzenia przez administratora (sekcja „Ręczne potwierdzenie aktualizacji”).
+
+## Ręczne potwierdzenie aktualizacji (decyzja PO, ostatnia poprawka 0.3.0-beta.1)
+
+| Wymaganie PO | Realizacja | Dowód |
+|---|---|---|
+| Poprzednia wersja i zweryfikowana kopia PRE_UPGRADE do świadomego zatwierdzenia | `Maintenance.exe /cleanup` usuwa `ProjectFlow AI.prev` dopiero po decyzji „zatwierdzona” dla tej wersji (`upgrade_decision.json`); kopie PRE_UPGRADE/PRE_ROLLBACK/PRE_RESTORE nie podlegają rotacji | `test_windows_installer` 09 (po starcie `.prev` zostaje), 10 (instalacja wstrzymana do decyzji) |
+| Pierwsze uruchomienie nie usuwa możliwości wycofania | j.w.; wycofanie działa także po migracji danych | `test_windows_upgrade_previous` (wycofanie z Centrum diagnostyki po migracji v12 → v13) |
+| Trzy opcje w Centrum diagnostyki | „Zatwierdź aktualizację” / „Wycofaj aktualizację” / „Zdecyduj później”; tylko administrator; audyt każdej decyzji i odmowy; krótka informacja na pulpicie administratora | `tests/test_upgrade_confirmation.py` (widok, CSRF, audyt, inżynier bez komunikatów i z odmową 403) |
+| Ostrzeżenie o utracie zmian, zabezpieczenie bieżących danych | wymagane zaznaczenie „Rozumiem…”; bieżące dane w kopii **PRE_ROLLBACK** przed odtworzeniem | `test_rollback_needs_the_acknowledgement…`, `test_rollback_prepare_saves_current_data…`, test pakietu 10 |
+| Zgodność wersji programu i schematu | kontrole: program = wersja danych, schemat bazy = programu, kopia PRE_UPGRADE = schemat poprzedniego programu (pełna weryfikacja przed zleceniem i ponownie w narzędziu) | `test_confirm_refused_when_program_and_data_disagree`, `test_rollback_refused_when_the_copy_does_not_match…`, `test_rollback_prepare_refuses_a_schema_mismatch…` |
+| Odzyskanie po awarii lub restarcie | zlecenie w pliku `upgrade_rollback.request`; launcher (okno) dokańcza je przy starcie; tryb bez interfejsu odmawia startu do zakończenia; odtwarzanie z dziennikiem; wynik `upgrade_rollback.result.json` | `test_windows_upgrade_previous` (przerwane zlecenie), test launchera GUI (`PF_INSTALLER_GUI=1`) |
+
+**Zmiana mechanizmu wycofania wykryta przy tej pracy:** dotąd po migracji dane odtwarzał **poprzedni** program, który nie obsługuje nowszego schematu (kopia PRE_RESTORE danych v13 byłaby odrzucona) — wycofanie po pierwszym starcie zostawiłoby starszy program na danych v13. Teraz odtworzenie (z kopią PRE_ROLLBACK) wykonuje **bieżący** program przed zamianą katalogów (`ops rollback-prepare`), a poprzedni tylko potwierdza zgodność.
 
 ## Testy użyteczności (symulowane, DEMO-F)
 
@@ -117,7 +130,7 @@ Wszystkie scenariusze ≤ 3 kliknięć (budżet spec. §5). Cel „podstawowa ob
 2. ~~Harmonogram Excel~~ — rozstrzygnięte: opcjonalne źródło; czy podłączyć go w pilotażu — przy wyborze projektu pilotażowego.
 3. Termin i uczestnicy badania z 3–5 pracownikami (decyzja podjęta, badanie przed pilotażem).
 4. ~~Czy „Aktywne projekty” mają liczyć także projekty „planowane”~~ — rozstrzygnięte: osobno (realizowane / planowane).
-5. Okno wycofania aktualizacji (obecnie do pierwszego udanego startu nowej wersji) — zostawić czy dodać ręczne potwierdzenie przed pilotażem.
+5. ~~Okno wycofania aktualizacji~~ — rozstrzygnięte: ręczne potwierdzenie przez administratora (zrealizowane, sekcja wyżej).
 
 ## Punkt wznowienia
 

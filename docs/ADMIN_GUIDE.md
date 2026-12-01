@@ -35,4 +35,7 @@ Tylko z konsoli systemu, z uzasadnieniem: `runtime\python.exe -I -m project_flow
 
 ## Aktualizacja, wycofanie, odinstalowanie
 
+**Od 0.3.0-beta.1 aktualizację zatwierdza administrator.** Po instalacji nowej wersji i pierwszym uruchomieniu pulpit administratora pokazuje „Aktualizacja … czeka na Twoją decyzję”. W **Centrum diagnostyki** wybierz „Zatwierdź aktualizację”, „Wycofaj aktualizację” (z ostrzeżeniem o utracie zmian po aktualizacji; bieżące dane trafiają do kopii PRE_ROLLBACK) albo „Zdecyduj później”. Do decyzji poprzednia wersja i kopia PRE_UPGRADE są zachowane, a kolejna aktualizacja jest wstrzymana. Szczegóły: [UPGRADE.md](UPGRADE.md).
+
+
 [UPGRADE.md](UPGRADE.md) · [INSTALL.md](INSTALL.md) (odinstalowanie zachowuje dane) · [MIGRATIONS.md](MIGRATIONS.md).

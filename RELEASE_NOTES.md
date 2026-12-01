@@ -27,6 +27,7 @@ Kandydat do pilotażu P10 w trybie shadow (decyzja PO, 2026-12-01). Gałąź `re
 
 - Po zalogowaniu otwiera się **Pulpit** (wszystkie projekty), nie pulpit pierwszego projektu. Administrator techniczny bez ról projektowych trafia do Administracji.
 - Zatwierdzenia i Korespondencja są w **Informacje**; Asystent, Raporty, Historia, Źródła danych — w zakładce projektu **Więcej**. Dotychczasowe adresy URL działają.
+- **Aktualizację zatwierdza administrator** (Centrum diagnostyki: „Zatwierdź aktualizację” / „Wycofaj aktualizację” / „Zdecyduj później”). Pierwsze uruchomienie nowej wersji niczego nie zatwierdza; do decyzji poprzednia wersja programu i kopia PRE_UPGRADE są zachowane, a kolejna instalacja jest wstrzymana. Wycofanie zapisuje bieżące dane w kopii PRE_ROLLBACK, a dane sprzed aktualizacji odtwarza bieżący program przed zamianą katalogów; przerwane wycofanie launcher dokańcza po restarcie. Zwykli użytkownicy nie widzą komunikatów o aktualizacji.
 - Program v0.2.0-beta.1 **nie uruchomi się na danych v13**; wycofanie aktualizacji przywraca kopię PRE_UPGRADE (v12) — [docs/UPGRADE.md](docs/UPGRADE.md).
 - Identyfikatory techniczne bez zmian: `ProjectFlowAI-Setup-x64.exe`, katalog i skrót **ProjectFlow AI**, dane `%LOCALAPPDATA%\ProjectFlowAI`, `/healthz`.
 

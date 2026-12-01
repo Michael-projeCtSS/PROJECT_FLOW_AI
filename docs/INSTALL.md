@@ -48,7 +48,7 @@ Dalsza konfiguracja (działy, kopie, pierwszy projekt, tryb ENFORCED): [ADMIN_GU
 
 ## 3. Aktualizacja i wycofanie
 
-[UPGRADE.md](UPGRADE.md): nowy instalator na ten sam katalog. Kolejność: zgodność, integralność, zatrzymanie, kopia PRE_UPGRADE, zamiana, migracja, gotowość. Wycofanie przez `Maintenance.exe /rollback`.
+[UPGRADE.md](UPGRADE.md): nowy instalator na ten sam katalog. Kolejność: zgodność, integralność, zatrzymanie, kopia PRE_UPGRADE, zamiana, migracja, gotowość. **Potem decyzja administratora** w Centrum diagnostyki: zatwierdzenie albo wycofanie (do decyzji poprzednia wersja jest zachowana). Wycofanie także przez `Maintenance.exe /rollback`.
 
 ## 4. Odinstalowanie
 
