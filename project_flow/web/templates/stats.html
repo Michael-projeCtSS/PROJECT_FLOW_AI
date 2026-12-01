@@ -17,7 +17,7 @@
   {% for k in model.kpis %}<a class="kpi-tile {{ k.tone }}" href="/stats/records?{{ f.query(metric=k.key) }}"><span class="kpi-label">{{ k.label }}</span><strong>{{ k.value }}</strong><span class="kpi-note">{{ k.note }}</span></a>{% endfor %}
 </nav>
 {% if model.risky %}<section class="card u-mt16"><div class="card-head"><h2>{{ icon('alert') }}Projekty zagrożone</h2><span class="faint">reguła: zadanie po terminie lub zablokowane, zagrożony materiał, test po terminie</span></div>
-  <ul class="list">{% for r in model.risky %}<li><span class="attention-mark danger"></span><div class="grow"><div class="title"><a href="/p/{{ r.project }}/dashboard">{{ r.project }}</a> · {{ r.name }}</div><div class="sub">{{ r.reasons|join(' · ') }}</div></div>
+  <ul class="list">{% for r in model.risky %}<li><span class="attention-mark danger"></span><div class="grow"><div class="title"><a href="/p/{{ r.project }}/dashboard">{{ r.project }}</a> · {{ r.name }} <span class="badge neutral plain">{{ 'w realizacji' if r.status == 'ACTIVE' else 'planowany' }}</span></div><div class="sub">{{ r.reasons|join(' · ') }}</div></div>
     <a class="wi-action" href="/p/{{ r.project }}/schedule">Harmonogram</a><a class="wi-action" href="/p/{{ r.project }}/flow">Powiązania</a></li>{% endfor %}</ul></section>{% endif %}
 <div class="stats-grid u-mt16">
   <section class="card chart-card"><div class="card-head"><h2>Postęp realizacji projektów</h2></div>
@@ -26,7 +26,7 @@
   <section class="card chart-card"><div class="card-head"><h2>Rozkład statusów zadań</h2><span class="faint">{{ model.status_total }} zadań</span></div>
     {{ hbar(charts.status, 'Rozkład statusów zadań') }}
     <h3 class="ch-sub">Terminowość zakończonych zadań</h3>
-    <p class="ch-note">Zakończenia wykryte w importach z ostatnich {{ model.period }} dni ({{ model.timeliness_period }}) porównane z terminem; „bez daty zakończenia” — zadania zakończone przed pierwszym importem (źródło nie ma daty zakończenia).</p>
+    <p class="ch-note">Źródła nie mają daty wykonania — znana jest tylko data <strong>wykrycia</strong> zakończenia w imporcie (ostatnie {{ model.period }} dni: {{ model.timeliness_period }}). Wykrycie do terminu potwierdza terminowość; wykrycie po terminie jej nie wyklucza. „Bez terminu” i „bez daty wykrycia” (zakończone przed pierwszym importem) — brak danych do oceny.</p>
     {{ hbar(charts.timeliness, 'Terminowość zakończonych zadań') }}</section>
   <section class="card chart-card"><div class="card-head"><h2>Liczba przypisanych otwartych zadań — osoby</h2><span class="faint">{{ model.people_total }} os.</span></div>
     <p class="ch-note">Liczba zadań, nie godziny pracy (źródła nie mają estymacji). Osoba = pole „odpowiedzialny” w harmonogramie lub osoba zadania w aplikacji.{% if model.people_total > 15 %} Pokazano 15 z największą liczbą.{% endif %}</p>
@@ -36,6 +36,7 @@
     {{ hbar(charts.departments, 'Otwarte zadania działów wg gotowości') }}</section>
   <section class="card chart-card"><div class="card-head"><h2>Zaległe zadania w czasie</h2></div>
     <p class="ch-note">Zadania po terminie w kolejnych dniach okresu, liczone z odczytu arkusza zadań obowiązującego w danym dniu (bez uzupełniania brakujących dni).</p>
+    {% if model.backlog_note %}<p class="ch-note">{{ model.backlog_note }}</p>{% endif %}
     {{ line_chart(charts.backlog, 'Zaległe zadania w czasie', model.backlog_reason) }}</section>
   <section class="card chart-card"><div class="card-head"><h2>Dostępność materiałów</h2>{{ help_tip('material') }}</div>
     {% if f.department or f.person %}<p class="ch-empty">Materiały nie mają osoby odpowiedzialnej w źródle — wyczyść filtr działu i osoby.</p>{% else %}

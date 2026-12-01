@@ -12,14 +12,14 @@
 <div class="table-wrap"><table class="table">
   {% if result.kind == 'projects' %}
   <thead><tr><th>Projekt</th><th>Status</th><th>Powody zagrożenia</th></tr></thead>
-  <tbody>{% for r in result.rows %}<tr><td><a href="{{ r.href }}"><strong>{{ r.project }}</strong></a> <span class="faint">{{ r.name }}</span></td><td>{{ r.status|label }}</td><td>{{ r.reasons|join(' · ') or '—' }}</td></tr>{% endfor %}</tbody>
+  <tbody>{% for r in result.rows %}<tr><td><a href="{{ r.href }}"><strong>{{ r.project }}</strong></a> <span class="faint">{{ r.name }}</span></td><td>{{ {'ACTIVE': 'w realizacji', 'PLANNED': 'planowany', 'ON_HOLD': 'wstrzymany', 'COMPLETED': 'zakończony', 'ARCHIVED': 'zarchiwizowany'}.get(r.status, r.status) }}</td><td>{{ r.reasons|join(' · ') or '—' }}</td></tr>{% endfor %}</tbody>
   {% elif result.kind == 'decisions' %}
   <thead><tr><th>Sprawa</th><th>Projekt</th><th>Rodzaj</th></tr></thead>
   <tbody>{% for r in result.rows %}<tr><td><a href="{{ r.href }}"><strong>{{ r.id }}</strong></a> · {{ r.title }}</td><td>{{ r.project }}</td><td>{{ r.type }}</td></tr>{% endfor %}</tbody>
   {% else %}
-  <thead><tr><th>Rekord</th><th>Projekt</th><th>Dział</th>{% if result.kind == 'tasks' %}<th>Osoba</th>{% endif %}<th>Status</th><th>Termin</th>{% if result.metric in ('done', 'timeliness') %}<th>Zakończenie wykryte</th>{% endif %}</tr></thead>
+  <thead><tr><th>Rekord</th><th>Projekt</th><th>Dział</th>{% if result.kind == 'tasks' %}<th>Osoba</th>{% endif %}<th>Status</th><th>Termin</th>{% if result.metric in ('done', 'timeliness') %}<th>Data wykrycia zakończenia (nie data wykonania)</th>{% endif %}</tr></thead>
   <tbody>{% for r in result.rows %}<tr><td><div class="cell-title"><a href="{{ r.href }}"><strong>{{ r.title }}</strong></a><span>{{ r.id }}</span></div></td><td>{{ r.project }}</td><td>{{ r.department }}</td>
-    {% if result.kind == 'tasks' %}<td>{{ r.owner or '—' }}</td>{% endif %}<td>{{ badge(r.status) }}</td><td>{{ r.due or '—' }}</td>{% if result.metric in ('done', 'timeliness') %}<td>{{ r.done_at or 'brak (przed pierwszym importem)' }}</td>{% endif %}</tr>{% endfor %}</tbody>
+    {% if result.kind == 'tasks' %}<td>{{ r.owner or '—' }}</td>{% endif %}<td>{{ badge(r.status) }}</td><td>{{ r.due or '—' }}</td>{% if result.metric in ('done', 'timeliness') %}<td>{{ r.done_at or 'brak wykrycia (zakończone przed pierwszym importem)' }}</td>{% endif %}</tr>{% endfor %}</tbody>
   {% endif %}
 </table></div>
 {% if result.truncated %}<p class="faint q-pad">Pokazano 1000 pierwszych rekordów — zawęź filtry.</p>{% endif %}

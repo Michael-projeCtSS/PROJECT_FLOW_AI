@@ -132,7 +132,8 @@ TIPS = {
               'Pasek ma datę startu i końca z planu; kropka to sam termin; romb to kamień milowy (test FAT/SAT, przekazanie, dostawa). Linia pionowa to dzisiaj.',
               'read-schedule'),
     'critical': ('Kiedy jest ścieżka krytyczna?',
-                 'Tylko gdy każde zadanie w sieci zależności ma planowany start i koniec i nie ma cykli. Inaczej aplikacja pisze, czego brakuje — nie zgaduje.',
+                 'Tylko gdy każde zadanie w sieci zależności ma planowany start i koniec i nie ma cykli. Liczona w dniach kalendarzowych, z zależnościami koniec→start '
+                 'i startem nie wcześniej niż data planu; zapas = o ile dni zadanie może się przesunąć bez opóźnienia końca sieci.',
                  'read-schedule'),
     'impact': ('Fakty czy wnioski?',
                'Fakty pochodzą z plików źródłowych (z nazwą źródła). Wnioski to wynik reguł zależności — mówią, co MOŻE zostać dotknięte, bez prognozy liczby dni.',

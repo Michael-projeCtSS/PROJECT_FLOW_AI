@@ -119,9 +119,13 @@ def schedule(ws: Workspace, project: dict | None = None) -> dict:
         g['count'] += 1
         g['late'] += r['c'] == 'late'
         g['risk'] += r['c'] == 'risk'
+    critical = critical_path(ws, rows, in_cycle)
+    for r in rows:
+        if r['id'] in critical['float']:
+            r['fl'] = critical['float'][r['id']]
     return {'today': today.isoformat(), 'rows': rows, 'milestones': marks, 'links': links, 'groups': list(groups.values()),
             'range': {'min': first, 'max': last}, 'cycles': in_cycle, 'errors': errors,
-            'critical': critical_path(ws, rows, in_cycle),
+            'critical': critical,
             'undated': sum(r['k'] == 'none' for r in rows), 'owners': sorted({r['o'] for r in rows if r['o']}),
             'counts': {tone: sum(r['c'] == tone for r in rows) for tone in TONES},
             'bars': sum(r['k'] == 'bar' for r in rows), 'has_plan': bool(plans),
@@ -182,27 +186,52 @@ def milestones(ws: Workspace) -> list[dict]:
     return out
 
 
+CPM_VARIANT = ('CPM sieci zależności: zależności koniec→start bez opóźnień i wyprzedzeń; zadanie startuje nie wcześniej niż '
+               'w planowanym dniu startu (ograniczenie „start nie wcześniej niż”) i nie wcześniej niż po zakończeniu poprzedników; '
+               'dni kalendarzowe; kamień milowy = zdarzenie o zerowym czasie trwania. Ścieżka krytyczna = zadania z zerowym zapasem.')
+CPM_LIMITS = ('kalendarz dni roboczych, urlopy i przestoje nie są uwzględniane (źródła ich nie zawierają)',
+              'tylko zależności koniec→start; inne typy i opóźnienia między zadaniami nie są obsługiwane',
+              'zadania bez zależności nie tworzą ścieżki — wymienione osobno, jeśli kończą się po końcu sieci',
+              'konflikt dat (plan startu przed końcem poprzednika) jest pokazany; obliczenie przesuwa start, plan nie jest zmieniany')
+
+
 def critical_path(ws: Workspace, rows: list[dict], in_cycle: list[str]) -> dict:
-    """CPM over the dependency network when — and only when — the data allows it (see module rules)."""
+    """Critical path of the dependency network when — and only when — the data allows it (see CPM_VARIANT/CPM_LIMITS).
+
+    Day arithmetic on calendar day numbers with an exclusive end: a task planned 1–3 Dec occupies [1 Dec, 4 Dec), duration
+    3; a milestone dated 3 Dec is the event at the end of that day [4 Dec, 4 Dec), duration 0. Forward pass: ES = max(planned start, latest EF of the
+    predecessors); backward pass from the network finish: LF = min LS of the successors; total float = LS − ES."""
+    base = {'available': False, 'tasks': [], 'variant': CPM_VARIANT, 'limits': list(CPM_LIMITS), 'float': {}, 'conflicts': [], 'outside': []}
     if not ws.is_pm:
-        return {'available': False, 'tasks': [], 'reason': 'Ścieżkę krytyczną wyznacza się dla koordynatora projektu — wymaga pełnej sieci zależności.'}
+        return {**base, 'reason': 'Ścieżkę krytyczną wyznacza się dla koordynatora projektu — wymaga pełnej sieci zależności.'}
     if in_cycle:
-        return {'available': False, 'tasks': [], 'reason': f'Cykl zależności ({", ".join(in_cycle[:6])}) — ścieżki krytycznej nie wyznaczono.'}
+        return {**base, 'reason': f'Cykl zależności ({", ".join(in_cycle[:6])}) — ścieżki krytycznej nie wyznaczono.'}
     deps = _deps(ws)
     if not deps:
-        return {'available': False, 'tasks': [], 'reason': 'Brak zależności między zadaniami — ścieżki krytycznej nie wyznaczono.'}
+        return {**base, 'reason': 'Brak zależności między zadaniami — ścieżki krytycznej nie wyznaczono.'}
     nodes = {n for pair in deps for n in pair}
     by_id = {r['id']: r for r in rows if not r['x']}
-    missing = sorted(n for n in nodes if by_id.get(n, {}).get('k') != 'bar')
+
+    def span(r: dict) -> tuple[int, int] | None:
+        if r.get('m') and (r.get('b') or r.get('a')):  # milestone: an event at the END of its day, zero duration
+            day = _d(r.get('b') or r.get('a')).toordinal() + 1
+            return day, day
+        if r.get('k') == 'bar':
+            return _d(r['a']).toordinal(), _d(r['b']).toordinal() + 1
+        return None
+    spans = {n: span(by_id.get(n, {})) for n in nodes}
+    missing = sorted(n for n in nodes if spans[n] is None)
     if missing:
-        return {'available': False, 'tasks': [], 'missing': missing[:20],
+        return {**base, 'missing': missing[:20],
                 'reason': f'{len(missing)} z {len(nodes)} zadań sieci zależności nie ma planowanego startu i końca '
                           f'(np. {", ".join(missing[:3])}) — ścieżki krytycznej nie wyznaczono. Dodaj daty w źródle typu Harmonogram.'}
-    dur = {n: (_d(by_id[n]['b']) - _d(by_id[n]['a'])).days + 1 for n in nodes}
+    dur = {n: spans[n][1] - spans[n][0] for n in nodes}
+    preds: dict[str, list[str]] = defaultdict(list)
     succ: dict[str, list[str]] = defaultdict(list)
     indeg = {n: 0 for n in nodes}
     for a, b in deps:
         succ[a].append(b)
+        preds[b].append(a)
         indeg[b] += 1
     order, queue = [], deque(sorted(n for n in nodes if indeg[n] == 0))
     while queue:
@@ -212,18 +241,25 @@ def critical_path(ws: Workspace, rows: list[dict], in_cycle: list[str]) -> dict:
             indeg[s] -= 1
             if indeg[s] == 0:
                 queue.append(s)
-    es = {n: 0 for n in nodes}
+    es, ef, conflicts = {}, {}, []
     for n in order:
-        for s in succ[n]:
-            es[s] = max(es[s], es[n] + dur[n])
-    end = max(es[n] + dur[n] for n in nodes)
-    lf = {n: end for n in nodes}
+        ready = max((ef[p] for p in preds[n]), default=spans[n][0])
+        es[n] = max(spans[n][0], ready)
+        ef[n] = es[n] + dur[n]
+        if ready > spans[n][0]:
+            late = max(preds[n], key=lambda p: (ef[p], p))
+            conflicts.append({'task': n, 'after': late, 'planned_start': by_id[n].get('a') or by_id[n].get('b'),
+                              'ready': date.fromordinal(ready).isoformat()})
+    finish = max(ef.values())
+    lf = {}
     for n in reversed(order):
-        for s in succ[n]:
-            lf[n] = min(lf[n], lf[s] - dur[s])
-    critical = sorted((n for n in nodes if lf[n] - dur[n] - es[n] == 0), key=lambda n: (es[n], n))
-    return {'available': True, 'tasks': critical, 'days': end,
-            'reason': 'Metoda ścieżki krytycznej (CPM): zależności koniec→start, czasy trwania z dat planu (dni kalendarzowe).'}
+        lf[n] = min((lf[s] - dur[s] for s in succ[n]), default=finish)
+    total_float = {n: lf[n] - dur[n] - es[n] for n in nodes}
+    critical = sorted((n for n in nodes if total_float[n] == 0), key=lambda n: (es[n], n))
+    outside = sorted(r['id'] for r in by_id.values() if r['id'] not in nodes and span(r) and span(r)[1] > finish)
+    return {**base, 'available': True, 'tasks': critical, 'float': total_float, 'conflicts': conflicts, 'outside': outside,
+            'days': finish - min(es.values()), 'finish': date.fromordinal(finish - 1).isoformat(),
+            'reason': CPM_VARIANT}
 
 
 # --- delay impact ---------------------------------------------------------------------------------------------------

@@ -240,7 +240,7 @@
       var fields = it.type === 'mark' ? { 'Rodzaj': it.g, 'Data': it.b, 'Stan': lbl(it.s), 'Kolor': TONE_LABEL[it.c], 'Źródło (fakt)': it.src } : {
         'Dział / grupa': it.g, 'Osoba': it.o || 'brak', 'Status': lbl(it.s), 'Gotowość': lbl(it.r), 'Kolor': TONE_LABEL[it.c], 'Termin': it.d || 'brak',
         'Plan: start': it.ps, 'Plan: koniec': it.pf, 'Rzeczywisty start': it.as, 'Rzeczywisty koniec': it.af,
-        'Kamień milowy': it.m ? 'tak' : '', 'Ścieżka krytyczna': critical[it.id] ? 'tak' : '', 'Czeka na': it.w, 'Źródło zadania (fakt)': it.src,
+        'Kamień milowy': it.m ? 'tak' : '', 'Ścieżka krytyczna': critical[it.id] ? 'tak' : '', 'Zapas (dni kalendarzowe)': it.fl !== undefined ? String(it.fl) : '', 'Czeka na': it.w, 'Źródło zadania (fakt)': it.src,
         'Źródło dat planu': it.psrc, 'Błąd danych': it.e
       };
       detailList($('[data-detail-body]', detail), fields);

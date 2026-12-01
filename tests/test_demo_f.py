@@ -21,9 +21,11 @@ def test_demo_f_engineering_scenario(tmp_path):
     assert 'Zadania dodatkowe (aplikacja)' in steps[11]['sekcje_raportu'] and steps[11]['podsumowanie'][0].startswith('Podsumowanie tygodnia')
     assert steps[12]['paski'] == 7 and steps[12]['zależności'] == 6 and steps[12]['zagrożone'] == ['P1-AS-01']
     assert steps[12]['zakończone_po_aktualizacji'] == ['P1-EL-01'] and steps[12]['dostawa_009101'] == '2026-12-14'  # follows the source updates of steps 3 and 5
-    assert steps[12]['ścieżka_krytyczna'] == ['P1-EL-01', 'P1-AU-01', 'P1-CO-01']  # CPM only because every task has plan dates
+    assert steps[1]['status_projektu'] == 'ACTIVE'
+    assert steps[12]['ścieżka_krytyczna'] == ['P1-AK-01', 'P1-AU-01', 'P1-CO-01']  # dated CPM: instrument cards -> PLC -> commissioning, no slack
     assert steps[13]['bezpośrednio'] and steps[13]['dalsze_etapy'] and steps[13]['porównanie_dat'] == ['ETA 2026-12-14 jest 4 dni po terminie zadania P1-AS-01']
-    assert steps[14]['wskaźniki']['Aktywne projekty'] == 1 and steps[14]['zaległe_w_czasie'] is False  # one business day of data: no fake trend
+    assert steps[14]['wskaźniki']['Projekty w realizacji'] == 1 and steps[14]['wskaźniki']['Projekty planowane'] == 0
+    assert steps[14]['zaległe_w_czasie'] is False  # one business day of data: no fake trend
     assert len(steps[15]['sekcje']) == 3 and steps[15]['zadanie_dodatkowe']
 
 

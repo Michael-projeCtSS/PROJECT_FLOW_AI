@@ -105,7 +105,7 @@ def assignable(aconn, user: dict, pairs: list) -> list[dict]:
 
 LABELS = {'DONE': 'Zakończone', 'IN_PROGRESS': 'W realizacji', 'TODO': 'Do wykonania', 'BLOCKED': 'Zablokowane', 'READY': 'Gotowe do startu',
           'WAITING': 'Oczekują', 'AT_RISK': 'Zagrożone', 'DELIVERED': 'Dostarczone', 'ORDERED': 'Zamówione', 'REQUESTED': 'Zapotrzebowanie',
-          'SHORTAGE': 'Brak', 'on_time': 'W terminie', 'late': 'Po terminie', 'unknown': 'Bez daty zakończenia'}
+          'SHORTAGE': 'Brak', **manager_stats.TIMELINESS}
 
 
 def stats_charts(model: dict, f: manager_stats.Filters) -> dict:
@@ -131,8 +131,7 @@ def stats_charts(model: dict, f: manager_stats.Filters) -> dict:
                                [('source', 'z harmonogramu', 'planned'), ('app', 'zadania w aplikacji', 'waiting')], link('person', fmt='{value}')),
         'departments': charts.hbars([(r['name'], r['counts'], r['name']) for r in model['departments']], series(manager_stats.READINESS, manager_stats.READINESS_TONE),
                                     link('department', fmt='{value}:{key}')),
-        'timeliness': charts.hbars([('Zakończone zadania', model['timeliness'], '')],
-                                   [('on_time', LABELS['on_time'], 'done'), ('late', LABELS['late'], 'late'), ('unknown', LABELS['unknown'], 'waiting')],
+        'timeliness': charts.hbars([('Zakończone zadania', model['timeliness'], '')], series(manager_stats.TIMELINESS, manager_stats.TIMELINESS_TONE),
                                    lambda value, key: '/stats/records?' + f.query(metric='timeliness', value=key or 'on_time')),
         'materials': charts.hbars([(r['project'], r['counts'], r['project']) for r in model['materials']], series(manager_stats.MATERIAL, manager_stats.MATERIAL_TONE),
                                   lambda value, key: '/stats/records?' + f.query(metric='materials', value=key, project=value)),

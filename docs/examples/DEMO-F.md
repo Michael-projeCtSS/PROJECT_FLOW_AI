@@ -15,6 +15,7 @@ Uruchomienie: `python -m project_flow.demo_f --report docs/examples/DEMO-F.md` (
   - f-montaz: ASSEMBLY
   - f-rozruch: COMMISSIONING
   - f-zakupy: PURCHASING
+- **status_projektu**: ACTIVE
 
 ## 2. Osiem plików Excel o różnych strukturach (w tym harmonogram z datami planu) — tryb prosty Excel Connect (propozycja z pewnością, potwierdzenie operatora danych)
 - **propozycje**:
@@ -116,7 +117,7 @@ Uruchomienie: `python -m project_flow.demo_f --report docs/examples/DEMO-F.md` (
   - P1-EL-01
 - **dostawa_009101**: 2026-12-14
 - **ścieżka_krytyczna**:
-  - P1-EL-01
+  - P1-AK-01
   - P1-AU-01
   - P1-CO-01
 
@@ -128,7 +129,8 @@ Uruchomienie: `python -m project_flow.demo_f --report docs/examples/DEMO-F.md` (
 
 ## 14. Statystyki kierownika — wskaźniki z odnośnikami do rekordów, bez danych fikcyjnych
 - **wskaźniki**:
-  - Aktywne projekty: 1
+  - Projekty w realizacji: 1
+  - Projekty planowane: 0
   - Projekty zagrożone: 1
   - Zadania zakończone: 1
   - Zadania po terminie: 0

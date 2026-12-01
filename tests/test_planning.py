@@ -113,8 +113,12 @@ def test_critical_path_only_from_complete_data_and_only_for_the_coordinator():
     raw.update([plan('EL-1', '2026-11-10', '2026-11-20'), plan('AU-1', '2026-11-21', '2026-12-10'), plan('PU-1', '2026-11-15', '2026-12-01'),
                 plan('AS-1', '2026-12-02', '2026-12-12'), plan('CO-1', '2026-12-13', '2026-12-20')])
     model = planning.schedule(ws_for(raw))
-    assert model['critical']['available'] and model['critical']['tasks'] == ['EL-1', 'AU-1', 'CO-1']  # 11+20+8 days > 17+11+8
-    assert model['critical']['days'] == 39
+    crit = model['critical']
+    # planned dates are honoured: PU-1 (15.11–1.12) -> AS-1 (2–12.12) -> CO-1 (13–20.12) leave no slack; EL-1 -> AU-1 has 2 days
+    assert crit['available'] and crit['tasks'] == ['PU-1', 'AS-1', 'CO-1'] and crit['days'] == 41 and crit['finish'] == '2026-12-20'
+    assert crit['float'] == {'EL-1': 2, 'AU-1': 2, 'PU-1': 0, 'AS-1': 0, 'CO-1': 0} and crit['conflicts'] == []
+    assert {r['id']: r.get('fl') for r in model['rows'] if 'fl' in r}['AU-1'] == 2  # slack shown on the Gantt
+    assert 'start nie wcześniej niż' in crit['variant'] and any('dni roboczych' in x for x in crit['limits'])
     dept = planning.schedule(ws_for(raw, 'AUTOMATION_ENGINEERING'))
     assert not dept['critical']['available'] and 'koordynatora' in dept['critical']['reason']
 
@@ -184,3 +188,52 @@ def test_schedule_of_5000_tasks_is_fast():
     model = planning.schedule(w)
     elapsed = time.perf_counter() - started
     assert len(model['rows']) == 5000 and model['critical']['available'] and elapsed < 3, elapsed
+
+
+# --- CPM review (PO, 2026-12-01): the named variant, case by case ---------------------------------------------------
+
+def cpm(*items):
+    return planning.schedule(ws_for(raw_state(*items)))['critical']
+
+
+def test_cpm_parallel_paths_are_both_critical():
+    c = cpm(task('A', 'Elektryka', due='2026-12-05'), task('B', 'Automatyka', due='2026-12-05'), task('C', 'Rozruch', due='2026-12-10'),
+            dep('C', 'A'), dep('C', 'B'), plan('A', '2026-12-01', '2026-12-05'), plan('B', '2026-12-01', '2026-12-05'),
+            plan('C', '2026-12-06', '2026-12-10'))
+    assert c['tasks'] == ['A', 'B', 'C'] and c['float'] == {'A': 0, 'B': 0, 'C': 0}
+
+
+def test_cpm_gap_between_tasks_is_slack_not_a_critical_link():
+    c = cpm(task('A', 'Elektryka', due='2026-12-03'), task('B', 'Automatyka', due='2026-12-12'), dep('B', 'A'),
+            plan('A', '2026-12-01', '2026-12-03'), plan('B', '2026-12-08', '2026-12-12'))
+    assert c['tasks'] == ['B'] and c['float']['A'] == 4  # A may slip 4 days before it moves B (planned start 8.12 is binding)
+
+
+def test_cpm_forced_start_and_date_conflict():
+    c = cpm(task('A', 'Elektryka', due='2026-12-05'), task('B', 'Automatyka', due='2026-12-08'), dep('B', 'A'),
+            plan('A', '2026-12-01', '2026-12-05'), plan('B', '2026-12-04', '2026-12-08'))
+    assert c['conflicts'] == [{'task': 'B', 'after': 'A', 'planned_start': '2026-12-04', 'ready': '2026-12-06'}]
+    assert c['tasks'] == ['A', 'B'] and c['finish'] == '2026-12-10'  # computed with B moved after A; the plan itself is not changed
+
+
+def test_cpm_milestone_has_zero_duration():
+    items = (task('A', 'Elektryka', due='2026-12-05'), task('M', 'Kierownictwo', due='2026-12-05'), task('B', 'Rozruch', due='2026-12-08'),
+             dep('M', 'A'), dep('B', 'M'), plan('A', '2026-12-01', '2026-12-05'), plan('M', '', '2026-12-05', milestone='true'),
+             plan('B', '2026-12-06', '2026-12-08'))
+    c = cpm(*items)
+    assert c['available'] and c['tasks'] == ['A', 'B', 'M']  # M (end of 5.12) and B (from 6.12) share the same day number
+    assert c['conflicts'] == [] and c['days'] == 8  # 1.12 .. 8.12: the milestone adds no day
+
+
+def test_cpm_independent_task_does_not_join_the_path_but_is_reported():
+    c = cpm(task('A', 'Elektryka', due='2026-12-05'), task('B', 'Automatyka', due='2026-12-08'), task('PM', 'Kierownictwo', due='2027-01-29'),
+            dep('B', 'A'), plan('A', '2026-12-01', '2026-12-05'), plan('B', '2026-12-06', '2026-12-08'), plan('PM', '2026-11-16', '2027-01-29'))
+    assert c['tasks'] == ['A', 'B'] and c['outside'] == ['PM'] and 'PM' not in c['float']
+
+
+def test_cpm_incomplete_network_and_department_role():
+    items = (task('A', 'Elektryka', due='2026-12-05'), task('B', 'Automatyka', due='2026-12-08'), dep('B', 'A'), plan('A', '2026-12-01', '2026-12-05'))
+    c = cpm(*items)
+    assert not c['available'] and c['missing'] == ['B'] and 'nie ma planowanego startu i końca' in c['reason']
+    dept = planning.schedule(ws_for(raw_state(*items, plan('B', '2026-12-06', '2026-12-08')), 'AUTOMATION_ENGINEERING'))['critical']
+    assert not dept['available'] and dept['float'] == {}

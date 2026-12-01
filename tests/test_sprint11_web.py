@@ -132,14 +132,13 @@ def test_statistics_only_for_coordinators_and_every_number_has_records(as_user):
     page = pm.get('/stats').text
     assert 'Liczba przypisanych otwartych zadań' in page and 'nie godziny pracy' in page and 'nie jest zaawansowanie fizyczne' in page
     kpis = dict(re.findall(r'<a class="kpi-tile \w+" href="/stats/records\?([^"]+)"><span class="kpi-label">[^<]+</span><strong>(\d+)</strong>', page))
-    assert len(kpis) == 6
+    assert len(kpis) == 7  # PO decision: projects in realisation and planned projects apart
     for query, value in kpis.items():
         import html
         records = pm.get('/stats/records?' + html.unescape(query))
         assert records.status_code == 200
         count = int(re.search(r'<span class="faint">(\d+)</span></h1>', records.text).group(1))
-        if 'metric=active' not in query and 'metric=at_risk' not in query:
-            assert count == int(value), (query, count, value)
+        assert count == int(value), (query, count, value)  # every number = its list of records
     for href in set(re.findall(r'href="(/stats/records\?[^"]+)"', page)):
         import html
         assert pm.get(html.unescape(href)).status_code == 200, href

@@ -121,8 +121,8 @@ WORKBOOKS = {  # seven independent files, deliberately different layouts (the si
                       ['P1-EL-01', 'Schematy SZ-01 i zasilanie falowników', '16.11.2026', '04.12.2026', '16.11.2026'],
                       ['P1-AK-01', 'Karty aparatury', '18.11.2026', '05.12.2026', '19.11.2026'],
                       ['P1-PU-01', 'Zakup falowników i aparatury', '20.11.2026', '03.12.2026', '20.11.2026'],
-                      ['P1-AU-01', 'Program PLC i ekrany HMI', '07.12.2026', '16.12.2026', ''],
-                      ['P1-AS-01', 'Montaż szafy SZ-01', '04.12.2026', '10.12.2026', ''],
+                      ['P1-AU-01', 'Program PLC i ekrany HMI', '06.12.2026', '16.12.2026', ''],
+                      ['P1-AS-01', 'Montaż szafy SZ-01', '05.12.2026', '10.12.2026', ''],
                       ['P1-CO-01', 'FAT, SAT i rozruch', '17.12.2026', '22.12.2026', '']]},
 }
 RELATIONS = (('Urządzenie → sygnały I/O', 'devices', 'tag', 'io', 'device'), ('Urządzenie → testy FAT/SAT', 'devices', 'tag', 'tests', 'device'),
@@ -198,11 +198,13 @@ def scenario(workdir: Path, home: Path | None = None) -> list[dict]:
     w({'step': '4', 'action': 'next', 'departments': chosen})
     w({'step': '5', 'action': 'next', 'source_path': f'{BASE}/harmonogram.xlsx'})
     done = w({'step': '6', 'action': 'create'})
+    admin.post(f'/admin/projects/{PROJECT}/status', {'status': 'ACTIVE'}, page=f'/admin/projects/{PROJECT}')  # the project is in realisation
     conn = auth.connect(lay.auth_db)
     roles = dict(conn.execute('SELECT u.username, p.role FROM user_projects p JOIN users u ON u.id = p.user_id WHERE p.project_id = ?', (PROJECT,)))
+    status = conn.execute('SELECT status FROM projects WHERE project_id = ?', (PROJECT,)).fetchone()[0]
     conn.close()
     step('Projekt z kreatora (szablon „Automatyka przemysłowa”), zespół w tym samym kreatorze',
-         utworzono='Utworzono projekt' in done.text, działy=len(chosen), role=dict(sorted(roles.items())))
+         utworzono='Utworzono projekt' in done.text, działy=len(chosen), role=dict(sorted(roles.items())), status_projektu=status)
 
     # data operator designated by the administrator (PF-002), users set their passwords
     admin.post(f"/admin/users/{uid[OPERATOR]}", {'action': 'operator_on', 'project_id': PROJECT})
@@ -341,7 +343,7 @@ def scenario(workdir: Path, home: Path | None = None) -> list[dict]:
 
     # 14. Sprint 11: manager statistics (every number links to its records)
     stats = text(pm.c.get('/stats').text)
-    kpis = dict((k, int(v)) for k, v in re.findall(r'(Aktywne projekty|Projekty zagrożone|Zadania zakończone|Zadania po terminie|Otwarte blokady|Oczekujące decyzje) (\d+)', stats))
+    kpis = dict((k, int(v)) for k, v in re.findall(r'(Projekty w realizacji|Projekty planowane|Projekty zagrożone|Zadania zakończone|Zadania po terminie|Otwarte blokady|Oczekujące decyzje) (\d+)', stats))
     step('Statystyki kierownika — wskaźniki z odnośnikami do rekordów, bez danych fikcyjnych', wskaźniki=kpis,
          zaległe_w_czasie='Brak danych historycznych' not in stats)
 

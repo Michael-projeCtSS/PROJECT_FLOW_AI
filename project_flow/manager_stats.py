@@ -5,8 +5,11 @@ Honesty rules (docs/SPRINT_11.md):
 - no generated data: a missing history is shown as missing, never as a flat or interpolated line;
 - the number of tasks is not working time — "liczba przypisanych zadań", never "obciążenie godzinowe";
 - the share of finished tasks is not the physical progress of the project — named "udział zakończonych zadań";
-- a completion date is the date the status change to DONE was DETECTED in an import (the sources have no completion
-  date field); tasks finished before the first import have no completion date and are counted as such;
+- the sources have no completion date: only the date the change to DONE was DETECTED in an import is known. It is
+  never shown as the date the work was done. Detected on or before the due date proves completion on time; detected
+  after it does NOT prove lateness ("wykryte po terminie"); no due date or no detection = no data to assess
+  (`timeliness_class`, shared by the chart and its list of records);
+- the overdue history is summed only when EVERY selected project has history on the same days (no partial sums);
 - every number has a drill-down (`records`) listing exactly the records it was computed from.
 """
 from __future__ import annotations
@@ -25,7 +28,28 @@ MATERIAL = ('DELIVERED', 'ORDERED', 'REQUESTED', 'SHORTAGE')
 MATERIAL_TONE = {'DELIVERED': 'done', 'ORDERED': 'planned', 'REQUESTED': 'waiting', 'SHORTAGE': 'late'}
 TEST_TONE = {'PASSED': 'done', 'NOT_RUN': 'planned', 'NO_DATA': 'waiting', 'BLOCKED': 'risk', 'FAILED': 'late', 'UNRECOGNISED': 'waiting'}
 PERIODS = {'7': 7, '30': 30, '90': 90, '365': 365}
-ACTIVE_STATES = ('PLANNED', 'ACTIVE')  # a project in preparation or in progress (not on hold, completed or archived)
+ACTIVE, PLANNED = 'ACTIVE', 'PLANNED'  # PO decision (Sprint 11): "aktywne" = in realisation; planned projects are shown apart
+OPEN_STATES = (ACTIVE, PLANNED)
+TIMELINESS = {'on_time': 'Wykryte do terminu', 'detected_late': 'Wykryte po terminie', 'no_due': 'Bez terminu',
+              'no_date': 'Bez daty wykrycia'}
+TIMELINESS_TONE = {'on_time': 'done', 'detected_late': 'risk', 'no_due': 'waiting', 'no_date': 'waiting'}
+
+
+def project_status(p) -> str:
+    return p.meta.get('status') or ACTIVE  # a legacy registry entry without a control-database row is in operation
+
+
+def timeliness_class(task: dict, detected: str | None, period_start: str) -> str | None:
+    """One rule for the chart and its records. None = not a finished task, or finished (detected) before the period."""
+    if task.get('status') != 'DONE':
+        return None
+    if not detected:
+        return 'no_date'      # finished before the first import (or never seen changing): no date at all
+    if detected < period_start:
+        return None
+    if not task.get('due_date'):
+        return 'no_due'       # nothing to compare with
+    return 'on_time' if detected <= task['due_date'] else 'detected_late'
 
 
 @dataclass
@@ -93,10 +117,11 @@ def risk_reasons(p: ProjectData, f: Filters, today: date) -> list[str]:
 
 def build(projects: list[ProjectData], f: Filters, today: date) -> dict:
     period_start = today - timedelta(days=f.period)
-    active = [p for p in projects if (p.meta.get('status') or 'ACTIVE') in ACTIVE_STATES]
+    active = [p for p in projects if project_status(p) == ACTIVE]
+    planned = [p for p in projects if project_status(p) == PLANNED]
     status = {s: 0 for s in STATUSES}
     progress, people, depts, materials, tests, risky = [], {}, {}, [], {}, []
-    timeliness = {'on_time': 0, 'late': 0, 'unknown': 0}
+    timeliness = {k: 0 for k in TIMELINESS}
     done_period = decisions = 0
     overdue = blocked = 0
     for p in projects:
@@ -121,11 +146,10 @@ def build(projects: list[ProjectData], f: Filters, today: date) -> dict:
                     dept[r] += 1
             else:
                 done_at = p.completions.get(tid)
-                if done_at is None:
-                    timeliness['unknown'] += 1
-                elif done_at >= period_start.isoformat():
-                    done_period += 1
-                    timeliness['on_time' if not t.get('due_date') or done_at <= t['due_date'] else 'late'] += 1
+                done_period += bool(done_at and done_at >= period_start.isoformat())
+                cls = timeliness_class(t, done_at, period_start.isoformat())
+                if cls:
+                    timeliness[cls] += 1
         for lt in _extra(p, f):
             if lt['status'] in ('OPEN', 'IN_PROGRESS'):
                 person = people.setdefault(lt.get('assignee_name') or lt['assignee'], {'source': 0, 'app': 0, 'overdue': 0})
@@ -143,25 +167,46 @@ def build(projects: list[ProjectData], f: Filters, today: date) -> dict:
                 kind = (rec.get('test_type') or '').upper() or 'inne'
                 tests.setdefault(kind if kind in ('FAT', 'SAT') else 'inne', {s: 0 for s in TEST_STATES})[test_state(rec.get('test_result'), p.ws.test_words)] += 1
         reasons = risk_reasons(p, f, today)
-        if reasons and p in active:
-            risky.append({'project': pid, 'name': p.meta.get('name') or pid, 'reasons': reasons})
+        if reasons and project_status(p) in OPEN_STATES:
+            risky.append({'project': pid, 'name': p.meta.get('name') or pid, 'reasons': reasons, 'status': project_status(p)})
     kpis = [
-        {'key': 'active', 'label': 'Aktywne projekty', 'value': len(active), 'tone': 'neutral', 'note': f'planowane lub w realizacji, z {len(projects)} kierowanych'},
-        {'key': 'at_risk', 'label': 'Projekty zagrożone', 'value': len(risky), 'tone': 'danger' if risky else 'ok', 'note': 'reguła: termin, blokada, materiał, test'},
+        {'key': 'active', 'label': 'Projekty w realizacji', 'value': len(active), 'tone': 'neutral', 'note': f'status „w realizacji”, z {len(projects)} kierowanych'},
+        {'key': 'planned', 'label': 'Projekty planowane', 'value': len(planned), 'tone': 'neutral', 'note': 'status „planowany” — przed realizacją'},
+        {'key': 'at_risk', 'label': 'Projekty zagrożone', 'value': len(risky), 'tone': 'danger' if risky else 'ok', 'note': 'w realizacji lub planowane; reguła: termin, blokada, materiał, test'},
         {'key': 'done', 'label': 'Zadania zakończone', 'value': status['DONE'], 'tone': 'ok', 'note': f'{done_period} wykryte w ostatnich {f.period} dniach'},
         {'key': 'overdue', 'label': 'Zadania po terminie', 'value': overdue, 'tone': 'danger' if overdue else 'ok', 'note': 'niezakończone, termin minął'},
         {'key': 'blocked', 'label': 'Otwarte blokady', 'value': blocked, 'tone': 'danger' if blocked else 'ok', 'note': 'status lub gotowość: zablokowane'},
         {'key': 'decisions', 'label': 'Oczekujące decyzje', 'value': decisions, 'tone': 'warn' if decisions else 'ok', 'note': 'sprawy do decyzji i proponowane zmiany'},
     ]
-    series = [p.series for p in projects if p.series]
-    backlog = merge_series(series) if series else []
+    history = backlog_history(projects, period_start)
     return {'kpis': kpis, 'progress': progress, 'status': status, 'status_total': sum(status.values()),
             'people': sorted(({'name': k, **v, 'open': v['source'] + v['app']} for k, v in people.items()), key=lambda r: (-r['open'], r['name']))[:15],
             'people_total': len(people),
             'departments': sorted(({'name': k, 'counts': v, 'open': sum(v.values())} for k, v in depts.items()), key=lambda r: (-r['open'], r['name'])),
-            'timeliness': timeliness, 'timeliness_period': done_period, 'backlog': backlog,
-            'backlog_reason': '' if len(backlog) >= 2 else 'Brak danych historycznych: potrzebne są co najmniej dwa odczyty źródła w wybranym okresie.',
+            'timeliness': timeliness, 'timeliness_period': done_period, 'backlog': history['points'], 'backlog_reason': history['reason'],
+            'backlog_note': history['note'],
             'materials': materials, 'tests': tests, 'risky': risky, 'period': f.period}
+
+
+def backlog_history(projects: list[ProjectData], period_start: date) -> dict:
+    """The overdue history of the selected projects — complete or not shown. A project without history in the period is
+    never left out of the sum silently: the chart is replaced by the list of such projects. Shared days only."""
+    missing = sorted(p.ws.project_id for p in projects if not p.series)
+    if not projects:
+        return {'points': [], 'reason': 'Brak projektów w wybranym zakresie.', 'note': ''}
+    if missing:
+        return {'points': [], 'note': '', 'reason': (f'Niepełne dane historyczne: brak odczytów w wybranym okresie dla {", ".join(missing)}. Suma '
+                                                     'wszystkich projektów byłaby niepełna — wybierz w filtrze projekt z historią albo poczekaj na kolejne odczyty.')}
+    points = merge_series([p.series for p in projects])
+    if len(points) < 2:
+        return {'points': [], 'note': '', 'reason': 'Brak danych historycznych: potrzebne są co najmniej dwa dni z odczytem źródła '
+                                                    '(wspólne dla wszystkich wybranych projektów) w wybranym okresie.'}
+    note = f'Dane od {points[0][0]} do {points[-1][0]}'
+    if points[0][0] > period_start.isoformat():
+        note += f' — wcześniejszych odczytów brak (okres od {period_start.isoformat()} jest pokryty częściowo)'
+    if len(projects) > 1:
+        note += '; tylko dni z odczytem we wszystkich wybranych projektach'
+    return {'points': points, 'reason': '', 'note': note + '.'}
 
 
 def merge_series(series: list[list[tuple[str, int]]]) -> list[tuple[str, int]]:
@@ -189,7 +234,7 @@ def _row(p: ProjectData, tid: str, t: dict, today: date, **extra) -> dict:
             'href': p.ws.href('project', f'task-{tid}'), **extra}
 
 
-METRICS = {'active': 'Aktywne projekty', 'at_risk': 'Projekty zagrożone', 'done': 'Zadania zakończone', 'overdue': 'Zadania po terminie',
+METRICS = {'active': 'Projekty w realizacji', 'planned': 'Projekty planowane', 'at_risk': 'Projekty zagrożone', 'done': 'Zadania zakończone', 'overdue': 'Zadania po terminie',
            'blocked': 'Otwarte blokady', 'decisions': 'Oczekujące decyzje', 'status': 'Zadania o statusie', 'person': 'Otwarte zadania osoby',
            'department': 'Otwarte zadania działu', 'timeliness': 'Terminowość zakończonych zadań', 'materials': 'Materiały',
            'tests': 'Testy FAT/SAT', 'project': 'Zadania projektu'}
@@ -202,13 +247,13 @@ def records(projects: list[ProjectData], f: Filters, metric: str, value: str, to
     kind = 'tasks'
     for p in projects:
         tasks = _tasks(p, f)
-        if metric in ('active', 'at_risk'):
+        if metric in ('active', 'planned', 'at_risk'):
             kind = 'projects'
-            if (p.meta.get('status') or 'ACTIVE') not in ACTIVE_STATES:
-                continue
+            status = project_status(p)
             reasons = risk_reasons(p, f, today)
-            if metric == 'active' or reasons:
-                rows.append({'project': p.ws.project_id, 'name': p.meta.get('name') or p.ws.project_id, 'status': p.meta.get('status') or 'ACTIVE',
+            if (metric == 'active' and status == ACTIVE) or (metric == 'planned' and status == PLANNED) \
+                    or (metric == 'at_risk' and reasons and status in OPEN_STATES):
+                rows.append({'project': p.ws.project_id, 'name': p.meta.get('name') or p.ws.project_id, 'status': status,
                              'reasons': reasons, 'href': p.ws.href('dashboard')})
         elif metric == 'decisions':
             kind = 'decisions'
@@ -239,9 +284,7 @@ def records(projects: list[ProjectData], f: Filters, metric: str, value: str, to
                         'department': t.get('status') != 'DONE' and (t.get('department') or 'bez działu') == value.partition(':')[0]
                         and (not value.partition(':')[2] or _readiness(p, tid) == value.partition(':')[2]),
                         'project': p.ws.project_id == value and (not f.project or f.project == value),
-                        'timeliness': t.get('status') == 'DONE' and (
-                            (value == 'unknown' and done_at is None) or (done_at is not None and done_at >= period_start and value ==
-                                                                         ('on_time' if not t.get('due_date') or done_at <= t['due_date'] else 'late')))
+                        'timeliness': timeliness_class(t, done_at, period_start) == value,
                         }.get(metric, False)
                 if keep:
                     rows.append(_row(p, tid, t, today, done_at=done_at or ''))
