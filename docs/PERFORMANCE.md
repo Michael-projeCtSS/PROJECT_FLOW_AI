@@ -44,3 +44,23 @@ Ten sam komputer, te same dane (DEMO-C rozszerzone do 2008 zadań), `tools/bench
 | kierownik podczas kopii zapasowych w pętli | 73 / 95 / 102 | 82 / 89 / 90 |
 
 Pulpit Sprintu 09 liczy więcej (panele ról, karty urządzeń na tej samej projekcji, sprawy do decyzji, zadania dodatkowe, korespondencja kierownika, znacznik przeglądu). Kosztuje to ok. 8 ms na żądanie pojedynczego użytkownika (+16%). Przy równoległych użytkownikach koszt mnoży się przez kolejkę `view_gate` (PF-008), a podczas importów p95 wynosi 302 zamiast 252 ms. Wszystkie wartości są wyraźnie poniżej proponowanego SLA (500 ms p95). Model projektu jest nadal liczony **raz** na żądanie (test `test_dashboard_and_project_page_compute_the_model_once_per_request` bez zmian). Nowe widoki (FAT/SAT, Zmiany, Materiały, Źródła danych, Centrum informacji) korzystają z tej samej, jednej projekcji. Nie wprowadzono nowej bazy, usług ani frameworka — modularny monolit z SQLite nadal spełnia wymagania przy tej skali. Uwaga: pomiary bezwzględne zależą od obciążenia komputera (porównanie z tabelą powyżej z innego dnia nie jest miarodajne; miarodajne jest porównanie dwóch drzew w jednym przebiegu).
+
+## Sprint 10 — SLA pilotażu (pomiar 2026-12-01, `feature/sprint-10`)
+
+Ten sam komputer (Windows 11, AMD Ryzen, 16 wątków), Python 3.12.10, SQLite 3.49. Narzędzie: `tools/bench_http.py --tasks N --users U --rounds 20`; nowa opcja `--users` otwiera U równoległych sesji kont ról. Mierzony jest pulpit kierownika DEMO-C rozszerzonego o N zadań: mediana / p95 / maksimum w ms.
+
+**SLA do potwierdzenia przez PO:** p95 < 500 ms dla 4 użytkowników przy ~2000 zadań — **spełnione**, także w trakcie importów i kopii.
+
+| Zadania | Użytkownicy | 1 użytkownik | U użytkowników równolegle | w trakcie importów | w trakcie kopii |
+|---:|---:|---:|---:|---:|---:|
+| 2008 | 4 | 44 / 47 / 60 | **183 / 218 / 220** | **159 / 235 / 243** | 62 / 66 / 66 |
+| 2008 | 8 | 45 / 47 / 47 | 358 / 375 / 379 | 169 / 282 / 282 | 63 / 70 / 81 |
+| 5008 | 4 | 94 / 103 / 116 | 394 / 418 / 425 | 420 / **517** / 679 | 133 / 144 / 146 |
+| 5008 | 8 | 87 / 89 / 90 | **737 / 769** / 772 | 447 / **624** / 646 | 118 / 124 / 125 |
+
+**Wnioski (bez gwarancji poza zmierzoną skalą):**
+- Czas pulpitu rośnie liniowo z liczbą zadań, około 2× przy 2,5× zadań.
+- Przy równoległych użytkownikach czas rośnie z długością kolejki widoków (`view_gate`, PF-008): około 45 ms na każdego czekającego użytkownika przy 2000 zadań i około 90 ms przy 5000.
+- **Powyżej zakresu SLA próg 500 ms jest przekraczany:** przy 5000 zadań w trakcie importów (p95 517 ms) oraz przy 8 użytkownikach i 5000 zadań (p95 769 ms).
+- Pilotaż (jeden projekt, ≤ 8 osób, harmonogram rzędu setek–2000 zadań) mieści się w zmierzonym zakresie.
+- Większe projekty albo więcej równoczesnych użytkowników wymagają nowego pomiaru na stanowisku pilotażowym. Ewentualnie trzeba zmienić model obliczeń: projekcja przyrostowa lub buforowana — osobny etap.
