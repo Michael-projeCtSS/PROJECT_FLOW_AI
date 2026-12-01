@@ -37,11 +37,28 @@ Commit `f0fbcc6`. Wynik CI tej gałęzi: patrz „Wyniki testów”.
 
 - **Jeden model.** `project_flow/planning.py` (harmonogram, ścieżka krytyczna, wpływ, mapa) i `project_flow/manager_stats.py` to czyste funkcje na tej samej projekcji ACL co pozostałe widoki. Brak równoległego źródła prawdy.
 - **Daty planu z istniejącego Excela, nie z ręcznego wprowadzania.** Kontrakt arkusza zadań ma tylko termin; nowy typ źródła „Harmonogram” (`TaskPlan`) mapuje się w trybie prostym (rozpoznaje „Start”, „Koniec”, „Kamień milowy”…). Koniec przed startem = błąd importu. Rekord widoczny dokładnie z zadaniem. Wymagało to migracji danych **v12 → v13** (lista rodzajów rekordów w historii `entities`; historia skopiowana bez zmian, append-only odtworzone; test migracji z bazy Beta 1).
-- **Brak dat = brak wymyślania.** Tylko termin → punkt. Bez dat → lista „Zadania bez dat”. Ścieżka krytyczna (CPM koniec→start, dni kalendarzowe) wyłącznie dla koordynatora i tylko gdy cała sieć zależności ma daty planu i nie ma cyklu; inaczej komunikat, czego brakuje.
-- **Statystyki uczciwe.** „Liczba przypisanych zadań” (nie godziny), „udział zakończonych zadań” (nie zaawansowanie fizyczne), data zakończenia = data **wykrycia** zmiany statusu w imporcie (źródło nie ma daty zakończenia), zaległe w czasie tylko z rzeczywistych aktywacji (bez uzupełniania dni). „Aktywne projekty” = planowane lub w realizacji (kreator nadaje status „planowany”).
+- **Brak dat = brak wymyślania.** Tylko termin → punkt. Bez dat → lista „Zadania bez dat”. Ścieżka krytyczna wyłącznie dla koordynatora i tylko gdy cała sieć zależności ma daty planu i nie ma cyklu; inaczej komunikat, czego brakuje. Wariant po przeglądzie: „CPM sieci zależności” (sekcja „Poprawki po przeglądzie”).
+- **Statystyki uczciwe.** „Liczba przypisanych zadań” (nie godziny), „udział zakończonych zadań” (nie zaawansowanie fizyczne), terminowość tylko z daty **wykrycia** zakończenia w imporcie (źródło nie ma daty wykonania; data wykrycia nie jest pokazywana jako data wykonania), zaległe w czasie tylko z rzeczywistych aktywacji i tylko gdy wszystkie wybrane projekty mają historię. Projekty w realizacji i planowane — osobno (decyzja PO).
 - **Zadania bez projektu bez migracji.** Ta sama tabela `local_tasks`, zarezerwowany kod `''`; widoczne tylko dla autora i osoby odpowiedzialnej. Lista osób w formularzu = osoby, którym użytkownik może przydzielać zadania według reguły projektu (wykryte w teście: pierwsza wersja pokazywała zakupowcowi nazwiska wszystkich osób projektu — poprawione przed commitem).
 - **Wykresy bez bibliotek.** SVG z serwera, odnośnik na każdym słupku, tabela danych pod każdym wykresem. Gantt i mapa — lokalny skrypt z wirtualizacją, bez zależności.
 - **Pozostawione bez zmian świadomie:** pasek aktualności danych (rozróżnienie aktualności technicznej i biznesowej z audytu PF-013), panel kont tylko w izolowanym DEMO, mechanizmy launchera i instalatora (poza poprawką kodowania).
+
+## Poprawki po niezależnym przeglądzie i decyzje PO (2026-12-01, przed kandydatem 0.3.0-beta.1)
+
+| Obszar | Ustalenie | Poprawka | Test |
+|---|---|---|---|
+| A. Terminowość | zadanie zakończone bez terminu trafiało do „w terminie”; „bez daty” liczone inaczej niż reszta | jedna reguła `manager_stats.timeliness_class` dla wykresu i listy rekordów: **Wykryte do terminu** (wykrycie ≤ termin dowodzi terminowości), **Wykryte po terminie** (nie dowodzi opóźnienia), **Bez terminu**, **Bez daty wykrycia** — dwie ostatnie = brak danych do oceny; data wykrycia nigdy nie jest pokazywana jako data wykonania | `tests/test_manager_stats.py` (klasy, zgodność wykresu z listą, etykiety) |
+| B. Historia zaległości | suma pomijała projekty bez historii i wyglądała na kompletną | suma tylko gdy **każdy** wybrany projekt ma historię, tylko wspólne dni; w przeciwnym razie lista projektów bez historii; pokazany zakres dostępnych danych; bez uzupełniania | `test_history_is_not_summed_from_an_incomplete_set_of_projects`, `test_history_uses_only_days_every_project_has` |
+| C. Ścieżka krytyczna | CPM liczył z samych czasów trwania i ignorował daty planu, przerwy i niezależne zadania | nazwany wariant **„CPM sieci zależności”**: koniec→start bez opóźnień; start nie wcześniej niż data planu (SNET); dni kalendarzowe (bez kalendarza dni roboczych — źródła go nie mają); kamień milowy = zdarzenie o zerowym czasie na koniec dnia; zapas każdego zadania; konflikty dat (plan startu przed końcem poprzednika) zgłaszane, plan bez zmian; zadania niezależne poza ścieżką, wymienione, jeśli kończą się po sieci; niekompletne dane → brak ścieżki z wyjaśnieniem; ograniczenia pokazane w aplikacji | `tests/test_planning.py` (ścieżki równoległe, przerwa = zapas, wymuszony start i konflikt, kamień milowy, zadanie niezależne, niekompletne dane, rola działowa) |
+| PO 3 | harmonogram Excel opcjonalny | komunikat na stronie harmonogramu jako opcja, nie brak; Gantt z terminów | `test_schedule_is_escaped_and_limited_to_the_projection` |
+| PO 4 | projekty realizowane vs planowane | KPI „Projekty w realizacji” (status ACTIVE) i „Projekty planowane” osobno; zagrożone — z oznaczeniem statusu; DEMO-F: projekt przestawiony na „w realizacji” | `test_projects_in_realisation_and_planned_are_counted_apart`, `test_demo_f` |
+| PO 5 | badanie z 3–5 pracownikami | nie deklarujemy; w raporcie i notatkach wydania jako „jeszcze nieprzeprowadzone” | — |
+
+DEMO-F po poprawce C: ścieżka krytyczna **P1-AK-01 → P1-AU-01 → P1-CO-01** (zerowy zapas z dat planu); daty planu montażu i programowania uzgodnione z zależnościami.
+
+## Kandydat 0.3.0-beta.1
+
+Wersja `0.3.0-beta.1`, gałąź `release/v0.3.0-beta.1`. Sumy, drzewo i wyniki: [RELEASE_MANIFEST.md](RELEASE_MANIFEST.md); zmiany: [RELEASE_NOTES.md](RELEASE_NOTES.md). Aktualizacja z 0.2.0-beta.1 sprawdzona na zbudowanych pakietach (`tests/test_windows_upgrade_previous.py`): wycofanie przed pierwszym startem, migracja danych v12 → v13 przy starcie z zachowaniem konta, odmowa późnego wycofania (po potwierdzeniu aktualizacji) z zachowaną zweryfikowaną kopią PRE_UPGRADE, odmowa Beta 1 na danych v13. **Ograniczenie istniejącego mechanizmu (Sprint 10):** po pierwszym udanym starcie nowej wersji wycofanie z instalatora nie jest już możliwe — pozostaje odtworzenie kopii PRE_UPGRADE przez IT; do decyzji PO, czy przed pilotażem wydłużyć okno wycofania (np. potwierdzenie ręczne).
 
 ## Testy użyteczności (symulowane, DEMO-F)
 
@@ -86,7 +103,7 @@ Wszystkie scenariusze ≤ 3 kliknięć (budżet spec. §5). Cel „podstawowa ob
 
 - **Badania z użytkownikami nie były wykonane** — tylko scenariusze symulowane. Rekomendacja: 3–5 osób w pilotażu (formularze `docs/pilot/`).
 - **Historia statystyk** wymaga kilku dni importów; w DEMO-F (jeden dzień biznesowy) wykres „zaległe w czasie” pokazuje komunikat o braku danych.
-- **Data zakończenia** zadania = data wykrycia zmiany w imporcie (nie data rzeczywista).
+- **Data wykonania** zadania nie jest znana — tylko data wykrycia zakończenia w imporcie; wykrycie po terminie nie dowodzi opóźnienia.
 - **Ścieżka krytyczna** w dniach kalendarzowych, bez kalendarza pracy i przerw; tylko koniec→start.
 - **Harmonogram tylko do odczytu** — propozycje zmian planu w aplikacji nie zostały zrealizowane (spec. dopuszcza wyłącznie jako jawne propozycje; zmiany wprowadza się w Excelu).
 - **Wersja aplikacji** pozostała `0.2.0-beta.1` (zmiana numeru = decyzja PO przy kolejnym kandydacie). Dane v13 — program Beta 1 odmówi startu na tych danych (mechanizm „starszy program na nowszych danych”).
@@ -94,10 +111,11 @@ Wszystkie scenariusze ≤ 3 kliknięć (budżet spec. §5). Cel „podstawowa ob
 
 ## Decyzje dla PO
 
-1. Numer wersji kolejnego kandydata (np. `0.3.0-beta.1`) i czy Sprint 11 trafia do pilotażu P10.
-2. Czy w pilotażu podłączać istniejący harmonogram Excel jako źródło „Harmonogram” (daty planu → Gantt, ścieżka krytyczna).
-3. Zakres badania z użytkownikami (osoby, scenariusze z tabeli powyżej).
-4. Czy „Aktywne projekty” mają liczyć także projekty „planowane” (obecnie: tak).
+1. ~~Numer wersji i pilotaż~~ — rozstrzygnięte: `0.3.0-beta.1`, podstawa pilotażu P10 (shadow).
+2. ~~Harmonogram Excel~~ — rozstrzygnięte: opcjonalne źródło; czy podłączyć go w pilotażu — przy wyborze projektu pilotażowego.
+3. Termin i uczestnicy badania z 3–5 pracownikami (decyzja podjęta, badanie przed pilotażem).
+5. Okno wycofania aktualizacji (obecnie do pierwszego udanego startu nowej wersji) — zostawić czy dodać ręczne potwierdzenie przed pilotażem.
+4. ~~Czy „Aktywne projekty” mają liczyć także projekty „planowane”~~ — rozstrzygnięte: osobno (realizowane / planowane).
 
 ## Punkt wznowienia
 

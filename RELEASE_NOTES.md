@@ -1,4 +1,46 @@
-# ProjectFlow AI — v0.2.0-beta.1 (kandydat)
+# ProjectFlow — v0.3.0-beta.1 (kandydat)
+
+**Engineering. Connected.** — autor: Michał Gomółka.
+
+Kandydat do pilotażu P10 w trybie shadow (decyzja PO, 2026-12-01). Gałąź `release/v0.3.0-beta.1` = `feature/sprint-11` (Sprint 11 + poprawki z niezależnego przeglądu) na bazie v0.2.0-beta.1, historia zachowana. **Nie jest to wydanie opublikowane** — scalenie do `main`, tag, wydanie GitHub i dystrybucja wymagają decyzji PO. Instalator **nie jest podpisany cyfrowo**. Suma SHA-256 i wyniki: [RELEASE_MANIFEST.md](RELEASE_MANIFEST.md).
+
+## Co zawiera względem v0.2.0-beta.1 ([SPRINT_11_REPORT.md](SPRINT_11_REPORT.md))
+
+- **Prostsza nawigacja:** menu Pulpit · Projekty · Moje zadania · Informacje · Statystyki (kierownik) · Pomoc; w projekcie zakładki Przegląd · Harmonogram · Zadania · Dokumentacja · Materiały · Urządzenia · FAT/SAT · Zmiany · Powiązania · Więcej; administracja osobno; wyszukiwarka projektów, zadań, urządzeń i dokumentów.
+- **Pulpit:** „Co mam zrobić? / Co mnie blokuje? / Co się zmieniło?” ze wszystkich projektów, skróty projektów, szybkie zadanie dodatkowe (także **bez projektu**).
+- **Harmonogram (Gantt)** tworzony automatycznie z terminów, zależności, testów FAT/SAT, przekazań, dostaw i zadań dodatkowych. **Opcjonalnie** z istniejącego harmonogramu Excel (nowy typ źródła „Harmonogram”): paski od startu do końca, daty rzeczywiste, ścieżka krytyczna (wariant „CPM sieci zależności”, zapas zadań, konflikty dat). Bez tego źródła zadania są punktami w dniu terminu.
+- **Powiązania** (mapa działów, zadań, dokumentacji i urządzeń) i **analiza wpływu opóźnień** (fakty ze źródeł oddzielone od wniosków systemu, bez prognoz liczby dni).
+- **Statystyki kierownika:** projekty w realizacji i planowane osobno, zadania po terminie, blokady, decyzje, wykresy (postęp, statusy, liczba przypisanych zadań osób i działów, terminowość wg daty wykrycia, zaległe w czasie, materiały, FAT/SAT); każda liczba prowadzi do listy rekordów.
+- **Pomoc w aplikacji** (offline, wyszukiwanie, zrzuty DEMO-F), pomoc kontekstowa „?”, opcjonalne „Pierwsze kroki”.
+- **Wygląd:** nazwa „ProjectFlow”, bez ozdobników AI i haseł marketingowych; jasny/ciemny; 1366×768.
+- **Poprawka Beta 1:** operacje `ops` (m.in. kopia PRE_UPGRADE) nie przerywają się na konsoli z angielską stroną kodową; instalator uruchamia środowisko z `-X utf8` (w CI Beta 1 blokowało to aktualizację).
+- **DEMO-F:** 8 plików Excel (w tym harmonogram), 15 kroków, projekt w realizacji.
+
+## Migracje (automatyczne; przed migracją kopia PRE_UPGRADE)
+
+| Baza | Wersja | Nowe w tym wydaniu |
+|---|---|---|
+| dane (`data.sqlite`) | **v13** | v13: rodzaj rekordu `TaskPlan` (daty planu ze źródła „Harmonogram”); historia `entities` skopiowana bez zmian, append-only zachowane |
+| kontrola (`control.sqlite`) | v23 | bez zmian |
+
+## Zmiany zachowania wymagające uwagi
+
+- Po zalogowaniu otwiera się **Pulpit** (wszystkie projekty), nie pulpit pierwszego projektu. Administrator techniczny bez ról projektowych trafia do Administracji.
+- Zatwierdzenia i Korespondencja są w **Informacje**; Asystent, Raporty, Historia, Źródła danych — w zakładce projektu **Więcej**. Dotychczasowe adresy URL działają.
+- Program v0.2.0-beta.1 **nie uruchomi się na danych v13**; wycofanie aktualizacji przywraca kopię PRE_UPGRADE (v12) — [docs/UPGRADE.md](docs/UPGRADE.md).
+- Identyfikatory techniczne bez zmian: `ProjectFlowAI-Setup-x64.exe`, katalog i skrót **ProjectFlow AI**, dane `%LOCALAPPDATA%\ProjectFlowAI`, `/healthz`.
+
+## Znane ograniczenia
+
+- **Testy użyteczności z udziałem 3–5 pracowników nie zostały jeszcze przeprowadzone** (decyzja PO: przed pilotażem). Wykonano wyłącznie symulowane scenariusze ścieżek użytkownika.
+- Ścieżka krytyczna: dni kalendarzowe bez kalendarza dni roboczych, tylko zależności koniec→start; harmonogram w aplikacji tylko do odczytu.
+- Terminowość: źródła nie mają daty wykonania — tylko datę wykrycia zakończenia w imporcie.
+- Wydajność: deklarowana dla ~2000 zadań i 4 użytkowników (p95 < 500 ms); przy ~5000 zadań harmonogram w trakcie importów przekracza próg.
+- Pozostałe jak w v0.2.0-beta.1 (poniżej): brak podpisu, integracje live niezweryfikowane, tryb COMPANY zablokowany, przeglądarki inne niż Chrome nietestowane.
+
+---
+
+# Poprzednio: ProjectFlow AI — v0.2.0-beta.1 (kandydat)
 
 **Engineering. Connected.** — autor: Michał Gomółka.
 

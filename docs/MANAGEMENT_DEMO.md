@@ -25,7 +25,7 @@ Zasady widoczne w demonstracji: pliki Excel są tylko czytane, nic nie jest wysy
 ## Scenariusz Sprintu 11 (5 minut, nowe ekrany)
 
 1. **Pulpit** (`f-automatyk`): trzy pytania na jednym ekranie — zadanie dodatkowe LT-1 od kierownika w „Co mam zrobić?”, programowanie PLC czeka na schematy i karty aparatury w „Co mnie blokuje?” (z przyczyną), zmiany listy I/O w „Co się zmieniło?”. ![Pulpit](screenshots/sprint11/home_light.jpg)
-2. **Harmonogram** (`f-kierownik` → WTP-P1 → Harmonogram): wykres Gantta z harmonogramu Excel (8. plik demonstracji), terminy, testy FAT/SAT, dostawy jako kamienie milowe, zależności i ścieżka krytyczna P1-EL-01 → P1-AU-01 → P1-CO-01; montaż na bursztynowo (zagrożony dostawą). ![Harmonogram](screenshots/sprint11/schedule_light.jpg)
+2. **Harmonogram** (`f-kierownik` → WTP-P1 → Harmonogram): wykres Gantta z harmonogramu Excel (8. plik demonstracji), terminy, testy FAT/SAT, dostawy jako kamienie milowe, zależności i ścieżka krytyczna P1-AK-01 → P1-AU-01 → P1-CO-01 (zerowy zapas z dat planu); montaż na bursztynowo (zagrożony dostawą). ![Harmonogram](screenshots/sprint11/schedule_light.jpg)
 3. **Analiza wpływu** opóźnionego falownika 009101: bezpośrednio montaż P1-AS-01, dalej rozruch P1-CO-01, osoby odpowiedzialne, „ETA 2026-12-14 jest 4 dni po terminie zadania” — fakt ze źródła oddzielony od wniosku systemu. ![Wpływ](screenshots/sprint11/impact_light.jpg)
 4. **Powiązania**: mapa działów → kliknięcie „Montaż” → zadania działu i ich zależności. ![Mapa](screenshots/sprint11/map_light.jpg)
 5. **Statystyki**: wskaźniki z listą rekordów za każdą liczbą, projekt zagrożony z regułą, uczciwy komunikat „brak danych historycznych”. ![Statystyki](screenshots/sprint11/stats_light.jpg)
