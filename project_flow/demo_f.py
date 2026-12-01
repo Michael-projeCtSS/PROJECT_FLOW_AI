@@ -358,10 +358,22 @@ def is_demo_home(home: Path) -> bool:
     return marker.is_file() and marker.read_text(encoding='utf-8') == MARKER_TEXT
 
 
+LAUNCHER_LOGS = re.compile(r'(server-console|launcher-server|launcher-demo)\.log(\.1)?')
+
+
+def _only_launcher_logs(home: Path) -> bool:
+    """A directory the launcher has just created for the demo: nothing but its console log (written before the server
+    starts). Anything else — a configuration, databases, other logs — is data that must never be overwritten."""
+    for entry in home.iterdir():
+        if entry.name != 'logs' or not entry.is_dir() or any(not LAUNCHER_LOGS.fullmatch(f.name) for f in entry.iterdir()):
+            return False
+    return True
+
+
 def prepare_home(home: Path) -> list[dict]:
     """Sprint 10 / ETAP I: the management demo — DEMO-F built into an ISOLATED directory marked as a demo."""
     home = Path(home)
-    if home.exists() and any(home.iterdir()) and not is_demo_home(home):
+    if home.exists() and any(home.iterdir()) and not is_demo_home(home) and not _only_launcher_logs(home):
         raise DemoError(f'{home} nie jest pustym katalogiem demonstracji — odmowa (dane lokalne nie mogą zostać nadpisane).')
     home.mkdir(parents=True, exist_ok=True)
     (home / MARKER).write_text(MARKER_TEXT, encoding='utf-8')

@@ -35,7 +35,14 @@ Skrót **ProjectFlow AI** otwiera launcher:
 
 Dalsza konfiguracja (działy, kopie, pierwszy projekt, tryb ENFORCED): [ADMIN_GUIDE.md](ADMIN_GUIDE.md). Praca użytkownika: [USER_GUIDE.md](USER_GUIDE.md).
 
-Tryb bez interfejsu (skrypty IT): `"ProjectFlow AI.exe" --start|--stop|--status --data <katalog danych> --result <plik.json>`.
+**Tryb bez interfejsu (skrypty IT):** `"ProjectFlow AI.exe" --start|--stop|--status --data <katalog danych> --result <plik.json>`.
+
+- **Plik wyniku:** zawiera pola `ok`, `url`, `launcher_version`, `server_version`, `note` i `error`. Kod wyjścia to 0 albo 1.
+- **Przechwytywanie wyjścia:** launcher wraca od razu także wtedy, gdy wywołujący przechwytuje jego wyjście, bo serwer nie dziedziczy uchwytów wywołującego.
+- **Jedna operacja naraz:** na danym katalogu danych działa jedna operacja; drugie wywołanie czeka na pierwsze.
+- **`--stop`:** jest idempotentny. Gdy aplikacja już nie działa, zwraca `ok` z adnotacją. Odmawia tylko wtedy, gdy na porcie odpowiada inny program.
+- **Dziennik wywołań:** `logs\launcher.log` w katalogu danych.
+- Wyjście serwera trafia do `logs\server-console.log`; dziennik zapisuje też przyczynę każdego zatrzymania.
 
 ## 3. Aktualizacja i wycofanie
 

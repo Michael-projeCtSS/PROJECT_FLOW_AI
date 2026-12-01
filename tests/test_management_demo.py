@@ -108,6 +108,20 @@ def test_prepare_refuses_a_directory_with_other_data(tmp_path):
     assert sorted(p.name for p in local.home.iterdir()) == before
 
 
+def test_a_directory_with_only_the_launcher_console_log_is_still_empty_for_the_demo(tmp_path):
+    # Sprint 10: the launcher opens logs\server-console.log before the demo server prepares its directory
+    new = tmp_path / 'Demo'
+    (new / 'logs').mkdir(parents=True)
+    (new / 'logs' / 'server-console.log').write_text('start\n', encoding='utf-8')
+    assert demo_f._only_launcher_logs(new)
+    (new / 'logs' / 'projectflow.log').write_text('aplikacja\n', encoding='utf-8')  # an application log: real data was here
+    assert not demo_f._only_launcher_logs(new)
+    local, _ = ops.prepare(tmp_path / 'LOCAL', 'LOCAL')
+    assert not demo_f._only_launcher_logs(local.home)
+    with pytest.raises(demo_f.DemoError, match='nie jest pustym katalogiem demonstracji'):
+        demo_f.prepare_home(local.home)
+
+
 def test_reset_rebuilds_only_the_demo_and_refuses_while_running(demo_home, tmp_path):
     local, _ = ops.prepare(tmp_path / 'LOCAL', 'LOCAL')
     config_before = local.config.read_bytes()

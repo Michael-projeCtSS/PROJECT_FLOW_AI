@@ -89,7 +89,8 @@ def launcher(e, mode, *extra, data=None):
 
 
 def call(url, data=None, jar=None, headers=None):
-    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar or http.cookiejar.CookieJar()), NoRedirect())
+    # `jar if ... is not None`: an EMPTY CookieJar is falsy (len 0) — `jar or CookieJar()` silently dropped the login cookie
+    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar if jar is not None else http.cookiejar.CookieJar()), NoRedirect())
     req = urllib.request.Request(url, data=urllib.parse.urlencode(data).encode() if data is not None else None, headers=headers or {})
     try:
         with opener.open(req, timeout=10) as r:
@@ -165,6 +166,7 @@ def test_04_launcher_starts_first_run_and_setup_uses_its_code(env):
     code, result = launcher(env, '--start', '--setup-code', 'LAUNCHERCODE2026')
     assert code == 0 and result['ok'] and result['url'].startswith('http://127.0.0.1:'), result
     env['url'] = result['url']
+    env['pid'] = json.loads((env['data'] / 'runtime.json').read_text(encoding='utf-8'))['pid']
     status, body, _ = call(env['url'] + 'healthz')
     health = json.loads(body)
     assert status == 200 and health['version'] == version_of(env) and health['mode'] == 'LOCAL'
@@ -182,6 +184,7 @@ def test_04_launcher_starts_first_run_and_setup_uses_its_code(env):
 
 
 def test_05_backup_and_verify_with_the_installed_runtime(env):
+    assert (env['data'] / 'runtime.json').exists(), server_state(env)  # the server of test 04 still runs
     py = env['target'] / 'runtime' / 'python.exe'
     p = run(py, '-I', '-m', 'project_flow.ops', 'backup', '--home', str(env['data']))
     assert p.returncode == 0, p.stderr.decode('utf-8', 'replace')
@@ -189,9 +192,24 @@ def test_05_backup_and_verify_with_the_installed_runtime(env):
     assert run(py, '-I', '-m', 'project_flow.ops', 'verify', str(archive)).returncode == 0
 
 
+def console_log(data):
+    log = data / 'logs' / 'server-console.log'
+    return log.read_text(encoding='utf-8', errors='replace')[-1500:] if log.exists() else '(no server-console.log)'
+
+
+def server_state(e):
+    """Diagnosis for a failed stop: is the server of test 04 still alive, is runtime.json there, does /healthz answer?"""
+    alive = None
+    if e.get('pid'):
+        out = subprocess.run(['tasklist', '/FI', f'PID eq {e["pid"]}', '/NH'], capture_output=True, text=True, errors='replace').stdout
+        alive = str(e['pid']) in out
+    return {'pid': e.get('pid'), 'alive': alive, 'runtime.json': (e['data'] / 'runtime.json').exists(),
+            'healthz': call(e['url'] + 'healthz')[:2] if e.get('url') else None, 'console': console_log(e['data'])}
+
+
 def test_06_stop_and_restart_keep_the_data(env):
     code, result = launcher(env, '--stop')
-    assert code == 0 and result['ok'] and not (env['data'] / 'runtime.json').exists()
+    assert code == 0 and result['ok'] and not (env['data'] / 'runtime.json').exists(), (result, server_state(env))
     assert call(env['url'] + 'healthz')[0] == 0  # nothing listens any more
     code, result = launcher(env, '--start')
     assert code == 0 and result['ok']

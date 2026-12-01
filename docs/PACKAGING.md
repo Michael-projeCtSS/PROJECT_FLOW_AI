@@ -37,7 +37,13 @@ Instalator (`Setup.cs`, `/define:SETUP`) zawiera powyższe jako zasób `payload.
 
 ## Podpis cyfrowy
 
-**Pakiet nie jest podpisany** — Beta 1 nie ma certyfikatu firmy, a certyfikat fikcyjny jest zakazany. Skutki: SmartScreen ostrzega przy pierwszym uruchomieniu ([INSTALL.md](INSTALL.md)). Autentyczność potwierdza wyłącznie suma SHA-256 z `RELEASE_MANIFEST.md`, przekazana innym kanałem niż sam pakiet. Podpisanie (signtool + certyfikat Authenticode firmy, znacznik czasu) wykonuje IT po decyzji z raportu Sprintu 10.
+**Pakiet nie jest podpisany** — Beta 1 nie ma certyfikatu firmy, a certyfikat fikcyjny jest zakazany.
+
+Skutki:
+- SmartScreen ostrzega przy pierwszym uruchomieniu ([INSTALL.md](INSTALL.md)).
+- Na komputerze testowym z oprogramowaniem ochronnym innej firmy (Norton 360, Malwarebytes) niepodpisany program uruchomiony z `%TEMP%` albo `%LOCALAPPDATA%\Programs` startował **dwa razy**. Drugi proces miał ten sam wiersz poleceń i nie zostawiał wpisów w dziennikach ani w pliku wyniku, ale jego połączenia z 127.0.0.1 były prawdziwe.
+- Launcher, instalator i `Maintenance.exe` są na to odporne: jedna operacja naraz, idempotentne `--stop`, a duplikat przejmuje wynik zakończonej operacji. Testy pakietu przechodzą w tym środowisku.
+- Podpis firmowy prawdopodobnie usunie to zachowanie (ocena reputacji). Nie zostało to jednak sprawdzone. Autentyczność potwierdza wyłącznie suma SHA-256 z `RELEASE_MANIFEST.md`, przekazana innym kanałem niż sam pakiet. Podpisanie (signtool + certyfikat Authenticode firmy, znacznik czasu) wykonuje IT po decyzji z raportu Sprintu 10.
 
 ## Testy zbudowanego pakietu
 

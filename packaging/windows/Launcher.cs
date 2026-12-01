@@ -192,28 +192,44 @@ namespace ProjectFlow
 
         public static string Get(string url, int timeoutMs)
         {
+            string error;
+            return Get(url, timeoutMs, out error);
+        }
+
+        public static string Get(string url, int timeoutMs, out string error)
+        {
+            error = null;
             try
             {
                 HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
                 req.Timeout = timeoutMs; req.Proxy = null;
+                req.KeepAlive = false;  // one request per connection: never a pooled connection the server has already closed
                 using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
                 using (StreamReader r = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
                     return r.ReadToEnd();
             }
-            catch (WebException) { return null; }
+            catch (WebException ex) { error = ex.Message; return null; }
         }
 
         // Ready = runtime.json points to a port whose /healthz answers OUR fingerprint. Anything else is not ours.
+        public string NotReadyReason = "", Note = "";
+
         public string ReadyUrl()
         {
             string rt = ReadRuntime();
-            if (rt == null) return null;
+            if (rt == null) { NotReadyReason = "brak runtime.json"; return null; }
             int port = Json.Int(rt, "port");
-            if (port <= 0) return null;
-            string health = Get("http://127.0.0.1:" + port + "/healthz", 2000);
-            if (health == null || Json.Str(health, "status") != "ok") return null;
+            if (port <= 0) { NotReadyReason = "runtime.json bez portu"; return null; }
+            string error;
+            string health = Get("http://127.0.0.1:" + port + "/healthz", 2000, out error);
+            if (health == null || Json.Str(health, "status") != "ok") { NotReadyReason = "port " + port + ": " + (error ?? "brak gotowości"); return null; }
             string expected = ExpectedFingerprint();
-            if (expected == null || Json.Str(health, "instance") != expected) return null;
+            if (expected == null || Json.Str(health, "instance") != expected)
+            {
+                NotReadyReason = "port " + port + ": inna instalacja (tożsamość " + Json.Str(health, "instance") + ")";
+                return null;
+            }
+            NotReadyReason = "";
             return "http://127.0.0.1:" + port + "/";
         }
 
@@ -353,12 +369,23 @@ namespace ProjectFlow
         public bool Stop(int timeoutSeconds)
         {
             string rt = ReadRuntime();
-            if (rt == null || ReadyUrl() == null) { LastError = "Aplikacja nie działa (albo port należy do innego programu)."; return false; }
+            if (rt == null) { Note = "Aplikacja nie działała."; return true; }  // idempotent: already stopped
+            if (ReadyUrl() == null)
+            {
+                string error;
+                if (Get("http://127.0.0.1:" + Json.Int(rt, "port") + "/healthz", 2000, out error) == null)
+                {   // nothing answers: runtime.json left by an application that is no longer running
+                    Note = "Aplikacja nie działała (nieaktualny runtime.json).";
+                    return true;
+                }
+                LastError = "Nie zatrzymano: " + NotReadyReason + ". Launcher nie zatrzymuje programu, który nie jest tą instalacją.";
+                return false;
+            }
             int port = Json.Int(rt, "port");
             try
             {
                 HttpWebRequest req = (HttpWebRequest)WebRequest.Create("http://127.0.0.1:" + port + "/__ops/shutdown");
-                req.Method = "POST"; req.ContentLength = 0; req.Timeout = 5000; req.Proxy = null;
+                req.Method = "POST"; req.ContentLength = 0; req.Timeout = 5000; req.Proxy = null; req.KeepAlive = false;
                 req.Headers["X-PF-Control"] = Json.Str(rt, "control_token");
                 using (req.GetResponse()) { }
             }
@@ -650,6 +677,21 @@ namespace ProjectFlow
             }
         }
 
+        // every headless request leaves one line in <data>\logs\launcher.log (what was asked, by which process, outcome)
+        private static void LauncherLog(string data, string line)
+        {
+            try
+            {
+                string dir = Path.Combine(data, "logs");
+                if (!Directory.Exists(data)) return;
+                Directory.CreateDirectory(dir);
+                File.AppendAllText(Path.Combine(dir, "launcher.log"), DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " pid " +
+                                   Process.GetCurrentProcess().Id + " " + line + Environment.NewLine, new UTF8Encoding(false));
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+
         // Headless modes (used by installer tests and IT scripts): --start / --stop / --status --data DIR --result FILE
         private static int Headless(string[] args)
         {
@@ -662,15 +704,31 @@ namespace ProjectFlow
             }
             Instance inst = new Instance(data, args.Length > 0 && Array.IndexOf(args, "--demo") >= 0);
             string url = null; bool ok;
-            if (mode == "--start") { url = inst.Start(code, 180); ok = url != null; }
-            else if (mode == "--stop") { ok = inst.Stop(60); }
-            else { url = inst.ReadyUrl(); ok = url != null; }
+            // One operation per data directory at a time: a second launcher started with the same request (a double click,
+            // two IT scripts, or a security product that starts an unsigned program twice — seen on a test machine)
+            // waits and then finds the application already started or stopped.
+            using (Mutex one = new Mutex(false, "Local\\ProjectFlowAI.Headless." + Instance.Fingerprint(Path.GetFullPath(data).ToLowerInvariant())))
+            {
+                bool owned;
+                try { owned = one.WaitOne(TimeSpan.FromMinutes(5)); } catch (AbandonedMutexException) { owned = true; }
+                try
+                {
+                    if (mode == "--start") { url = inst.Start(code, 180); ok = url != null; }
+                    else if (mode == "--stop") { ok = inst.Stop(60); }
+                    else { url = inst.ReadyUrl(); ok = url != null; if (!ok) inst.LastError = inst.NotReadyReason; }
+                    LauncherLog(data, mode + " → " + (ok ? "OK" : "błąd") + (inst.Note.Length > 0 ? " (" + inst.Note + ")" : "") +
+                                (inst.LastError.Length > 0 ? ": " + inst.LastError : ""));
+                }
+                finally { if (owned) one.ReleaseMutex(); }
+            }
             string json = "{\"ok\": " + (ok ? "true" : "false") + ", \"url\": " + (url == null ? "null" : "\"" + url + "\"") +
                           ", \"launcher_version\": \"" + Settings.Version() + "\", \"server_version\": \"" + (inst.ServerVersion() ?? "") +
-                          "\", \"error\": \"" + inst.LastError.Replace("\\", "\\\\").Replace("\"", "'") + "\"}";
+                          "\", \"note\": \"" + inst.Note.Replace("\"", "'") + "\", \"error\": \"" + inst.LastError.Replace("\\", "\\\\").Replace("\"", "'") + "\"}";
             if (result != null) File.WriteAllText(result, json, new UTF8Encoding(false));
             return ok ? 0 : 1;
         }
+
+        private const string ShowEventName = "Local\\ProjectFlowAI.Launcher.Show";
 
         [STAThread]
         public static int Main(string[] args)
@@ -680,10 +738,27 @@ namespace ProjectFlow
             bool created;
             using (Mutex single = new Mutex(true, "Local\\ProjectFlowAI.Launcher", out created))
             {
-                if (!created) { MessageBox.Show("Launcher ProjectFlow AI jest już otwarty (ikona w zasobniku).", "ProjectFlow AI"); return 0; }
+                if (!created)
+                {   // already open (a second click, or the program started twice): show that window, nothing else
+                    try { using (EventWaitHandle show = EventWaitHandle.OpenExisting(ShowEventName)) show.Set(); }
+                    catch (WaitHandleCannotBeOpenedException) { }
+                    return 0;
+                }
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
-                Application.Run(new MainForm());
+                using (EventWaitHandle show = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName))
+                {
+                    MainForm form = new MainForm();
+                    Thread listener = new Thread(delegate()
+                    {
+                        while (show.WaitOne())
+                            try { form.BeginInvoke((MethodInvoker)delegate { form.Show(); form.WindowState = FormWindowState.Normal; form.Activate(); }); }
+                            catch (InvalidOperationException) { return; }  // the window is gone
+                    });
+                    listener.IsBackground = true;
+                    listener.Start();
+                    Application.Run(form);
+                }
             }
             return 0;
         }

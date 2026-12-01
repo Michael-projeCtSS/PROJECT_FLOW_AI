@@ -94,6 +94,26 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
+def observe_stop(app, server) -> None:
+    """Sprint 10: the console log says WHY the server stopped — the launcher's control request or a signal (name)."""
+    import signal
+
+    def request_shutdown():
+        print('Zatrzymanie serwera: żądanie launchera (token sterujący).')
+        server.should_exit = True
+    original = server.handle_exit
+
+    def handle_exit(sig, frame):
+        try:
+            name = signal.Signals(sig).name
+        except ValueError:
+            name = str(sig)
+        print(f'Zatrzymanie serwera: sygnał {name}.')
+        original(sig, frame)
+    app.state.request_shutdown = request_shutdown
+    server.handle_exit = handle_exit  # uvicorn installs self.handle_exit when it starts serving
+
+
 def run_management_demo(args) -> int:
     """Sprint 10 / ETAP I: DEMO-F as a presentation — synthetic data in its own directory (marker .pf-demo), the DEMO
     banner, the business clock of the scenario, 127.0.0.1 only, launcher control channel; never a LOCAL directory."""
@@ -118,7 +138,7 @@ def run_management_demo(args) -> int:
     import uvicorn
     app = create_app(cfg)
     server = uvicorn.Server(uvicorn.Config(app, host='127.0.0.1', port=port, log_level='warning'))
-    app.state.request_shutdown = lambda: setattr(server, 'should_exit', True)
+    observe_stop(app, server)
     runtime_control.write_runtime(lay.home, port=port, host='127.0.0.1', version=APP_VERSION, mode='DEMO', instance_id=conf.get('instance_id', ''),
                                   token=token)
     print(f'Demonstracja: http://127.0.0.1:{port}/ (dane syntetyczne, konta na stronie logowania)')
@@ -173,7 +193,7 @@ def run_local(args) -> int:
     import uvicorn
     app = create_app(cfg)
     server = uvicorn.Server(uvicorn.Config(app, host=conf['host'], port=port, log_level='warning'))
-    app.state.request_shutdown = lambda: setattr(server, 'should_exit', True)
+    observe_stop(app, server)
     runtime_control.write_runtime(lay.home, port=port, host=conf['host'], version=APP_VERSION, mode=mode,
                                   instance_id=conf.get('instance_id', ''), token=control_token)
     try:

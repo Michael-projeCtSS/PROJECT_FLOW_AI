@@ -517,6 +517,38 @@ namespace ProjectFlow.Setup
         }
     }
 
+    // Result of the last installation / maintenance operation, for an identical request that waited for it (Program.Main).
+    public static class SharedResult
+    {
+        private static string PathFor(string key)
+        {
+            byte[] hash;
+            using (SHA256 sha = SHA256.Create()) hash = sha.ComputeHash(Encoding.UTF8.GetBytes(key.ToLowerInvariant()));
+            return Path.Combine(Path.GetTempPath(), "ProjectFlowAI-op-" + BitConverter.ToString(hash, 0, 6).Replace("-", "").ToLowerInvariant() + ".result");
+        }
+
+        public static void Write(string key, int code)
+        {
+            try { File.WriteAllText(PathFor(key), code + "\n" + DateTime.UtcNow.Ticks, Encoding.ASCII); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+
+        public static bool Read(string key, out int code)
+        {
+            code = 0;
+            try
+            {
+                string[] parts = File.ReadAllText(PathFor(key), Encoding.ASCII).Split('\n');
+                long ticks;
+                return parts.Length == 2 && int.TryParse(parts[0], out code) && long.TryParse(parts[1], out ticks) &&
+                       DateTime.UtcNow - new DateTime(ticks, DateTimeKind.Utc) < TimeSpan.FromMinutes(3);
+            }
+            catch (IOException) { return false; }
+            catch (UnauthorizedAccessException) { return false; }
+        }
+    }
+
     public static class Program
     {
         [STAThread]
@@ -532,7 +564,47 @@ namespace ProjectFlow.Setup
             }
             catch (Exception) { }  // invalid paths are reported by the operation itself
             Environment.CurrentDirectory = Path.GetTempPath();
+            bool worker = o.FromTemp || o.Mode == "cleanup";  // the maintenance copy in %TEMP% (or cleanup) does the work
+            string key = o.Mode + "|" + (o.Target ?? Path.GetDirectoryName(Application.ExecutablePath)) + "|" + (o.Data ?? "");
+#else
+            bool worker = true;
+            string key = "install|" + (o.Target ?? Core.DefaultTarget) + "|" + (o.Data ?? "");
 #endif
+            if (!worker) return Run(o);
+            // One installation or maintenance operation at a time. A second process with the same request (a double click,
+            // two IT scripts, or a security product that starts an unsigned program twice — seen on a test machine) waits
+            // and then reports the result of the operation that has just finished instead of doing it again.
+            using (Mutex one = new Mutex(false, "Local\\ProjectFlowAI.Setup"))
+            {
+                bool owned, waited = false;
+                try
+                {
+                    owned = one.WaitOne(0);
+                    if (!owned && !o.Silent) return 0;  // a window of the same program is already open
+                    if (!owned) { waited = true; owned = one.WaitOne(TimeSpan.FromMinutes(30)); }
+                }
+                catch (AbandonedMutexException) { owned = true; }
+                if (!owned) return 4;
+                try
+                {
+                    int shared;
+                    if (waited && SharedResult.Read(key, out shared))
+                    {
+                        if (o.LogFile != null)
+                            try { File.AppendAllText(o.LogFile, "Ta sama operacja właśnie zakończyła się w innym procesie (kod " + shared + ")." + Environment.NewLine, new UTF8Encoding(false)); }
+                            catch (IOException) { }
+                        return shared;
+                    }
+                    int code = Run(o);
+                    SharedResult.Write(key, code);
+                    return code;
+                }
+                finally { one.ReleaseMutex(); }
+            }
+        }
+
+        private static int Run(Options o)
+        {
             StreamWriter file = null;
 #if SETUP
             bool writesLog = true;
