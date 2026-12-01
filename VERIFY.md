@@ -1,5 +1,15 @@
 # Raport weryfikacyjny
 
+## 2026-12-01 — Kandydat 0.3.0-beta.1 (`release/v0.3.0-beta.1` @ `d0c0b5b`, draft PR #37)
+
+| Obszar | Test | Wynik |
+|---|---|---|
+| Poprawki po przeglądzie A–C | `tests/test_manager_stats.py` (terminowość, historia, realizowane/planowane), `tests/test_planning.py` (wariant CPM: ścieżki równoległe, przerwa, wymuszony start i konflikt, kamień milowy, zadanie niezależne, niekompletne dane) | PASS (6 + 18) |
+| Regresja | Windows `python -X warn_default_encoding -m pytest -q` @ `d0c0b5b` | **812 passed, 23 skipped** |
+| Przeglądarka | `PF_BROWSER_TESTS=1 tests/test_browser_smoke.py` | **3 passed** |
+| Pakiet końcowy | `dist\ProjectFlowAI-Setup-x64.exe` z `d0c0b5b`, SHA-256 `16ef7c8d0d8d2c0d8648a20b95a53edefa300eeee2cee60ca91b2ba38383a0a6`: `test_windows_installer` (→ 9.9.9-upgrade-test) + `test_windows_upgrade_previous` (0.2.0-beta.1 z `f571494` → 0.3.0-beta.1: wycofanie przed startem, migracja v12 → v13, odmowa późnego wycofania, kopia PRE_UPGRADE v12 zweryfikowana, odmowa Beta 1 na v13) | **15 passed** (29 min) |
+| CI | GitHub Actions dla `d0c0b5b` — runy 46737654208 (`push`, release), 46737694248 (`pull_request`, PR #37), 46737649924 i 46737658039 (`feature/sprint-11`): **wszystkie zielone**. Linux: 811 passed / 24 skipped + przeglądarka 3 passed; Windows: 812 passed / 23 skipped + test pakietu zbudowanego w CI 14 passed (pakiet CI ma własną sumę; test aktualizacji z 0.2.0-beta.1 wymaga pakietu poprzedniego wydania — wykonany lokalnie) | **zielone** |
+
 ## 2026-12-01 — Sprint 11: Professional Simplicity & Project Planning (`feature/sprint-11`)
 
 | Obszar | Test | Wynik |

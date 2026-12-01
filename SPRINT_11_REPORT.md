@@ -98,6 +98,8 @@ Wszystkie scenariusze ≤ 3 kliknięć (budżet spec. §5). Cel „podstawowa ob
 | Zbudowany pakiet (przebieg 1) | `PF_INSTALLER_TESTS=1 tests/test_windows_installer.py` (bieżący + 9.9.9-upgrade-test), pakiet z drzewa roboczego po `d8e4595` (bez dwóch późniejszych zmian szablonów) | **14 passed** (19 min) — w tym kroki 05/07/09/10/11, które padały w CI Beta 1 |
 | Zbudowany pakiet (końcowy) | ten sam test na pakiecie zbudowanym z czystego drzewa `28ecdce`: `dist\ProjectFlowAI-Setup-x64.exe`, 39 704 576 B, SHA-256 `e6515baefeba4525f51c525d199bdb14b62232f89d6507054718e986c26e99bb` (lokalny, niepodpisany, nieopublikowany; wersja w pakiecie `0.2.0-beta.1`) | **14 passed** (19 min) |
 | CI | GitHub Actions, run 46711933967 (`push`, `e83e121`) | **zielone**: Linux 799 passed / 23 skipped + przeglądarka 3 passed; Windows 800 passed / 22 skipped + zbudowany pakiet 14 passed (krok, który w Beta 1 był czerwony) |
+| Kandydat 0.3.0-beta.1 (`d0c0b5b`), CI | runy 46737654208, 46737694248, 46737649924, 46737658039 | **zielone**: Linux 811/24 + 3; Windows 812/23 + pakiet 14 |
+| Kandydat 0.3.0-beta.1 (`d0c0b5b`), lokalnie | regresja, przeglądarka, pakiety | **812 passed / 23 skipped**; przeglądarka **3 passed**; pakiet końcowy (SHA-256 `16ef7c8d…a0a6`) **15 passed** (14 kroków + aktualizacja z 0.2.0-beta.1) |
 
 ## Ograniczenia (świadome, do decyzji)
 
@@ -114,8 +116,8 @@ Wszystkie scenariusze ≤ 3 kliknięć (budżet spec. §5). Cel „podstawowa ob
 1. ~~Numer wersji i pilotaż~~ — rozstrzygnięte: `0.3.0-beta.1`, podstawa pilotażu P10 (shadow).
 2. ~~Harmonogram Excel~~ — rozstrzygnięte: opcjonalne źródło; czy podłączyć go w pilotażu — przy wyborze projektu pilotażowego.
 3. Termin i uczestnicy badania z 3–5 pracownikami (decyzja podjęta, badanie przed pilotażem).
-5. Okno wycofania aktualizacji (obecnie do pierwszego udanego startu nowej wersji) — zostawić czy dodać ręczne potwierdzenie przed pilotażem.
 4. ~~Czy „Aktywne projekty” mają liczyć także projekty „planowane”~~ — rozstrzygnięte: osobno (realizowane / planowane).
+5. Okno wycofania aktualizacji (obecnie do pierwszego udanego startu nowej wersji) — zostawić czy dodać ręczne potwierdzenie przed pilotażem.
 
 ## Punkt wznowienia
 
