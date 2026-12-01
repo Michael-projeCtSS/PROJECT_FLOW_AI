@@ -126,3 +126,29 @@ def test_control_endpoints_work_before_the_first_administrator(tmp_path):
     assert client.get('/healthz').json()['status'] == 'ok'
     app.state.request_shutdown = lambda: None
     assert client.post('/__ops/shutdown', headers={'x-pf-control': 'T0ken-for-tests-123456', 'content-length': '0'}).status_code == 202
+
+
+def test_first_steps_after_the_first_run_explain_bootstrap_and_enforced(tmp_path):
+    """Sprint 10 / ETAP D: after the first administrator the dashboard says, in plain language, what is still missing
+    (departments, backups, a first project or the demo, a second administrator) — counts only, no project content."""
+    from project_flow import control
+    from project_flow.web import auth
+    lay, _ = ops.prepare(tmp_path / 'fresh', 'LOCAL')
+    app = create_app(WebConfig(data_db=lay.data_db, auth_db=lay.auth_db, root=lay.root, mode='LOCAL', home=lay.home, setup_token='code-1234'))
+    client = TestClient(app, base_url='http://127.0.0.1')
+    setup = client.get('/setup').text
+    assert 'BOOTSTRAP' in setup and 'ENFORCED' in setup and 'launcher' in setup
+    password = 'Pierwszy-Admin-2026'
+    assert client.post('/setup', data={'token': 'code-1234', 'organization': 'Biuro (syntetyczne)', 'username': 'admin', 'display_name': 'Admin',
+                                       'password': password, 'confirm': password}, follow_redirects=False).status_code == 303
+    login = client.get('/login').text
+    token = __import__('re').search(r'name="csrf" value="([^"]+)"', login).group(1)
+    assert client.post('/login', data={'csrf': token, 'username': 'admin', 'password': password}, follow_redirects=False).status_code == 303
+    page = client.get('/admin').text
+    assert 'id="first-steps"' in page and 'teraz: BOOTSTRAP' in page and 'href="/admin/projects/new"' in page
+    assert 'href="/admin/organization"' in page and 'href="/admin/settings#backup"' in page and 'Demonstracja dla kierownictwa' in page
+    conn = auth.connect(lay.auth_db)
+    control.console_create_user(conn, 'admin2', 'Drugi administrator', 'Drugi-Admin-2026', 'ADMIN', {})
+    conn.close()
+    page = client.get('/admin').text
+    assert 'teraz: ENFORCED' in page and 'id="first-steps"' in page  # still no project

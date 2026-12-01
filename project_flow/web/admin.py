@@ -68,8 +68,22 @@ def install(app, cfg, dbs, user_of, render) -> None:
                    'audit': control.audit_entries(aconn, limit=10), 'org': control.organization(aconn),
                    'pending_requests': user.get('pending_access_requests', 0), 'emergency': control.emergency_grants(aconn),
                    'to_review': control.grants_to_review(aconn), 'message': request.query_params.get('message', '')[:200],
-                   'error': request.query_params.get('error', '')[:200]}
+                   'error': request.query_params.get('error', '')[:200], 'onboarding': first_steps(aconn, projects)}
         return page(request, 'admin.html', ctx)
+
+    def first_steps(aconn, projects) -> dict | None:
+        """Sprint 10 / ETAP D: what is still missing after the first run, in plain language (counts only, no project content).
+        Shown until there is a project and a second, independent administrator (ENFORCED)."""
+        active = [p for p in projects if p['status'] != 'ARCHIVED']
+        mode = control.duty_mode(aconn)
+        if active and mode == 'ENFORCED':
+            return None
+        backups = 0
+        if cfg.home:
+            from .. import ops
+            backups = len(ops.backups(ops.Layout(cfg.home)))
+        return {'departments': len(control.departments(aconn, active_only=True)), 'backups': backups, 'projects': len(active),
+                'mode': mode, 'local': bool(cfg.home) and not cfg.demo}
 
     @app.post('/admin/emergency/{grant_id}/review')
     async def emergency_review(request: Request, grant_id: int):

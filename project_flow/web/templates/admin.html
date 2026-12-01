@@ -19,6 +19,16 @@
       <div class="sub">{{ g.granted_at|local }} – {{ g.ended_at|local }} · {{ g.end_reason }} · uzasadnienie: {{ g.reason }}</div>
       <form class="ws-filters" method="post" action="/admin/emergency/{{ g.id }}/review"><input type="hidden" name="csrf" value="{{ csrf }}"><input class="input grow" name="note" required minlength="10" maxlength="1000" placeholder="Wynik przeglądu: co zrobiono, czy dostęp był uzasadniony" aria-label="Wynik przeglądu"><button class="btn" type="submit">Zapisz przegląd</button></form></div></li>{% endfor %}
   </ul></section>{% endif %}
+{% if onboarding %}{% set ob = onboarding %}<section class="card ws-section" id="first-steps" aria-label="Pierwsze kroki">
+  <div class="card-head"><h2>{{ icon('check') }}Pierwsze kroki</h2><span class="faint">znika, gdy jest projekt i drugi administrator</span></div>
+  <ol class="ws-checklist">
+    <li class="{{ 'done' if ob.departments else '' }}"><strong>Działy</strong> — {{ ob.departments }} aktywnych. Dopasuj nazwy do swojej firmy: <a href="/admin/organization">Działy</a>.</li>
+    {% if ob.local %}<li class="{{ 'done' if ob.backups else '' }}"><strong>Kopie zapasowe</strong> — {{ ob.backups }} w katalogu danych. Ustal częstotliwość i liczbę kopii: <a href="/admin/settings#backup">Ustawienia organizacji</a>.</li>{% endif %}
+    <li class="{{ 'done' if ob.projects else '' }}"><strong>Pierwszy projekt</strong> — <a href="/admin/projects/new">kreator nowego projektu</a> (szkic zapisuje się przy każdym kroku){% if ob.local %} albo najpierw demonstracja na danych syntetycznych: launcher → Więcej → Demonstracja dla kierownictwa{% endif %}.</li>
+    <li class="{{ 'done' if ob.mode == 'ENFORCED' else '' }}"><strong>Drugi administrator</strong> — teraz: {{ 'ENFORCED' if ob.mode == 'ENFORCED' else 'BOOTSTRAP' }}.
+      {% if ob.mode == 'ENFORCED' %}Zmiany uprawnień zatwierdza druga, niezależna osoba.{% else %}Jesteś jedynym niezależnym administratorem, więc możesz sam nadawać uprawnienia — to jest potrzebne tylko do konfiguracji. Przed pilotażem dodaj drugiego administratora z launchera (Więcej → Dodaj drugiego administratora…). Od tej chwili każdą zmianę dostępu zatwierdza druga osoba (ENFORCED).{% endif %}</li>
+    <li><strong>Integracje</strong> (opcjonalnie) — SharePoint, poczta i AI zostają wyłączone do decyzji IT: <a href="/admin/integrations">Centrum integracji</a>.</li>
+  </ol></section>{% endif %}
 <div class="kpis">
   {{ kpi('Projekty (bez archiwum)', projects|rejectattr('status', 'equalto', 'ARCHIVED')|list|length, 'info', '/admin/projects') }}
   {{ kpi('Aktywne konta', accounts.active ~ ' / ' ~ accounts.total, 'ok', '/admin/users') }}

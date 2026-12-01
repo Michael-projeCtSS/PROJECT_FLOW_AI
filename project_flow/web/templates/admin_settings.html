@@ -22,7 +22,7 @@
     <label>Przypomnij o sprawie bez decyzji po (godzinach)<input class="input" type="number" min="1" max="720" name="approval_wait_hours" value="{{ reminders.approval_wait_hours }}"></label>
     <p class="ws-note">Bez wysyłki — przypomnienia trafiają do Centrum informacji. Reguły kierowania powiadomień: <a href="/admin/automation">Reguły automatyzacji</a>.</p>
     <div class="actions"><button class="btn btn-primary" type="submit">Zapisz</button></div></form></section>
-<section class="card"><div class="card-head"><h2>{{ icon('database') }}Kopie zapasowe</h2></div>
+<section class="card" id="backup"><div class="card-head"><h2>{{ icon('database') }}Kopie zapasowe</h2></div>
   {% if backup %}<form class="card-body form-stack" method="post" action="/admin/settings"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="section" value="backup">
     <label>Liczba przechowywanych kopii<input class="input" type="number" min="1" max="100" name="backup_keep" value="{{ backup.keep }}"></label>
     <label>Automatyczna kopia co (godzin, 0 = wyłączona)<input class="input" type="number" min="0" max="168" name="auto_backup_hours" value="{{ backup.hours }}"></label>
