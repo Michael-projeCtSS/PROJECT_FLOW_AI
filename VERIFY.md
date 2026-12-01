@@ -12,6 +12,8 @@
 | Wydajność | `tools/bench_http.py --page` (2000 zadań × 4 użytkowników) | wszystkie nowe strony p95 < 500 ms (max 350 ms); 5000 zadań: harmonogram podczas importów p95 530 ms — `docs/PERFORMANCE.md` |
 | DEMO-F | `test_demo_f`, `test_management_demo`; `docs/examples/DEMO-F.md` (15 kroków) | PASS, odtwarzalne |
 | Regresja (pośrednia) | Windows `python -X warn_default_encoding -m pytest -q` | 796 passed, 1 failed (etykieta `IOPoint` — poprawiona), 22 skipped |
+| Regresja końcowa | Windows `python -X warn_default_encoding -m pytest -q` @ `1c60419` | **800 passed, 22 skipped**, 0 failed |
+| Zbudowany pakiet | `test_windows_installer` (`PF_INSTALLER_TESTS=1`, pakiet bieżący + 9.9.9-upgrade-test) | **14 passed** (19 min) |
 
 ## 2026-12-01 — Sprint 10: Deployment, Configuration & Pilot Readiness (`feature/sprint-10`, kandydat `release/v0.2.0-beta.1`)
 

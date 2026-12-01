@@ -77,8 +77,9 @@ Wszystkie scenariusze ≤ 3 kliknięć (budżet spec. §5). Cel „podstawowa ob
 | Wydajność | `tools/bench_http.py --page …` | p95 < 500 ms przy ~2000 zadań × 4 użytkowników dla wszystkich nowych stron (najgorzej Statystyki w trakcie importów: 350 ms); 5000 zadań: harmonogram w trakcie importów 530 ms (powyżej progu) |
 | Gantt w przeglądarce | 5008 zadań, Chrome, 1366×768 | gotowe ~160 ms, 31 wierszy w DOM, ~16 ms/klatkę przy przewijaniu |
 | Regresja (przed ostatnimi poprawkami) | `python -X warn_default_encoding -m pytest -q` | 796 passed, 1 failed, 22 skipped — błąd: etykieta rodzaju `IOPoint` w polityce pól współdzielonych (poprawiona, `test_organisation` 8 passed) |
-| Regresja końcowa | j.w. | *uzupełniane po przebiegu* |
-| Zbudowany pakiet | `PF_INSTALLER_TESTS=1 tests/test_windows_installer.py` (bieżący + 9.9.9-upgrade-test) | *uzupełniane po przebiegu* |
+| Regresja końcowa (`1c60419`) | Windows `python -X warn_default_encoding -m pytest -q` | **800 passed, 22 skipped** (5 live, 3 przeglądarkowe bez `PF_BROWSER_TESTS`, 14 pakietowe bez `PF_INSTALLER_TESTS`), 0 failed |
+| Zbudowany pakiet (przebieg 1) | `PF_INSTALLER_TESTS=1 tests/test_windows_installer.py` (bieżący + 9.9.9-upgrade-test), pakiet z drzewa roboczego po `d8e4595` (bez dwóch późniejszych zmian szablonów) | **14 passed** (19 min) — w tym kroki 05/07/09/10/11, które padały w CI Beta 1 |
+| Zbudowany pakiet (końcowy) | ten sam test na pakiecie zbudowanym z czystego `HEAD` | *uzupełniane po przebiegu* |
 | CI | GitHub Actions (Windows z instalatorem, Linux z przeglądarką) | *uzupełniane po publikacji gałęzi* |
 
 ## Ograniczenia (świadome, do decyzji)
