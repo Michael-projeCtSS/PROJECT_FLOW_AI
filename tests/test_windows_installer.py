@@ -271,21 +271,35 @@ def test_09_upgrade_while_running_keeps_data_and_previous_version(env):
     env['old'], env['new'] = old, new
     demo_logins(env)  # the demo made by the previous version: opened by the new one (PRE_UPGRADE), every account still logs in
     assert list((env['demo'] / 'backups').glob('*-pre_upgrade.zip'))
+    # 0.3.0: the successful start confirmed nothing — the previous program waits for the administrator's decision
+    assert (env['target'].parent / 'ProjectFlow AI.prev' / 'release.json').exists()
+
+
+def confirm_upgrade(env):
+    """The administrator's confirmation (the console variant of the Diagnostics Center button): the previous program goes."""
+    p = run(env['target'] / 'runtime' / 'python.exe', '-I', '-X', 'utf8', '-m', 'project_flow.ops', 'confirm-upgrade', '--home', str(env['data']),
+            '--username', 'admin')
+    assert p.returncode == 0, p.stderr.decode('utf-8', 'replace')
+    assert not (env['target'].parent / 'ProjectFlow AI.prev').exists()
 
 
 def test_10_rollback_restores_previous_program_and_pre_upgrade_data(env):
     if NEXT is None:
         pytest.skip('PF_INSTALLER_NEXT not built')
-    # the launcher start in test 09 confirmed the upgrade and removed the previous version — reinstall the pair once more
+    # the upgrade of test 09 waits for a decision: an installation on top of it is refused until it is confirmed
     launcher(env, '--stop')
-    shutil.rmtree(env['target'].parent / 'ProjectFlow AI.prev', ignore_errors=True)
+    p = install(env, SETUP, log='refused-while-pending.log')
+    assert p.returncode == 4 and 'czeka na decyzję administratora' in (env['logs'] / 'refused-while-pending.log').read_text(encoding='utf-8')
+    confirm_upgrade(env)
     install(env, SETUP, log='downgrade-reinstall.log')  # same schema: allowed; becomes the "previous" of the next upgrade
     launcher(env, '--start')
     launcher(env, '--stop')
+    confirm_upgrade(env)
     assert install(env, NEXT, log='upgrade2.log').returncode == 0
     p = run(env['target'] / 'Maintenance.exe', '/rollback', '/S', f'/DATA={env["data"]}', f'/LOG={env["logs"] / "rollback.log"}')
     log = (env['logs'] / 'rollback.log').read_text(encoding='utf-8')
-    assert p.returncode == 0 and 'Przywrócono wersję' in log and 'rollback-upgrade' in log, log
+    assert p.returncode == 0 and 'Przywrócono wersję' in log and 'rollback-prepare' in log, log  # data restored by the CURRENT program
+    assert list((env['data'] / 'backups').glob('*-pre_rollback.zip'))  # the current data saved before the rollback
     assert version_of(env) == env['old'] and registry()['DisplayVersion'] == env['old']
     code, result = launcher(env, '--start')
     assert code == 0 and result['server_version'] == env['old']

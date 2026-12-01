@@ -10,7 +10,7 @@ from urllib.parse import parse_qs, quote
 from fastapi import Request
 from fastapi.responses import RedirectResponse
 
-from .. import connect, control, reports
+from .. import connect, control, ops, reports
 from ..workflow import ROLES
 from . import auth, data
 
@@ -68,7 +68,8 @@ def install(app, cfg, dbs, user_of, render) -> None:
                    'audit': control.audit_entries(aconn, limit=10), 'org': control.organization(aconn),
                    'pending_requests': user.get('pending_access_requests', 0), 'emergency': control.emergency_grants(aconn),
                    'to_review': control.grants_to_review(aconn), 'message': request.query_params.get('message', '')[:200],
-                   'error': request.query_params.get('error', '')[:200], 'onboarding': first_steps(aconn, projects)}
+                   'error': request.query_params.get('error', '')[:200], 'onboarding': first_steps(aconn, projects),
+                   'upgrade': ops.upgrade_status(ops.Layout(cfg.home), cfg.install_dir or ops.install_dir()) if cfg.home else {}}
         return page(request, 'admin.html', ctx)
 
     def first_steps(aconn, projects) -> dict | None:

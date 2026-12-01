@@ -165,6 +165,8 @@ namespace ProjectFlow
         public Instance(string dataDir, bool demo) { DataDir = dataDir; Demo = demo; }
 
         public string RuntimeFile { get { return Path.Combine(DataDir, "runtime.json"); } }
+        // 0.3.0: written by the application when an administrator rolls an upgrade back (Maintenance.exe performs it)
+        public string RollbackRequest { get { return Path.Combine(DataDir, "upgrade_rollback.request"); } }
 
         public static string Fingerprint(string instanceId)
         {
@@ -323,6 +325,12 @@ namespace ProjectFlow
         {
             string url = ReadyUrl();
             if (url != null) return url;  // already running: never a second process on the same data
+            if (!Demo && File.Exists(RollbackRequest))
+            {
+                LastError = "Wycofanie aktualizacji zostało zlecone i jeszcze się nie zakończyło — uruchom launcher z menu Start (dokończy wycofanie) " +
+                            "albo Maintenance.exe /rollback. Dziennik: " + Path.Combine(DataDir, "logs");
+                return null;
+            }
             Directory.CreateDirectory(DataDir);
             Dictionary<string, string> env = new Dictionary<string, string>();
             if (!string.IsNullOrEmpty(setupCode)) env["PROJECTFLOW_SETUP_TOKEN"] = setupCode;
@@ -436,6 +444,7 @@ namespace ProjectFlow
         private Instance local, demoInstance;
         private string url, setupCode;
         private bool exiting;
+        private readonly System.Windows.Forms.Timer rollbackWatch = new System.Windows.Forms.Timer();
 
         public MainForm()
         {
@@ -484,6 +493,39 @@ namespace ProjectFlow
             local = new Instance(ChooseDataDir(), false);
             demoInstance = new Instance(Paths.DemoData, true);
             Refresh_();
+            // 0.3.0: an administrator rolled the upgrade back in the application — close so Maintenance.exe can swap the program;
+            // at start-up an interrupted rollback (crash, restart) is resumed instead of starting the application
+            rollbackWatch.Interval = 2000;
+            rollbackWatch.Tick += delegate { if (File.Exists(local.RollbackRequest)) LeaveForRollback(false); };
+            rollbackWatch.Start();
+            Load += delegate { if (File.Exists(local.RollbackRequest)) BeginInvoke((MethodInvoker)delegate { LeaveForRollback(true); }); };
+        }
+
+        private void LeaveForRollback(bool atStartup)
+        {
+            rollbackWatch.Stop();
+            if (!Directory.Exists(Paths.InstallDir + ".prev"))
+            {   // nothing left to restore (already finished, or confirmed meanwhile): keep the record, never loop
+                try { File.Move(local.RollbackRequest, local.RollbackRequest + ".stale-" + DateTime.UtcNow.ToString("yyyyMMddHHmmss")); } catch (IOException) { }
+                return;
+            }
+            if (atStartup)
+            {
+                string tool = Path.Combine(Paths.InstallDir, "Maintenance.exe");
+                string log = Path.Combine(local.DataDir, "logs", "rollback-resume-" + DateTime.UtcNow.ToString("yyyyMMddTHHmmss") + "Z.log");
+                try
+                {
+                    ProcessStartInfo psi = new ProcessStartInfo(tool, "/rollback /S /WAITLAUNCHER " + Instance.Quote("/DATA=" + local.DataDir) + " " + Instance.Quote("/LOG=" + log));
+                    psi.UseShellExecute = false; psi.CreateNoWindow = true;
+                    Process.Start(psi);
+                }
+                catch (Exception ex) { MessageBox.Show("Nie udało się dokończyć wycofania aktualizacji: " + ex.Message, "ProjectFlow AI"); return; }
+            }
+            tray.BalloonTipTitle = "ProjectFlow AI";
+            tray.BalloonTipText = "Wycofywanie aktualizacji — launcher zamyka się. Uruchom ProjectFlow AI ponownie za 1–2 minuty.";
+            tray.ShowBalloonTip(5000);
+            exiting = true;
+            Close();
         }
 
         private void Style(Button b, string text, int x, int y, bool primary)

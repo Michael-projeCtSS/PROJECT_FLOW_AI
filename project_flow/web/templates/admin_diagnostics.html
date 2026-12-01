@@ -5,6 +5,36 @@
 <header class="ws-head"><div><h1>Centrum diagnostyki</h1>
   <p class="faint">ProjectFlow {{ v.version }} · tryb {{ v.mode }} · Python {{ v.python }} · SQLite {{ v.sqlite }}</p></div>
   <div class="actions"><a class="btn btn-primary" href="/admin/diagnostics/package">{{ icon('download', 'i-sm') }}Pakiet diagnostyczny…</a></div></header>
+{% set u = v.upgrade %}
+{% if upgrade_message %}<div class="banner ok" role="status">{{ icon('check') }}<div><p>{{ upgrade_message }}</p></div></div>{% endif %}
+{% if upgrade_error %}<div class="banner danger" role="alert">{{ icon('alert') }}<div><p>{{ upgrade_error }}</p></div></div>{% endif %}
+{% if u.available and (u.pending or u.request or u.result) %}
+<section class="card ws-section upgrade-card" id="upgrade" aria-labelledby="upgrade-title">
+  <div class="card-head"><h2 id="upgrade-title">{{ icon('shield') }}Aktualizacja {{ u.previous or '' }} → {{ u.current }}{% if u.pending and not u.request %} czeka na decyzję{% endif %}</h2></div>
+  <div class="card-body">
+  {% if u.request %}
+    <p><strong>Wycofanie do {{ u.request.to }} zlecone</strong> przez {{ u.request.by }} ({{ u.request.at }}). Jeżeli launcher jest otwarty, zamknie się sam; po restarcie komputera wycofanie zostanie dokończone przy uruchomieniu launchera. Dziennik: <code>{{ u.request.log }}</code></p>
+  {% elif u.result and not u.pending %}
+    <p>Ostatnie wycofanie: <strong>{{ 'zakończone' if u.result.result == 'OK' else 'nieudane' }}</strong> ({{ u.result.at }}){% if u.result.detail %} — {{ u.result.detail }}{% endif %}.</p>
+  {% endif %}
+  {% if u.pending and not u.request %}
+    <p>Nowa wersja działa na Twoich danych. Poprzednia wersja programu i kopia danych sprzed aktualizacji są zachowane do Twojej decyzji — pierwsze uruchomienie niczego nie zatwierdza.</p>
+    <ul class="list ws-list">{% for c in u.checks %}<li><span class="attention-mark {{ 'ok' if c.ok else 'danger' }}"></span><div class="grow"><div class="title">{{ c.name }}</div><div class="sub">{{ c.detail }}</div></div></li>{% endfor %}</ul>
+    <div class="upgrade-actions">
+      <form method="post" action="/admin/diagnostics/upgrade"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="confirm">
+        <button class="btn btn-primary" type="submit" {% if not u.can_confirm %}disabled{% endif %}>Zatwierdź aktualizację</button>
+        <p class="faint">Usuwa poprzednią wersję programu. Wycofanie nie będzie już możliwe; kopie zapasowe zostają.</p></form>
+      <form method="post" action="/admin/diagnostics/upgrade" data-confirm="Wycofać aktualizację do {{ u.previous }}? Zmiany wprowadzone po aktualizacji nie wrócą do starszej wersji."><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="rollback">
+        <button class="btn" type="submit" {% if not u.can_rollback %}disabled{% endif %}>Wycofaj aktualizację</button>
+        <label class="check"><input type="checkbox" name="acknowledge" value="1" required> Rozumiem: zmiany wprowadzone po aktualizacji (nowe importy, zadania, decyzje) nie wrócą do wersji {{ u.previous }}. Bieżące dane zostaną najpierw zapisane w kopii PRE_ROLLBACK.</label></form>
+      <form method="post" action="/admin/diagnostics/upgrade"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="later">
+        <button class="btn btn-quiet" type="submit">Zdecyduj później</button>
+        <p class="faint">Nic nie zmienia; decyzja pozostaje tutaj.</p></form>
+    </div>
+  {% endif %}
+  </div>
+</section>
+{% endif %}
 <nav class="ws-summary" aria-label="Stan">
   <span class="ws-counter {{ 'ok' if v.schema.data == v.expected.data and v.schema.control == v.expected.control else 'danger' }}"><strong>v{{ v.schema.data }}/v{{ v.schema.control }}</strong><span>schemat danych / kontroli</span></span>
   <span class="ws-counter {{ 'warn' if v.free_mb is not none and v.free_mb < 1000 else 'quiet' }}"><strong>{{ v.free_mb if v.free_mb is not none else '—' }}</strong><span>MB wolnego miejsca</span></span>

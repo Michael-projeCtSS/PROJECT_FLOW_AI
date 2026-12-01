@@ -32,7 +32,7 @@ namespace ProjectFlow.Setup
 
     public class Options
     {
-        public bool Silent, Desktop = true, StartMenu = true, PurgeData, FromTemp;
+        public bool Silent, Desktop = true, StartMenu = true, PurgeData, FromTemp, WaitLauncher;
         public string Target, Data, LogFile, Mode = "install";
 
         public static Options Parse(string[] args)
@@ -55,6 +55,7 @@ namespace ProjectFlow.Setup
                 else if (u == "/UNINSTALL") o.Mode = "uninstall";
                 else if (u == "/ROLLBACK") o.Mode = "rollback";
                 else if (u == "/CLEANUP") o.Mode = "cleanup";
+                else if (u == "/WAITLAUNCHER") o.WaitLauncher = true;  // rollback requested from the application: wait for the launcher to close
                 else if (u.StartsWith("/D=")) o.Target = a.Substring(3).Trim('"');
                 else if (u.StartsWith("/DATA=")) o.Data = a.Substring(6).Trim('"');
                 else if (u.StartsWith("/LOG=")) o.LogFile = a.Substring(5).Trim('"');
@@ -170,12 +171,14 @@ namespace ProjectFlow.Setup
             throw new SetupException(4, "Aplikacja nie zatrzymała się — zamknij ją w launcherze i spróbuj ponownie.");
         }
 
-        public static void RequireLauncherClosed()
+        public static void RequireLauncherClosed(int waitSeconds = 0)
         {
             bool created;
             using (Mutex m = new Mutex(false, "Local\\ProjectFlowAI.Launcher", out created))
             {
-                if (!m.WaitOne(0)) throw new SetupException(4, "Launcher ProjectFlow AI jest otwarty — zamknij go (ikona w zasobniku → Zakończ launcher).");
+                bool free;
+                try { free = m.WaitOne(TimeSpan.FromSeconds(waitSeconds)); } catch (AbandonedMutexException) { free = true; }  // a killed launcher
+                if (!free) throw new SetupException(4, "Launcher ProjectFlow AI jest otwarty — zamknij go (ikona w zasobniku → Zakończ launcher).");
                 m.ReleaseMutex();
             }
         }
@@ -240,7 +243,7 @@ namespace ProjectFlow.Setup
                 }
 
                 if (Directory.Exists(Path.Combine(parent, name + ".prev")))
-                    throw new SetupException(4, "Poprzednia aktualizacja nie została jeszcze potwierdzona (katalog " + name + ".prev). Uruchom aplikację raz albo wycofaj aktualizację (Maintenance.exe /rollback), potem zainstaluj ponownie.");
+                    throw new SetupException(4, "Poprzednia aktualizacja czeka na decyzję administratora (katalog " + name + ".prev). Zatwierdź ją albo wycofaj w aplikacji (Administracja → Centrum diagnostyki) albo wycofaj Maintenance.exe /rollback, potem zainstaluj ponownie.");
                 string staging = Path.Combine(parent, "~pfnew-" + Guid.NewGuid().ToString("N").Substring(0, 8));
                 Log("Rozpakowywanie i kontrola sum SHA-256…");
                 Dictionary<string, string> expected = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -384,32 +387,67 @@ namespace ProjectFlow.Setup
         {
             string parent = Path.GetDirectoryName(target), name = Path.GetFileName(target), data = Path.GetFullPath(DefaultData(o)).TrimEnd('\\');
             string prev = Path.Combine(parent, name + ".prev"), failedVersion = InstalledVersion(target) ?? "unknown";
-            if (!Directory.Exists(prev)) throw new SetupException(2, "Brak poprzedniej wersji programu do przywrócenia.");
-            RequireLauncherClosed();
-            StopApp(data);
-            if (HasData(data))
-            {   // the previous program must accept its PRE_UPGRADE backup BEFORE anything is swapped
-                string[] backups = Directory.Exists(Path.Combine(data, "backups")) ? Directory.GetFiles(Path.Combine(data, "backups"), "pf-backup-*-pre_upgrade.zip") : new string[0];
-                if (backups.Length == 0) throw new SetupException(2, "Brak kopii PRE_UPGRADE — wycofanie przerwane, nic nie zmieniono.");
-                Array.Sort(backups);
-                if (RunPython(prev, data, "verify", backups[backups.Length - 1]) != 0)
-                    throw new SetupException(2, "Kopia PRE_UPGRADE nie przeszła weryfikacji poprzedniej wersji — wycofanie przerwane, nic nie zmieniono.");
-            }
-            string failed = Path.Combine(parent, name + ".failed");
-            if (Directory.Exists(failed)) Directory.Delete(failed, true);
-            string aside = MoveAsideRunningImage(target);
-            try { Directory.Move(target, failed); }
-            catch (Exception) { RestoreImage(aside, target); throw; }
-            try { Directory.Move(prev, target); }
-            catch (Exception) { Directory.Move(failed, target); RestoreImage(aside, target); throw; }
-            if (HasData(data))
+            string request = Path.Combine(data, "upgrade_rollback.request");
+            bool restored = false;
+            try
             {
-                int code = RunPython(target, data, "rollback-upgrade");  // the PREVIOUS program restores its own PRE_UPGRADE backup
-                if (code != 0) Log("Uwaga: przywracanie kopii PRE_UPGRADE zakończone kodem " + code + " — program przywrócony, dane bez zmian; szczegóły powyżej.");
+                if (!Directory.Exists(prev)) throw new SetupException(2, "Brak poprzedniej wersji programu do przywrócenia (aktualizacja została zatwierdzona).");
+                RequireLauncherClosed(o.WaitLauncher ? 180 : 0);
+                StopApp(data);
+                if (HasData(data))
+                {   // the previous program must accept its PRE_UPGRADE backup BEFORE anything is changed
+                    string[] backups = Directory.Exists(Path.Combine(data, "backups")) ? Directory.GetFiles(Path.Combine(data, "backups"), "pf-backup-*-pre_upgrade.zip") : new string[0];
+                    if (backups.Length == 0) throw new SetupException(2, "Brak kopii PRE_UPGRADE — wycofanie przerwane, nic nie zmieniono.");
+                    Array.Sort(backups);
+                    if (RunPython(prev, data, "verify", backups[backups.Length - 1]) != 0)
+                        throw new SetupException(2, "Kopia PRE_UPGRADE nie przeszła weryfikacji poprzedniej wersji — wycofanie przerwane, nic nie zmieniono.");
+                    // 0.3.0: the CURRENT program checks that the copy has exactly the previous program's schema, saves the current data
+                    // (PRE_ROLLBACK) and restores the copy — the previous program never has to open data of a newer schema
+                    if (RunPython(target, data, "rollback-prepare", "--previous-program", prev) != 0)
+                        throw new SetupException(2, "Przygotowanie wycofania nie powiodło się (zgodność kopii PRE_UPGRADE lub kopia PRE_ROLLBACK) — nic nie zmieniono; szczegóły powyżej.");
+                    restored = true;
+                }
+                string failed = Path.Combine(parent, name + ".failed");
+                if (Directory.Exists(failed)) Directory.Delete(failed, true);
+                string aside = MoveAsideRunningImage(target);
+                try { Directory.Move(target, failed); }
+                catch (Exception) { RestoreImage(aside, target); throw; }
+                try { Directory.Move(prev, target); }
+                catch (Exception) { Directory.Move(failed, target); RestoreImage(aside, target); throw; }
+                if (HasData(data))
+                {
+                    int code = RunPython(target, data, "check-upgrade");  // the previous program confirms it may open the restored data
+                    if (code != 0) Log("Uwaga: kontrola zgodności przywróconej wersji zakończona kodem " + code + " — szczegóły powyżej.");
+                }
+                Register(target, InstalledVersion(target) ?? "?");
+                Log("Przywrócono wersję " + InstalledVersion(target) + ". Wycofana wersja " + failedVersion + ": " + failed);
+                WriteRollbackResult(data, "OK", failedVersion, InstalledVersion(target), "");
+                return target;
             }
-            Register(target, InstalledVersion(target) ?? "?");
-            Log("Przywrócono wersję " + InstalledVersion(target) + ". Wycofana wersja " + failedVersion + ": " + failed);
-            return target;
+            catch (Exception ex)
+            {
+                string detail = ex.Message + (restored ? " Dane przywrócono do stanu sprzed aktualizacji, program bez zmian — przy starcie dane zostaną ponownie zaktualizowane; bieżące dane są w kopii PRE_ROLLBACK." : "");
+                WriteRollbackResult(data, "FAILED", failedVersion, null, detail);
+                throw;
+            }
+            finally
+            {
+                try { if (File.Exists(request)) File.Delete(request); } catch (IOException) { }  // never retried in a loop: the administrator decides again
+            }
+        }
+
+        private static string Esc(string s) { return (s ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\r", " ").Replace("\n", " "); }
+
+        public static void WriteRollbackResult(string data, string result, string from, string to, string detail)
+        {
+            if (!Directory.Exists(data)) return;
+            try
+            {
+                File.WriteAllText(Path.Combine(data, "upgrade_rollback.result.json"),
+                    "{\"result\": \"" + result + "\", \"from\": \"" + Esc(from) + "\", \"to\": " + (to == null ? "null" : "\"" + Esc(to) + "\"") +
+                    ", \"detail\": \"" + Esc(detail) + "\", \"at\": \"" + DateTime.UtcNow.ToString("s") + "Z\"}", new UTF8Encoding(false));
+            }
+            catch (IOException) { }
         }
 
         // The maintenance tool started from the program directory waits for its temporary copy (to report the exit code),
@@ -449,11 +487,14 @@ namespace ProjectFlow.Setup
 
         public static void Cleanup(string target, string data)
         {
-            // previous versions are removed only after the installed version has opened the data successfully
-            string app = Path.Combine(data, "app_version.json");
+            // 0.3.0: the previous version is removed only after an ADMINISTRATOR confirmed the upgrade of exactly this version
+            // (upgrade_decision.json, written by the application) and the installed version has opened the data
+            string app = Path.Combine(data, "app_version.json"), decision = Path.Combine(data, "upgrade_decision.json");
             string current = InstalledVersion(target);
-            if (!File.Exists(app) || current == null) return;
+            if (!File.Exists(app) || !File.Exists(decision) || current == null) return;
             if (Str(File.ReadAllText(app, Encoding.UTF8), "version") != current) return;
+            string d = File.ReadAllText(decision, Encoding.UTF8);
+            if (Str(d, "decision") != "CONFIRMED" || Str(d, "version") != current) return;
             string parent = Path.GetDirectoryName(target), name = Path.GetFileName(target);
             string prev = Path.Combine(parent, name + ".prev");
             if (Directory.Exists(prev)) { try { Directory.Delete(prev, true); Log("Usunięto potwierdzoną poprzednią wersję: " + prev); } catch (IOException) { } }
@@ -639,6 +680,7 @@ namespace ProjectFlow.Setup
                     pass.Add("/" + o.Mode.ToUpperInvariant());
                     if (o.Silent) pass.Add("/S");
                     if (o.PurgeData) pass.Add("/PURGE-DATA");
+                    if (o.WaitLauncher) pass.Add("/WAITLAUNCHER");
                     if (o.Data != null) pass.Add("/DATA=" + o.Data);
                     if (o.LogFile != null) pass.Add("/LOG=" + o.LogFile);
                     pass.Add("/RUN-FROM-TEMP=" + target);

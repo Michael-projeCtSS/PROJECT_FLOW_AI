@@ -97,6 +97,7 @@ class WebConfig:
     control_token: str | None = None  # Sprint 10: launcher control channel (runtime.json); None = no shutdown endpoint
     instance: str = ''              # fingerprint of the installation identity, answered by /healthz
     demo_accounts: dict = field(default_factory=dict)  # isolated demo only: {username: password} of THIS session (login page panel)
+    install_dir: Path | None = None  # 0.3.0: installed program directory (None = detect from the runtime; source runs have none)
 
     def __post_init__(self):
         if not self.mode:

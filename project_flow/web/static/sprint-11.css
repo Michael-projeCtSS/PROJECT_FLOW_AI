@@ -272,6 +272,14 @@ a.kpi:hover { transform: none; }
 .help-shot img { width: 100%; height: auto; border: 1px solid var(--border); border-radius: var(--r-md); }
 .help-shot figcaption { font-size: var(--fs-xs); color: var(--text-3); margin-top: 4px; }
 
+/* --- upgrade decision (administrator only) --- */
+.upgrade-card { border-left: 3px solid var(--warn); }
+.upgrade-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 12px; }
+.upgrade-actions form { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.upgrade-actions .check { white-space: normal; align-items: flex-start; font-size: var(--fs-xs); }
+.upgrade-actions .faint { font-size: var(--fs-xs); margin: 0; }
+@media (max-width: 960px) { .upgrade-actions { grid-template-columns: 1fr; } }
+
 /* --- impact --- */
 .impact-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .impact-origin { margin-top: 0; }
