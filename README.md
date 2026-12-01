@@ -2,6 +2,9 @@
 
 **Cel:** poczta + współdzielone Excele + automatyczny obieg informacji projektowej. Pakiet dla Claude Code (również Codex). To przetestowany rdzeń offline i specyfikacja dalszego rozwoju, nie wdrożony system firmowy.
 
+## Instalacja Windows — Beta 1 (bez Pythona i Gita)
+`ProjectFlowAI-Setup-x64.exe` (budowa: `python tools/build_windows.py` → `dist\`, [docs/PACKAGING.md](docs/PACKAGING.md)) instaluje aplikację z własnym środowiskiem uruchomieniowym, bez uprawnień administratora. Po instalacji skrót **ProjectFlow AI** otwiera launcher: start, gotowość, przeglądarka, zatrzymanie, demonstracja dla kierownictwa. Pakiet nie jest podpisany — przed uruchomieniem sprawdź SHA-256 z `RELEASE_MANIFEST.md`. Instrukcje: [docs/INSTALL.md](docs/INSTALL.md), [docs/UPGRADE.md](docs/UPGRADE.md), [docs/ADMIN_GUIDE.md](docs/ADMIN_GUIDE.md), [docs/USER_GUIDE.md](docs/USER_GUIDE.md). Poniżej: uruchomienie z kodu źródłowego (programiści).
+
 ## Start w Windows (PowerShell)
 Rozpakuj ZIP, otwórz terminal w katalogu `PROJECT_FLOW_AI` (tam gdzie CLAUDE.md). Oficjalna wersja projektu: **Python 3.12** (kod zgodny z 3.11+). Wymagane też Git; Claude Code zainstalowany i zalogowany osobno. Instalator Windows: python.org (ostatni binarny wydany dla 3.12 to 3.12.10; nowsze 3.12.x są tylko źródłowe).
 
@@ -84,13 +87,14 @@ Jeśli Git wymaga konfiguracji tożsamości, skonfiguruj ją lokalnie lub pomiń
 ## Praca na podstawowym Claude Pro
 Jedna sesja = jeden etap, nie wczytuj wszystkich dokumentów naraz. Po zaakceptowaniu zmian zrób commit. Po dużym etapie `/clear`, a stan zachowuj w STATUS.md; podczas pracy `/compact` z naciskiem na testy, decyzje i niezakończone zadanie. Użyj standardowego modelu/effort; droższe modele tylko do trudnych decyzji. Nie uruchamiaj wielu agentów równolegle na ograniczonym limicie. Nie kopiuj prawdziwych danych firmy do czatu bez zgody IT.
 
-## Co jest gotowe (v0.1.0-alpha.2)
+## Co jest gotowe (v0.2.0-beta.1)
 - Silnik XLSX tylko do odczytu, snapshoty z chronologią odczytów, diff, routing, przekazania, gotowość, raporty (P00–P03).
-- Aplikacja WWW z pulpitami ról i ACL na rekordach i polach, Control (konta, projekty, operator danych), Connect (wiele źródeł, kreator importu, karty urządzeń), zatwierdzenia, Automate, harmonogram, asystent (lokalny lub z dostawcą AI po zgodzie), Centrum korespondencji tylko do odczytu, Operations (LOCAL, kopie weryfikowane, odtwarzanie, blokada katalogu), Integration Center.
-- Scenariusze DEMO, DEMO-D, DEMO-E, DEMO-F i UAT; usunięte znaleziska audytu: [AUDIT_REMEDIATION.md](AUDIT_REMEDIATION.md).
+- Aplikacja WWW z pulpitami 7 ról i ACL na rekordach i polach, Control (konta, projekty, operator danych, rozdział obowiązków), Connect (wiele źródeł, tryb prosty i kreator importu, karty urządzeń), FAT/SAT, rejestr zmian, zadania dodatkowe, kreator projektu, Centrum informacji, zatwierdzenia, Automate, harmonogram, asystent (lokalny lub z dostawcą AI po zgodzie), Centrum korespondencji tylko do odczytu, Operations, Integration Center.
+- Sprint 10: instalator Windows i launcher, aktualizacja z kopią PRE_UPGRADE i wycofaniem, ustawienia organizacji, wersjonowane słowniki, polityki pilotażowe, Centrum diagnostyki z pakietem diagnostycznym, demonstracja dla kierownictwa ([SPRINT_10_REPORT.md](SPRINT_10_REPORT.md)).
+- Scenariusze DEMO, DEMO-D, DEMO-E, DEMO-F i UAT; usunięte znaleziska audytu: [AUDIT_REMEDIATION.md](AUDIT_REMEDIATION.md), [FINAL_HARDENING.md](FINAL_HARDENING.md).
 
 ## Czego jeszcze nie ma
-Wysyłki poczty (świadomie), zweryfikowanych integracji live (tenant Microsoft 365, SharePoint, skrzynka, SMB, płatne AI — po zgodzie IT) i pilotażu na danych firmowych. Otwarte decyzje PO/IT: [HANDOVER.md](HANDOVER.md).
+Wysyłki poczty (świadomie), zweryfikowanych integracji live (tenant Microsoft 365, SharePoint, skrzynka, SMB, płatne AI — po zgodzie IT, [docs/IT_INTEGRATIONS.md](docs/IT_INTEGRATIONS.md)), podpisu cyfrowego instalatora, trybu serwerowego COMPANY i pilotażu na danych firmowych ([PILOT_PLAN_V2.md](PILOT_PLAN_V2.md)). Otwarte decyzje PO/IT: [SPRINT_10_REPORT.md](SPRINT_10_REPORT.md), [HANDOVER.md](HANDOVER.md).
 
 ## Dokumentacja
 - `docs/PRODUCT.md` — cel, role, wymagania i KPI.
@@ -102,5 +106,5 @@ Wysyłki poczty (świadomie), zweryfikowanych integracji live (tenant Microsoft 
 - `docs/ACCEPTANCE.md` — testy i bramy wdrożenia.
 - `docs/SOURCES.md` — oficjalne źródła i decyzje.
 - `TASKS.md`, `STATUS.md` — kolejka i punkt wznowienia pracy.
-- `HANDOVER.md`, `RELEASE_NOTES.md`, `RELEASE_MANIFEST.md`, `AUDIT_REMEDIATION.md` — kandydat v0.1.0-alpha.2.
-- `docs/INSTALL.md`, `docs/IT_REQUIREMENTS.md`, `docs/LICENSES.md`, `docs/PILOT_PLAN.md`, `docs/PRE_DEPLOYMENT_CHECKLIST.md`, `docs/BACKUP_RESTORE_ROLLBACK.md`, `docs/ACL.md`, `docs/PERFORMANCE.md`.
+- `HANDOVER.md`, `RELEASE_NOTES.md`, `RELEASE_MANIFEST.md`, `SPRINT_10_REPORT.md` — kandydat v0.2.0-beta.1.
+- `docs/INSTALL.md`, `docs/UPGRADE.md`, `docs/MIGRATIONS.md`, `docs/PACKAGING.md`, `docs/DEPLOYMENT_ARCHITECTURE.md`, `docs/ADMIN_GUIDE.md`, `docs/USER_GUIDE.md`, `docs/MANAGEMENT_DEMO.md`, `docs/IT_INTEGRATIONS.md`, `docs/IT_REQUIREMENTS.md`, `docs/LICENSES.md`, `PILOT_PLAN_V2.md`, `docs/PRE_DEPLOYMENT_CHECKLIST.md`, `docs/BACKUP_RESTORE_ROLLBACK.md`, `docs/ACL.md`, `docs/PERFORMANCE.md`.

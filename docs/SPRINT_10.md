@@ -16,24 +16,24 @@ Stan wejściowy sprawdzony: przebieg `push` 46524900254 tego samego commita mia�
 
 ## Kolejność etapów i zależności
 
-| # | Etap | Zależy od | Wynik |
-|---|---|---|---|
-| 0 | baseline, naprawa niestabilnego testu przeglądarkowego | — | commit |
-| A | `docs/DEPLOYMENT_ARCHITECTURE.md` (DEMO / LOCAL / COMPANY, ograniczenia SQLite) | 0 | dokument |
-| C (część serwerowa) | kanał sterowania launchera: `/healthz`, `runtime.json`, zatrzymanie z tokenem, bezpieczny wybór portu, kod pierwszego uruchomienia przekazany przez launcher | A | kod + testy |
-| B, C | runtime + launcher + instalator + deinstalator, `tools/build_windows.py`, odtwarzalny build | C | `dist/ProjectFlowAI-Setup-x64.exe` |
-| E | aktualizacja: zgodność wersji, PRE_UPGRADE, zamiana katalogów, test gotowości, wycofanie | B | kod + testy instalacyjne |
-| D | pierwsze uruchomienie: tryb, organizacja, konto, działy, katalog danych (launcher), kopie, projekt albo DEMO; BOOTSTRAP/ENFORCED prostym językiem; drugi administrator z launchera | C | kod + testy |
-| H | polityki pilotażowe: dostęp awaryjny 8 h / maks. 24 h z przeglądem po fakcie, polityka pól współdzielonych, SLA | — | migracja kontroli v23 + testy |
-| G | słowniki organizacji (wersje, podgląd wpływu, konflikty, audyt, przywracanie) | — | kod + testy |
-| F | ustawienia organizacji | G, H | kod + testy |
-| J | Centrum diagnostyki + zanonimizowany pakiet diagnostyczny | C | kod + testy „brak sekretów” |
-| I | demonstracja dla kierownictwa (DEMO-F jako tryb, izolowany reset) | B, C | kod + `docs/MANAGEMENT_DEMO.md` + zrzuty |
-| K | dokumentacja integracji dla IT (M365/SharePoint, Graph Mail, foldery, AI) | — | dokument |
-| L | `PILOT_PLAN_V2.md` + formularze oceny | — | dokumenty |
-| M | testy instalacyjne na zbudowanym pakiecie (lokalnie + CI Windows) | B, E | testy + raport |
-| N | kandydat `release/v0.2.0-beta.1`, plan PR, dokumentacja wydania | wszystkie | gałąź + manifest |
-| O | końcowa regresja + `SPRINT_10_REPORT.md` | N | raport |
+| # | Etap | Zależy od | Wynik | Stan |
+|---|---|---|---|---|
+| 0 | baseline, naprawa niestabilnego testu przeglądarkowego | — | commit | zrobione — `68cea5e` |
+| A | `docs/DEPLOYMENT_ARCHITECTURE.md` (DEMO / LOCAL / COMPANY, ograniczenia SQLite) | 0 | dokument | zrobione — `188da06` |
+| C (część serwerowa) | kanał sterowania launchera: `/healthz`, `runtime.json`, zatrzymanie z tokenem, bezpieczny wybór portu, kod pierwszego uruchomienia przekazany przez launcher | A | kod + testy | zrobione — `515f964` |
+| B, C | runtime + launcher + instalator + deinstalator, `tools/build_windows.py`, odtwarzalny build | C | `dist/ProjectFlowAI-Setup-x64.exe` | zrobione — `7ccee42`; poprawki z testów pakietu w commicie „fix(packaging)” |
+| E | aktualizacja: zgodność wersji, PRE_UPGRADE, zamiana katalogów, test gotowości, wycofanie | B | kod + testy instalacyjne | zrobione — `515f964`, `7ccee42` |
+| D | pierwsze uruchomienie: tryb, organizacja, konto, działy, katalog danych (launcher), kopie, projekt albo DEMO; BOOTSTRAP/ENFORCED prostym językiem; drugi administrator z launchera | C | kod + testy | zrobione — launcher (`7ccee42`), strona i „Pierwsze kroki” (`405f610`) |
+| H | polityki pilotażowe: dostęp awaryjny 8 h / maks. 24 h z przeglądem po fakcie, polityka pól współdzielonych, SLA | — | migracja kontroli v23 + testy | zrobione — `2f46914` |
+| G | słowniki organizacji (wersje, podgląd wpływu, konflikty, audyt, przywracanie) | — | kod + testy | zrobione — `2f46914` |
+| F | ustawienia organizacji | G, H | kod + testy | zrobione — `2f46914` |
+| J | Centrum diagnostyki + zanonimizowany pakiet diagnostyczny | C | kod + testy „brak sekretów” | zrobione — `2f46914` |
+| I | demonstracja dla kierownictwa (DEMO-F jako tryb, izolowany reset) | B, C | kod + `docs/MANAGEMENT_DEMO.md` + zrzuty | zrobione — `f709bc3` |
+| K | dokumentacja integracji dla IT (M365/SharePoint, Graph Mail, foldery, AI) | — | dokument | zrobione — `30dffb3` |
+| L | `PILOT_PLAN_V2.md` + formularze oceny | — | dokumenty | zrobione — `30dffb3` |
+| M | testy instalacyjne na zbudowanym pakiecie (lokalnie + CI Windows) | B, E | testy + raport | zrobione — `tests/test_windows_installer.py`, krok CI Windows |
+| N | kandydat `release/v0.2.0-beta.1`, plan PR, dokumentacja wydania | wszystkie | gałąź + manifest | zrobione — ta gałąź, dokumentacja `76f3a94` |
+| O | końcowa regresja + `SPRINT_10_REPORT.md` | N | raport | zrobione — `SPRINT_10_REPORT.md` |
 
 ## Kryteria akceptacji
 

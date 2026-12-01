@@ -25,4 +25,6 @@ Alpha 2 final hardening (2026-11-30): A01–A06 na `fix/alpha2-final-hardening` 
 
 Sprint 09 (2026-11-30): Engineering Workspace & UX na `feature/sprint-09` (z `804fc08`) — audyt ergonomii, menu według kategorii pracy, pulpity 7 ról, FAT/SAT, rejestr zmian, materiały, źródła danych, zadania dodatkowe, Centrum informacji, wygasanie dostępu awaryjnego, kreator projektu, tryb prosty Excel Connect, asystent kontekstowy, DEMO-F, testy w przeglądarce, pomiar wydajności — `docs/SPRINT_09.md`, `SPRINT_09_REPORT.md`. Dalej: pilotaż shadow i decyzje PO z raportu.
 
+Sprint 10 (2026-12-01): Deployment, Configuration & Pilot Readiness na `feature/sprint-10` (z `b1f6f53`) — instalator Windows, launcher, pierwsze uruchomienie, aktualizacja z PRE_UPGRADE i wycofaniem, ustawienia organizacji, słowniki, polityki pilotażowe (dostęp awaryjny 8/24 h), Centrum diagnostyki, demonstracja dla kierownictwa, dokumentacja IT, PILOT_PLAN_V2, testy zbudowanego pakietu — `docs/SPRINT_10.md`, `SPRINT_10_REPORT.md`. Kandydat: `release/v0.2.0-beta.1`. Dalej: P10 (pilotaż shadow) po decyzjach PO i IT z raportu Sprintu 10.
+
 Po P10 dopiero rozważ automatyczne zewnętrzne potwierdzenia, integrację ERP i inne pliki. Nie rozszerzaj zakresu bez zgody. Każde zadanie można dzielić na mniejsze podzadania; nie pomijaj bram bezpieczeństwa.
