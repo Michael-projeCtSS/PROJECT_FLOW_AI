@@ -25,6 +25,7 @@ print = functools.partial(print, flush=True)  # visible immediately when stdout 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description='ProjectFlow AI — local web application (read-only, no sending)')
     p.add_argument('--demo', action='store_true', help='fresh synthetic workspace in runtime/demo (DEMO-C, DEMO-A)')
+    p.add_argument('--demo-management', action='store_true', help='Sprint 10: the management demo (DEMO-F) in an isolated --home')
     p.add_argument('--local', action='store_true', help='persistent LOCAL mode (home: --home, PROJECTFLOW_HOME or %%LOCALAPPDATA%%/ProjectFlowAI)')
     p.add_argument('--test-mode', action='store_true', help='persistent TEST mode in its own home (marked in the UI)')
     p.add_argument('--home', type=Path, default=None)
@@ -58,6 +59,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.local or args.test_mode:
         return run_local(args)
+    if args.demo_management:
+        return run_management_demo(args)
     if args.demo:
         ws = prepare_demo(Path('runtime/demo'), password=os.environ.get('PROJECTFLOW_DEMO_PASSWORD') or None,
                         include_demo_d=True)
@@ -76,6 +79,41 @@ def main(argv: list[str] | None = None) -> int:
     print(f'Otwórz w przeglądarce: http://{args.host}:{port}/')
     import uvicorn
     uvicorn.run(create_app(cfg), host=args.host, port=port, log_level='warning')
+    return 0
+
+
+def run_management_demo(args) -> int:
+    """Sprint 10 / ETAP I: DEMO-F as a presentation — synthetic data in its own directory (marker .pf-demo), the DEMO
+    banner, the business clock of the scenario, 127.0.0.1 only, launcher control channel; never a LOCAL directory."""
+    import secrets
+
+    from .. import demo_f, ops, runtime_control
+    from .admin import APP_VERSION
+    home = args.home or (ops.default_home().parent / 'ProjectFlowAI-Demo')
+    try:
+        if not demo_f.is_demo_home(home):
+            print('Przygotowanie demonstracji (dane syntetyczne DEMO-F)…')
+            demo_f.prepare_home(home)
+        lay, conf = ops.prepare(home, 'LOCAL')
+        port = runtime_control.choose_port('127.0.0.1', args.port or 8790)
+    except (demo_f.DemoError, ops.OpsError, runtime_control.ControlError) as exc:
+        print(f'Uruchomienie wstrzymane: {exc}', file=sys.stderr)
+        return 2
+    token = secrets.token_urlsafe(24)
+    accounts = {u: demo_f.USER_PASSWORD for u in demo_f.USERS}
+    cfg = WebConfig(data_db=lay.data_db, auth_db=lay.auth_db, root=lay.root, clock=lambda: demo_f.NOW, demo=True, mode='DEMO', home=lay.home,
+                    control_token=token, instance=runtime_control.fingerprint(conf.get('instance_id', '')), demo_accounts=accounts)
+    import uvicorn
+    app = create_app(cfg)
+    server = uvicorn.Server(uvicorn.Config(app, host='127.0.0.1', port=port, log_level='warning'))
+    app.state.request_shutdown = lambda: setattr(server, 'should_exit', True)
+    runtime_control.write_runtime(lay.home, port=port, host='127.0.0.1', version=APP_VERSION, mode='DEMO', instance_id=conf.get('instance_id', ''),
+                                  token=token)
+    print(f'Demonstracja: http://127.0.0.1:{port}/ (dane syntetyczne, konta na stronie logowania)')
+    try:
+        server.run()
+    finally:
+        runtime_control.clear_runtime(lay.home, token)
     return 0
 
 

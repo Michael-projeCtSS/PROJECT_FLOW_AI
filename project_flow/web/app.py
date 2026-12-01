@@ -90,6 +90,7 @@ class WebConfig:
     setup_token: str | None = None  # first-run wizard code printed in the console while no administrator exists
     control_token: str | None = None  # Sprint 10: launcher control channel (runtime.json); None = no shutdown endpoint
     instance: str = ''              # fingerprint of the installation identity, answered by /healthz
+    demo_accounts: dict = field(default_factory=dict)  # management demo: synthetic accounts shown on the login page
 
     def __post_init__(self):
         if not self.mode:
@@ -230,7 +231,7 @@ def create_app(cfg: WebConfig) -> FastAPI:
 
     def login_form(request: Request, error: str = '', status: int = 200) -> HTMLResponse:
         token = secrets.token_urlsafe(32)
-        response = render(request, 'login.html', {'login_csrf': token, 'error': error}, status)
+        response = render(request, 'login.html', {'login_csrf': token, 'error': error, 'demo_accounts': cfg.demo_accounts}, status)
         response.set_cookie(LOGIN_COOKIE, token, httponly=True, samesite='strict', secure=cfg.secure_cookies, path='/login')
         return response
 

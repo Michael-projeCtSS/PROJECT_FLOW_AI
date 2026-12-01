@@ -27,7 +27,8 @@
         <div class="field"><label for="password">Hasło</label><input class="input" id="password" name="password" type="password" autocomplete="current-password" required></div>
         <button class="btn btn-primary" type="submit">Zaloguj się</button>
       </form>
-      {% if demo %}<p class="u-mt18 faint">Tryb demonstracyjny: konta i jednorazowe hasła wypisał skrypt startowy.</p>{% endif %}
+      {% if demo and demo_accounts %}<div class="u-mt18 faint"><strong>Demonstracja — dane syntetyczne (pompownia P1).</strong> Konta: {% for u in demo_accounts %}<code>{{ u }}</code>{% if not loop.last %}, {% endif %}{% endfor %}; hasło: <code>{{ demo_accounts.values()|first }}</code>. Zacznij od <code>f-kierownik</code>.</div>
+      {% elif demo %}<p class="u-mt18 faint">Tryb demonstracyjny: konta i jednorazowe hasła wypisał skrypt startowy.</p>{% endif %}
     </div>
   </section>
 </div>
