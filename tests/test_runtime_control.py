@@ -3,6 +3,7 @@ choice (a busy port is never taken over), runtime.json lifecycle, first-run code
 backup when another program version opens the data, downgrade refusal and rollback to the PRE_UPGRADE backup."""
 import json
 import socket
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -126,6 +127,17 @@ def test_control_endpoints_work_before_the_first_administrator(tmp_path):
     assert client.get('/healthz').json()['status'] == 'ok'
     app.state.request_shutdown = lambda: None
     assert client.post('/__ops/shutdown', headers={'x-pf-control': 'T0ken-for-tests-123456', 'content-length': '0'}).status_code == 202
+
+
+def test_launcher_started_server_writes_its_console_to_its_own_log(tmp_path):
+    # Sprint 10: the launcher may exit while the application keeps running, so the server must not depend on its pipes.
+    import subprocess
+    import sys
+    log = tmp_path / 'logs' / 'server-console.log'
+    p = subprocess.run([sys.executable, '-m', 'project_flow.web', '--host', '0.0.0.0', '--stdio-log', str(log)],  # refused before start
+                       capture_output=True, timeout=120, cwd=Path(__file__).resolve().parent.parent)
+    assert p.returncode == 2 and p.stdout == b'' and p.stderr == b''
+    assert 'Odmowa: aplikacja nasłuchuje domyślnie tylko na 127.0.0.1' in log.read_text(encoding='utf-8')
 
 
 def test_first_steps_after_the_first_run_explain_bootstrap_and_enforced(tmp_path):

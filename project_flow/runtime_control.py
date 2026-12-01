@@ -85,3 +85,23 @@ def read_runtime(home: Path) -> dict | None:
         return json.loads(runtime_path(home).read_text(encoding='utf-8'))
     except (OSError, ValueError):
         return None
+
+
+STDIO_LOG_LIMIT = 5 * 1024 * 1024
+
+
+def redirect_stdio(path: Path) -> None:
+    """A server started by the launcher writes its console output to its own log file (`--stdio-log`): it never depends
+    on the launcher's pipes, because the launcher may exit while the application keeps running. One rotation at 5 MB."""
+    import sys
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        if path.stat().st_size > STDIO_LOG_LIMIT:
+            os.replace(path, path.with_name(path.name + '.1'))
+    except OSError:
+        pass  # missing, or held by another reader: append to it
+    log = open(path, 'a', encoding='utf-8', buffering=1)  # noqa: SIM115 - kept for the process lifetime
+    for fd in (1, 2):
+        os.dup2(log.fileno(), fd)  # also C-level writes (uvicorn, interpreter errors at exit)
+    sys.stdout = sys.stderr = log

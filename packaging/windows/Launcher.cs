@@ -4,10 +4,12 @@
 // C# 5 syntax (builds with the .NET Framework compiler shipped with Windows and with Roslyn).
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Net;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -48,11 +50,115 @@ namespace ProjectFlow
         }
     }
 
+    // The long-running application server is started with CreateProcess and an EXPLICIT list of inheritable handles: its
+    // standard input is NUL and its output goes straight to logs\server-console.log. Found in the installer test: with
+    // System.Diagnostics.Process (bInheritHandles=TRUE, every inheritable handle of the launcher) the server kept the pipes
+    // of a script that started the launcher with captured output, so the script waited for the application instead of the
+    // launcher; clearing the inherit flag of the launcher's standard handles did not prevent it. With the handle list
+    // nothing but these two handles reaches the server, and no launcher pipe exists that could break when it exits.
+    public sealed class ServerProcess : IDisposable
+    {
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct STARTUPINFO
+        {
+            public int cb; public string lpReserved, lpDesktop, lpTitle;
+            public int dwX, dwY, dwXSize, dwYSize, dwXCountChars, dwYCountChars, dwFillAttribute, dwFlags;
+            public short wShowWindow, cbReserved2; public IntPtr lpReserved2, hStdInput, hStdOutput, hStdError;
+        }
+        [StructLayout(LayoutKind.Sequential)] private struct STARTUPINFOEX { public STARTUPINFO StartupInfo; public IntPtr lpAttributeList; }
+        [StructLayout(LayoutKind.Sequential)] private struct PROCESS_INFORMATION { public IntPtr hProcess, hThread; public int dwProcessId, dwThreadId; }
+        [StructLayout(LayoutKind.Sequential)] private struct SECURITY_ATTRIBUTES { public int nLength; public IntPtr lpSecurityDescriptor; public int bInheritHandle; }
+
+        [DllImport("kernel32.dll", SetLastError = true)] private static extern bool InitializeProcThreadAttributeList(IntPtr list, int count, int flags, ref IntPtr size);
+        [DllImport("kernel32.dll", SetLastError = true)] private static extern bool UpdateProcThreadAttribute(IntPtr list, int flags, IntPtr attribute, IntPtr value, IntPtr size, IntPtr previous, IntPtr returnSize);
+        [DllImport("kernel32.dll")] private static extern void DeleteProcThreadAttributeList(IntPtr list);
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        private static extern bool CreateProcessW(string application, StringBuilder commandLine, IntPtr processAttributes, IntPtr threadAttributes, bool inheritHandles,
+                                                  int flags, IntPtr environment, string currentDirectory, ref STARTUPINFOEX startup, out PROCESS_INFORMATION info);
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        private static extern IntPtr CreateFileW(string name, int access, int share, ref SECURITY_ATTRIBUTES security, int disposition, int flags, IntPtr template);
+        [DllImport("kernel32.dll", SetLastError = true)] private static extern bool CloseHandle(IntPtr handle);
+        [DllImport("kernel32.dll", SetLastError = true)] private static extern int WaitForSingleObject(IntPtr handle, int milliseconds);
+        [DllImport("kernel32.dll", SetLastError = true)] private static extern bool GetExitCodeProcess(IntPtr handle, out int code);
+
+        private const int GenericRead = unchecked((int)0x80000000), FileAppendData = 0x0004, Synchronize = 0x00100000, ShareAll = 7;
+        private const int OpenExisting = 3, OpenAlways = 4, AttributeNormal = 0x80, UseStdHandles = 0x100;
+        private const int CreateNoWindow = 0x08000000, ExtendedStartupInfo = 0x00080000, UnicodeEnvironment = 0x00000400;
+        private static readonly IntPtr HandleListAttribute = (IntPtr)0x20002, Invalid = new IntPtr(-1);
+
+        private IntPtr process;
+        public int Id { get; private set; }
+        private ServerProcess(IntPtr process, int id) { this.process = process; Id = id; }
+
+        public static ServerProcess Start(string exe, IEnumerable<string> args, string workingDirectory, IDictionary<string, string> env, string logFile)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(logFile));
+            SECURITY_ATTRIBUTES inheritable = new SECURITY_ATTRIBUTES();
+            inheritable.nLength = Marshal.SizeOf(typeof(SECURITY_ATTRIBUTES)); inheritable.bInheritHandle = 1;
+            IntPtr input = IntPtr.Zero, output = IntPtr.Zero, list = IntPtr.Zero, handles = IntPtr.Zero, environment = IntPtr.Zero;
+            bool listReady = false;
+            try
+            {
+                input = CreateFileW("NUL", GenericRead, ShareAll, ref inheritable, OpenExisting, 0, IntPtr.Zero);
+                if (input == Invalid) throw new Win32Exception(Marshal.GetLastWin32Error(), "NUL");
+                output = CreateFileW(logFile, FileAppendData | Synchronize, ShareAll, ref inheritable, OpenAlways, AttributeNormal, IntPtr.Zero);
+                if (output == Invalid) throw new Win32Exception(Marshal.GetLastWin32Error(), logFile);
+                IntPtr size = IntPtr.Zero;
+                InitializeProcThreadAttributeList(IntPtr.Zero, 1, 0, ref size);  // asks for the size (fails by design)
+                list = Marshal.AllocHGlobal(size);
+                if (!InitializeProcThreadAttributeList(list, 1, 0, ref size)) throw new Win32Exception(Marshal.GetLastWin32Error());
+                listReady = true;
+                handles = Marshal.AllocHGlobal(IntPtr.Size * 2);
+                Marshal.WriteIntPtr(handles, 0, input); Marshal.WriteIntPtr(handles, IntPtr.Size, output);
+                if (!UpdateProcThreadAttribute(list, 0, HandleListAttribute, handles, (IntPtr)(IntPtr.Size * 2), IntPtr.Zero, IntPtr.Zero))
+                    throw new Win32Exception(Marshal.GetLastWin32Error());
+                STARTUPINFOEX startup = new STARTUPINFOEX();
+                startup.StartupInfo.cb = Marshal.SizeOf(typeof(STARTUPINFOEX));
+                startup.StartupInfo.dwFlags = UseStdHandles;
+                startup.StartupInfo.hStdInput = input; startup.StartupInfo.hStdOutput = output; startup.StartupInfo.hStdError = output;
+                startup.lpAttributeList = list;
+                environment = Marshal.StringToHGlobalUni(EnvironmentBlock(env));
+                StringBuilder command = new StringBuilder(Instance.Quote(exe));
+                foreach (string a in args) command.Append(' ').Append(Instance.Quote(a));
+                PROCESS_INFORMATION info;
+                if (!CreateProcessW(exe, command, IntPtr.Zero, IntPtr.Zero, true, CreateNoWindow | ExtendedStartupInfo | UnicodeEnvironment, environment,
+                                    workingDirectory, ref startup, out info))
+                    throw new Win32Exception(Marshal.GetLastWin32Error());
+                CloseHandle(info.hThread);
+                return new ServerProcess(info.hProcess, info.dwProcessId);
+            }
+            finally
+            {   // the server has its own copies now: the launcher keeps nothing open
+                if (listReady) DeleteProcThreadAttributeList(list);
+                if (list != IntPtr.Zero) Marshal.FreeHGlobal(list);
+                if (handles != IntPtr.Zero) Marshal.FreeHGlobal(handles);
+                if (environment != IntPtr.Zero) Marshal.FreeHGlobal(environment);
+                if (input != IntPtr.Zero && input != Invalid) CloseHandle(input);
+                if (output != IntPtr.Zero && output != Invalid) CloseHandle(output);
+            }
+        }
+
+        // the launcher's environment plus the given variables, as a sorted Unicode block ("k=v\0...\0\0")
+        private static string EnvironmentBlock(IDictionary<string, string> extra)
+        {
+            SortedDictionary<string, string> all = new SortedDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (System.Collections.DictionaryEntry e in Environment.GetEnvironmentVariables()) all[(string)e.Key] = (string)e.Value;
+            if (extra != null) foreach (KeyValuePair<string, string> kv in extra) all[kv.Key] = kv.Value;
+            StringBuilder sb = new StringBuilder();
+            foreach (KeyValuePair<string, string> kv in all) sb.Append(kv.Key).Append('=').Append(kv.Value).Append('\0');
+            return sb.Append('\0').ToString();
+        }
+
+        public bool HasExited { get { return process == IntPtr.Zero || WaitForSingleObject(process, 0) == 0; } }
+        public int ExitCode { get { int code; return process != IntPtr.Zero && GetExitCodeProcess(process, out code) ? code : -1; } }
+        public void Dispose() { if (process != IntPtr.Zero) { CloseHandle(process); process = IntPtr.Zero; } }
+    }
+
     public class Instance
     {
         public string DataDir;
         public bool Demo;
-        public Process Child;
+        public ServerProcess Child;
         public string LastError = "";
         private readonly object logLock = new object();
 
@@ -149,27 +255,52 @@ namespace ProjectFlow
             return sb.ToString();
         }
 
-        public Process RunPython(IEnumerable<string> args, IDictionary<string, string> env, bool keepRunning)
+        public Process RunPython(IEnumerable<string> args, IDictionary<string, string> env)
         {
             ProcessStartInfo psi = new ProcessStartInfo(Paths.Python);
-            List<string> all = new List<string>();
-            all.Add("-I");
-            all.AddRange(args);
-            psi.Arguments = string.Join(" ", all.ConvertAll(Quote).ToArray());
+            psi.Arguments = string.Join(" ", PythonArgs(args).ConvertAll(Quote).ToArray());
             psi.UseShellExecute = false; psi.CreateNoWindow = true;
-            psi.RedirectStandardOutput = true; psi.RedirectStandardError = true;
+            // Short commands (demo reset, second administrator) that the launcher waits for: output relayed to the log.
+            psi.RedirectStandardInput = true; psi.RedirectStandardOutput = true; psi.RedirectStandardError = true;
             psi.StandardOutputEncoding = Encoding.UTF8; psi.StandardErrorEncoding = Encoding.UTF8;
             psi.WorkingDirectory = Paths.InstallDir;
-            psi.EnvironmentVariables["PYTHONIOENCODING"] = "utf-8";
-            psi.EnvironmentVariables["PYTHONUTF8"] = "1";
             if (env != null) foreach (KeyValuePair<string, string> kv in env) psi.EnvironmentVariables[kv.Key] = kv.Value;
             Process p = new Process();
             p.StartInfo = psi;
             p.OutputDataReceived += delegate(object s, DataReceivedEventArgs e) { Log(e.Data); };
             p.ErrorDataReceived += delegate(object s, DataReceivedEventArgs e) { Log(e.Data); };
             p.Start();
+            p.StandardInput.Close();  // nothing is ever typed in: end of input
             p.BeginOutputReadLine(); p.BeginErrorReadLine();
             return p;
+        }
+
+        // -I: isolated from any other Python installation and from PYTHON* variables; -X utf8: UTF-8 console output
+        // (PYTHONUTF8/PYTHONIOENCODING would be ignored under -I)
+        private static List<string> PythonArgs(IEnumerable<string> args)
+        {
+            List<string> all = new List<string>(new[] { "-I", "-X", "utf8" });
+            all.AddRange(args);
+            return all;
+        }
+
+        public string ConsoleLog { get { return Path.Combine(DataDir, "logs", "server-console.log"); } }
+
+        private string LastConsoleLine()
+        {
+            try
+            {
+                if (!File.Exists(ConsoleLog)) return null;
+                string last = null;
+                using (FileStream fs = new FileStream(ConsoleLog, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                using (StreamReader r = new StreamReader(fs, Encoding.UTF8))
+                {
+                    string line;
+                    while ((line = r.ReadLine()) != null) if (line.Trim().Length > 0) last = line.Trim();
+                }
+                return last;
+            }
+            catch (IOException) { return null; }
         }
 
         public string Start(string setupCode, int timeoutSeconds)
@@ -182,13 +313,18 @@ namespace ProjectFlow
             List<string> args = new List<string>(new[] { "-m", "project_flow.web" });
             args.Add(Demo ? "--demo-management" : "--local");
             args.Add("--home"); args.Add(DataDir);
-            Child = RunPython(args, env, true);
+            args.Add("--stdio-log"); args.Add(ConsoleLog);
+            if (Child != null) Child.Dispose();
+            try { Child = ServerProcess.Start(Paths.Python, PythonArgs(args), Paths.InstallDir, env, ConsoleLog); }
+            catch (Exception ex) { LastError = "Nie można uruchomić aplikacji: " + ex.Message; return null; }
             DateTime end = DateTime.UtcNow.AddSeconds(timeoutSeconds);
             while (DateTime.UtcNow < end)
             {
                 if (Child.HasExited)
                 {
-                    LastError = "Proces aplikacji zakończył się (kod " + Child.ExitCode + "). Szczegóły: " + Path.Combine(DataDir, "logs");
+                    string reason = LastConsoleLine();
+                    LastError = "Proces aplikacji zakończył się (kod " + Child.ExitCode + ")." + (reason != null ? " " + reason : "") +
+                                " Szczegóły: " + ConsoleLog;
                     return null;
                 }
                 url = ReadyUrl();
@@ -413,7 +549,7 @@ namespace ProjectFlow
             if (MessageBox.Show("Usunąć dane demonstracyjne i przygotować je od nowa?\nDane lokalne (" + local.DataDir + ") nie zostaną zmienione.",
                 "Reset demonstracji", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
             if (demoInstance.ReadyUrl() != null) demoInstance.Stop(60);
-            Process p = demoInstance.RunPython(new[] { "-m", "project_flow.demo_f", "--reset-home", Paths.DemoData }, null, false);
+            Process p = demoInstance.RunPython(new[] { "-m", "project_flow.demo_f", "--reset-home", Paths.DemoData }, null);
             p.WaitForExit(120000);
             MessageBox.Show(p.ExitCode == 0 ? "Demonstracja przygotowana od nowa." : "Reset odrzucony (katalog nie jest katalogiem demonstracji) — szczegóły w dzienniku.",
                 "Reset demonstracji", MessageBoxButtons.OK, p.ExitCode == 0 ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
@@ -427,7 +563,7 @@ namespace ProjectFlow
                 Dictionary<string, string> env = new Dictionary<string, string>();
                 env["PROJECTFLOW_NEW_PASSWORD"] = dlg.Password;
                 Process p = local.RunPython(new[] { "-m", "project_flow.web", "--home", local.DataDir, "--add-user", dlg.Username, "--admin",
-                                                    "--display-name", dlg.DisplayName }, env, false);
+                                                    "--display-name", dlg.DisplayName }, env);
                 p.WaitForExit(60000);
                 MessageBox.Show(p.ExitCode == 0
                     ? "Utworzono administratora " + dlg.Username + " (konsola systemu — niezależny od administratorów aplikacji). Rozdział obowiązków przejdzie w tryb ENFORCED."
@@ -497,6 +633,23 @@ namespace ProjectFlow
 
     public static class Program
     {
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
+        private static extern IntPtr GetStdHandle(int which);
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool SetHandleInformation(IntPtr handle, int mask, int flags);
+
+        // Standard handles received from a caller (a script capturing output) are not inheritable by the short commands the
+        // launcher runs. (Not sufficient for the long-running server on its own — see ServerProcess.)
+        private static void DetachStandardHandles()
+        {
+            const int HandleFlagInherit = 1;
+            foreach (int which in new[] { -10, -11, -12 })
+            {
+                IntPtr h = GetStdHandle(which);
+                if (h != IntPtr.Zero && h != new IntPtr(-1)) SetHandleInformation(h, HandleFlagInherit, 0);
+            }
+        }
+
         // Headless modes (used by installer tests and IT scripts): --start / --stop / --status --data DIR --result FILE
         private static int Headless(string[] args)
         {
@@ -522,6 +675,7 @@ namespace ProjectFlow
         [STAThread]
         public static int Main(string[] args)
         {
+            DetachStandardHandles();
             if (args.Length > 0 && (args[0] == "--start" || args[0] == "--stop" || args[0] == "--status")) return Headless(args);
             bool created;
             using (Mutex single = new Mutex(true, "Local\\ProjectFlowAI.Launcher", out created))

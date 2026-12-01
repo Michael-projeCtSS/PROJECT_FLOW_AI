@@ -32,7 +32,7 @@ namespace ProjectFlow.Setup
 
     public class Options
     {
-        public bool Silent, Desktop = true, StartMenu = true, PurgeData;
+        public bool Silent, Desktop = true, StartMenu = true, PurgeData, FromTemp;
         public string Target, Data, LogFile, Mode = "install";
 
         public static Options Parse(string[] args)
@@ -58,7 +58,7 @@ namespace ProjectFlow.Setup
                 else if (u.StartsWith("/D=")) o.Target = a.Substring(3).Trim('"');
                 else if (u.StartsWith("/DATA=")) o.Data = a.Substring(6).Trim('"');
                 else if (u.StartsWith("/LOG=")) o.LogFile = a.Substring(5).Trim('"');
-                else if (u.StartsWith("/RUN-FROM-TEMP=")) o.Target = a.Substring(15).Trim('"');
+                else if (u.StartsWith("/RUN-FROM-TEMP=")) { o.Target = a.Substring(15).Trim('"'); o.FromTemp = true; }
             }
             return o;
         }
@@ -359,11 +359,12 @@ namespace ProjectFlow.Setup
                 if (File.Exists(lnk)) File.Delete(lnk);
             string menu = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), AppName);
             if (Directory.Exists(menu)) Directory.Delete(menu, true);
-            Registry.CurrentUser.DeleteSubKeyTree(RegKey, false);
             string parent = Path.GetDirectoryName(target), name = Path.GetFileName(target);
             foreach (string suffix in new[] { ".prev", ".failed" })
                 if (Directory.Exists(Path.Combine(parent, name + suffix))) Directory.Delete(Path.Combine(parent, name + suffix), true);
+            MoveAsideRunningImage(target);
             Directory.Delete(target, true);
+            Registry.CurrentUser.DeleteSubKeyTree(RegKey, false);  // only after the files are gone: a failed removal can be repeated
             Log("Usunięto program z " + target + ".");
             if (o.PurgeData)
             {
@@ -395,9 +396,11 @@ namespace ProjectFlow.Setup
             }
             string failed = Path.Combine(parent, name + ".failed");
             if (Directory.Exists(failed)) Directory.Delete(failed, true);
-            Directory.Move(target, failed);
+            string aside = MoveAsideRunningImage(target);
+            try { Directory.Move(target, failed); }
+            catch (Exception) { RestoreImage(aside, target); throw; }
             try { Directory.Move(prev, target); }
-            catch (Exception) { Directory.Move(failed, target); throw; }
+            catch (Exception) { Directory.Move(failed, target); RestoreImage(aside, target); throw; }
             if (HasData(data))
             {
                 int code = RunPython(target, data, "rollback-upgrade");  // the PREVIOUS program restores its own PRE_UPGRADE backup
@@ -406,6 +409,41 @@ namespace ProjectFlow.Setup
             Register(target, InstalledVersion(target) ?? "?");
             Log("Przywrócono wersję " + InstalledVersion(target) + ". Wycofana wersja " + failedVersion + ": " + failed);
             return target;
+        }
+
+        // The maintenance tool started from the program directory waits for its temporary copy (to report the exit code),
+        // so its image is still running: it cannot be deleted and pins the directory, but a running image can be renamed.
+        // It is moved out of the way (to %TEMP%, or next to the program directory when %TEMP% is on another volume).
+        public static string MoveAsideRunningImage(string dir)
+        {
+            string running = Path.Combine(dir, "Maintenance.exe");
+            if (!File.Exists(running)) return null;
+            try { File.Delete(running); return null; } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            string id = Guid.NewGuid().ToString("N").Substring(0, 8);
+            string aside = Path.Combine(Path.GetTempPath(), "ProjectFlowAI-Maintenance-old-" + id + ".exe");
+            try { File.Move(running, aside); }
+            catch (IOException)
+            {
+                aside = Path.Combine(Path.GetDirectoryName(dir), "~pf-maintenance-" + id + ".tmp");
+                File.Move(running, aside);
+            }
+            return aside;
+        }
+
+        public static void RestoreImage(string aside, string dir)
+        {
+            if (aside == null) return;
+            try { File.Move(aside, Path.Combine(dir, "Maintenance.exe")); }
+            catch (Exception ex) { Log("Uwaga: nie przywrócono Maintenance.exe (" + ex.Message + ") — kopia w " + aside); }
+        }
+
+        public static void SweepAsideImages(string target)
+        {
+            List<string> old = new List<string>(Directory.GetFiles(Path.GetTempPath(), "ProjectFlowAI-Maintenance-*.exe"));
+            string parent = Path.GetDirectoryName(target);
+            if (Directory.Exists(parent)) old.AddRange(Directory.GetFiles(parent, "~pf-maintenance-*.tmp"));
+            foreach (string f in old)
+                try { File.Delete(f); } catch (IOException) { } catch (UnauthorizedAccessException) { }  // still running: next time
         }
 
         public static void Cleanup(string target, string data)
@@ -485,12 +523,23 @@ namespace ProjectFlow.Setup
         public static int Main(string[] args)
         {
             Options o = Options.Parse(args);
+#if !SETUP
+            try
+            {   // paths become absolute first: the working directory then leaves the program directory (never pinned by us)
+                if (o.Target != null) o.Target = Path.GetFullPath(o.Target);
+                if (o.Data != null) o.Data = Path.GetFullPath(o.Data);
+                if (o.LogFile != null) o.LogFile = Path.GetFullPath(o.LogFile);
+            }
+            catch (Exception) { }  // invalid paths are reported by the operation itself
+            Environment.CurrentDirectory = Path.GetTempPath();
+#endif
             StreamWriter file = null;
 #if SETUP
             bool writesLog = true;
 #else
             // the maintenance tool relaunches itself from %TEMP%: only that copy writes the log (one writer per file)
-            bool writesLog = o.Mode == "cleanup" || Application.ExecutablePath.StartsWith(Path.GetTempPath(), StringComparison.OrdinalIgnoreCase);
+            // (decided by the relaunch argument, not by the path: a program directory may itself lie under %TEMP%)
+            bool writesLog = o.Mode == "cleanup" || o.FromTemp;
 #endif
             if (o.LogFile != null && writesLog) { file = new StreamWriter(o.LogFile, true, new UTF8Encoding(false)); file.AutoFlush = true; }
             if (o.Silent || file != null) Core.Log = delegate(string s) { if (file != null) file.WriteLine(s); };
@@ -508,11 +557,17 @@ namespace ProjectFlow.Setup
 #else
                 string self = Application.ExecutablePath, target = o.Target ?? Path.GetDirectoryName(self);
                 if (o.Mode == "cleanup") { Core.Cleanup(target, Path.GetFullPath(Core.DefaultData(o)).TrimEnd('\\')); return 0; }
-                if (!self.StartsWith(Path.GetTempPath(), StringComparison.OrdinalIgnoreCase))
+                if (!o.FromTemp)
                 {   // the program directory is moved or removed: continue from a temporary copy
+                    Core.SweepAsideImages(target);  // copies of earlier runs
                     string copy = Path.Combine(Path.GetTempPath(), "ProjectFlowAI-Maintenance-" + Guid.NewGuid().ToString("N").Substring(0, 8) + ".exe");
                     File.Copy(self, copy);
-                    List<string> pass = new List<string>(args);
+                    List<string> pass = new List<string>();  // the same request with absolute paths
+                    pass.Add("/" + o.Mode.ToUpperInvariant());
+                    if (o.Silent) pass.Add("/S");
+                    if (o.PurgeData) pass.Add("/PURGE-DATA");
+                    if (o.Data != null) pass.Add("/DATA=" + o.Data);
+                    if (o.LogFile != null) pass.Add("/LOG=" + o.LogFile);
                     pass.Add("/RUN-FROM-TEMP=" + target);
                     StringBuilder cmd = new StringBuilder();
                     foreach (string a in pass) cmd.Append(" \"").Append(a.TrimEnd('\\')).Append('"');

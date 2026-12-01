@@ -39,11 +39,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument('--display-name', default='')
     p.add_argument('--project-role', action='append', default=[], metavar='PROJECT:ROLE')
     p.add_argument('--admin', action='store_true')
+    p.add_argument('--stdio-log', type=Path, default=None, help='Sprint 10: write console output to this file (used by the launcher)')
     return p
 
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.stdio_log:
+        from .. import runtime_control
+        runtime_control.redirect_stdio(args.stdio_log)
     if args.host not in LOCAL_HOSTS and not args.allow_remote:
         print('Odmowa: aplikacja nasłuchuje domyślnie tylko na 127.0.0.1 (użyj --allow-remote świadomie).', file=sys.stderr)
         return 2
@@ -153,7 +157,10 @@ def run_local(args) -> int:
                     instance=runtime_control.fingerprint(conf.get('instance_id', '')))
     print(f'Tryb {mode} — dane trwałe w {lay.home} (kopie: {lay.backups}, dziennik: {lay.logs})')
     if token:
-        print(f'Pierwsze uruchomienie: otwórz stronę i podaj kod {token} (ważny do utworzenia administratora).')
+        if os.environ.get('PROJECTFLOW_SETUP_TOKEN'):  # the launcher shows its own code: not repeated in the log file
+            print('Pierwsze uruchomienie: otwórz stronę i podaj kod pokazany przez launcher (ważny do utworzenia administratora).')
+        else:
+            print(f'Pierwsze uruchomienie: otwórz stronę i podaj kod {token} (ważny do utworzenia administratora).')
     print(f"Otwórz w przeglądarce: http://{conf['host']}:{port}/")
     import uvicorn
     app = create_app(cfg)
