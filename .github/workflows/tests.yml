@@ -21,7 +21,8 @@ jobs:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     # GitHub Windows runners are ~8x slower on this SQLite-heavy suite (57% after 13 min); Linux finishes in ~4 min
-    timeout-minutes: ${{ matrix.os == 'windows-latest' && 60 || 15 }}
+    # Sprint 10: + two installer builds and the built-package installation test on Windows (~10 min)
+    timeout-minutes: ${{ matrix.os == 'windows-latest' && 75 || 15 }}
     defaults:
       run:
         shell: bash
@@ -45,6 +46,29 @@ jobs:
       - name: Offline demo on Windows (no network, no send)
         if: runner.os == 'Windows'
         run: python -m project_flow --root fixtures --mail fixtures/mail/status_en.json --as-of 2026-11-28
+      - if: runner.os == 'Windows'
+        name: Sprint 10 build the Windows installer and an upgrade test package (unsigned, not a release)
+        env:
+          PYTHONIOENCODING: utf-8
+        run: |
+          python tools/build_windows.py
+          python tools/build_windows.py --out dist-next --work build/windows-next --version 9.9.9-upgrade-test
+          cat dist/SHA256SUMS.txt
+      - if: runner.os == 'Windows'
+        name: Sprint 10 install, start, upgrade, roll back and uninstall the BUILT package (not the source tree)
+        env:
+          PF_INSTALLER_TESTS: '1'
+        run: PF_INSTALLER_NEXT="$(cygpath -w dist-next/ProjectFlowAI-Setup-x64.exe)" python -m pytest -v -p no:cacheprovider -rs tests/test_windows_installer.py
+      - if: runner.os == 'Windows' && always()
+        name: Sprint 10 build evidence (manifest and checksum only, no installer)
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-build-manifest
+          path: |
+            dist/build-manifest.json
+            dist/SHA256SUMS.txt
+          retention-days: 14
+          if-no-files-found: ignore
       - name: Offline demo (no network, no send)
         if: runner.os == 'Linux'
         run: python -m project_flow --root fixtures --mail fixtures/mail/status_en.json --as-of 2026-11-28
