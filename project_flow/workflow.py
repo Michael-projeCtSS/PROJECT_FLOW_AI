@@ -313,7 +313,7 @@ def _departments(selector: str, ev: Event, look: State) -> set[str]:
             found = {e.get('from_department', '')}
         elif kind == 'Dependency':
             found = {task_dept(e.get('task_id', ''))}
-        elif kind == 'Readiness':
+        elif kind in ('Readiness', 'TaskPlan'):  # Sprint 11: plan dates belong to the task's department
             found = {task_dept(key)}
         else:
             found = set()

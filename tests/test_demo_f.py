@@ -5,10 +5,10 @@ from project_flow import demo_f
 
 def test_demo_f_engineering_scenario(tmp_path):
     steps = {s['step']: s for s in demo_f.run(tmp_path)}
-    assert len(steps) == 11
+    assert len(steps) == 15  # Sprint 11: + Gantt, delay impact, statistics, engineer's Pulpit
     assert steps[1]['utworzono'] is True and len(steps[1]['role']) == 7
     assert all(set(levels.values()) <= {'pewne', 'prawdopodobne', 'z zatwierdzonego mapowania'} for levels in steps[2]['propozycje'].values())
-    assert len(steps[2]['propozycje']) == 6 and steps[2]['źródła_aktualne'] >= 7
+    assert len(steps[2]['propozycje']) == 7 and steps[2]['źródła_aktualne'] >= 8  # + the Excel schedule (plan dates)
     assert any('E-102' in line and 'A → B' in line for line in steps[3]['asystent'])
     assert steps[4]['zmiany'] == ['AI-2011', 'AI-2012']
     assert steps[5] == {**steps[5], 'zakupy_dostawy_zagrożone': True, 'gotowość_montażu': 'AT_RISK', 'montaż_dostępność_materiałów': True}
@@ -19,6 +19,11 @@ def test_demo_f_engineering_scenario(tmp_path):
     assert any('zadanie w aplikacji' in x for x in steps[9]['automatyk_dzisiaj'])
     assert steps[10]['sprawa'].startswith('AC-') and steps[10]['tylko_fakty_publiczne'] and steps[10]['przycisk_wysyłki'] is False
     assert 'Zadania dodatkowe (aplikacja)' in steps[11]['sekcje_raportu'] and steps[11]['podsumowanie'][0].startswith('Podsumowanie tygodnia')
+    assert steps[12]['paski'] == 7 and steps[12]['zależności'] == 6 and steps[12]['zagrożone'] == ['P1-AS-01']
+    assert steps[12]['ścieżka_krytyczna'] == ['P1-EL-01', 'P1-AU-01', 'P1-CO-01']  # CPM only because every task has plan dates
+    assert steps[13]['bezpośrednio'] and steps[13]['dalsze_etapy'] and steps[13]['porównanie_dat'] == ['ETA 2026-12-14 jest 4 dni po terminie zadania P1-AS-01']
+    assert steps[14]['wskaźniki']['Aktywne projekty'] == 1 and steps[14]['zaległe_w_czasie'] is False  # one business day of data: no fake trend
+    assert len(steps[15]['sekcje']) == 3 and steps[15]['zadanie_dodatkowe']
 
 
 def test_demo_f_report_is_reproducible(tmp_path):

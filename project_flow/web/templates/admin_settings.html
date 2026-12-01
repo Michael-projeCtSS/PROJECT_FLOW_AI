@@ -36,7 +36,7 @@
     <form method="post" action="/admin/settings/logo" enctype="multipart/form-data"><input type="hidden" name="csrf" value="{{ csrf }}">
       <label>Plik PNG (do 256 KB, do 1024×1024 px)<input class="input" type="file" name="file" accept="image/png" required></label>
       <div class="actions"><button class="btn" type="submit">Wgraj logo</button></div></form>
-    <p class="ws-note">Logo pojawia się obok identyfikacji ProjectFlow AI. Format SVG nie jest przyjmowany (bezpieczeństwo).</p></div></section>
+    <p class="ws-note">Logo pojawia się obok identyfikacji ProjectFlow. Format SVG nie jest przyjmowany (bezpieczeństwo).</p></div></section>
 <section class="card"><div class="card-head"><h2>{{ icon('user') }}Role i stanowiska</h2></div>
   <div class="card-body"><p class="ws-note"><strong>Rola systemowa</strong> (ADMIN / USER) decyduje o administracji aplikacją i nie daje dostępu do treści projektów. <strong>Rola projektowa</strong> (nadawana per projekt, z rozdziałem obowiązków) decyduje o widoczności danych projektu.</p>
     <dl class="ws-kv">{% for d in departments %}<dt>{{ d.name }}</dt><dd>{{ d.role|label }}{% if not d.active %} (nieaktywny){% endif %}</dd>{% endfor %}</dl>

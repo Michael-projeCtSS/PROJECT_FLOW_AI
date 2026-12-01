@@ -20,6 +20,10 @@ OPEN_STATES = ('OPEN', 'IN_PROGRESS')
 COLUMNS = ('id', 'project_id', 'task_key', 'title', 'description', 'department', 'assignee', 'due_date', 'priority', 'status',
            'related', 'created_by', 'created_at', 'updated_at', 'version')
 EDITABLE = ('title', 'description', 'assignee', 'due_date', 'priority', 'status')
+# Sprint 11: a task not tied to any project ("zadanie bez projektu") uses the reserved project code '' — project codes have
+# at least two characters (control.PROJECT_CODE), so it cannot collide with a project. Visible and editable only by its
+# author and the person responsible; assignable to oneself or to a person who shares a project with the author.
+PERSONAL = ''
 
 
 class TaskError(ValueError):
@@ -49,6 +53,10 @@ def _tx(conn: sqlite3.Connection):
 
 
 def _context(conn_ctl, user: dict, project_id: str) -> tuple[dict, str, acl.Scope]:
+    if project_id == PERSONAL:
+        if conn_ctl.execute('SELECT 1 FROM users WHERE id = ? AND active = 1', (user.get('id'),)).fetchone() is None:
+            raise NotFound(project_id)
+        return {'project_id': PERSONAL, 'workflow': {}}, '', acl.Scope(PERSONAL, None, frozenset())
     entry = next((e for e in control.registry(conn_ctl) if e['project_id'] == project_id), None)
     row = conn_ctl.execute('SELECT p.role FROM user_projects p JOIN users u ON u.id = p.user_id WHERE p.user_id = ? AND p.project_id = ? '
                            'AND u.active = 1', (user.get('id'), project_id)).fetchone()
@@ -61,6 +69,26 @@ def members(conn_ctl, project_id: str) -> list[dict]:
     rows = conn_ctl.execute('SELECT u.username, u.display_name, p.role FROM user_projects p JOIN users u ON u.id = p.user_id '
                             'WHERE p.project_id = ? AND u.active = 1 ORDER BY u.display_name', (project_id,)).fetchall()
     return [{'username': r[0], 'display_name': r[1], 'role': r[2]} for r in rows]
+
+
+def colleagues(conn_ctl, username: str) -> list[dict]:
+    """People `username` may assign a task to (the user themself first): in every project of the user, the same rule
+    as for project tasks — the coordinator any member, a department member the people of their own departments.
+    No wider list of names is revealed than the project assignment rule already shows."""
+    me = conn_ctl.execute('SELECT id, display_name FROM users WHERE username = ? AND active = 1', (username,)).fetchone()
+    if me is None:
+        return []
+    found = {username: {'username': username, 'display_name': me[1], 'role': ''}}
+    entries = {e['project_id']: e for e in control.registry(conn_ctl)}
+    for pid, role in conn_ctl.execute('SELECT project_id, role FROM user_projects WHERE user_id = ?', (me[0],)).fetchall():
+        entry = entries.get(pid)
+        if entry is None:
+            continue
+        scope = acl.scope_for(entry, role)
+        for m in members(conn_ctl, pid):
+            if scope.is_pm or department_of(entry, m['role']) in scope.departments:
+                found.setdefault(m['username'], {'username': m['username'], 'display_name': m['display_name'], 'role': ''})
+    return sorted(found.values(), key=lambda m: (m['username'] != username, m['display_name']))
 
 
 def department_of(entry: dict, role: str) -> str:
@@ -81,6 +109,10 @@ def _can_edit(task: dict, me: str, scope: acl.Scope) -> bool:
 
 
 def _assignee(conn_ctl, entry: dict, scope: acl.Scope, me: str, username: str) -> tuple[str, str]:
+    if entry['project_id'] == PERSONAL:
+        if username not in {m['username'] for m in colleagues(conn_ctl, me)}:
+            raise TaskError('Zadanie bez projektu możesz przypisać sobie lub osobie, której przydzielasz zadania w swoim projekcie.')
+        return username, ''
     member = next((m for m in members(conn_ctl, entry['project_id']) if m['username'] == username), None)
     if member is None:
         raise TaskError('Osoba odpowiedzialna musi mieć rolę w projekcie.')
@@ -102,6 +134,8 @@ def _due(value: str) -> str | None:
 def _related(conn_data, entry: dict, scope: acl.Scope, value: str, now: datetime) -> str:
     if not value:
         return ''
+    if entry['project_id'] == PERSONAL:
+        raise TaskError('Zadanie bez projektu nie odwołuje się do rekordów projektu.')
     if len(value) > 60:
         raise TaskError('Odwołanie do rekordu jest za długie.')
     ps = connect.project_state(conn_data, entry, store.utc_stamp(now))
@@ -239,3 +273,16 @@ def for_scope(conn_data, project_id: str, scope: acl.Scope | None, username: str
     if scope is None or scope.is_pm:
         return rows
     return [t for t in rows if t['department'] in scope.departments or (username and username in (t['assignee'], t['created_by']))]
+
+
+def assigned_everywhere(conn_data, user: dict, projects: list[str], include_closed: bool = False) -> list[dict]:
+    """Sprint 11 / "Moje zadania": tasks assigned to or created by the user in the projects they still belong to, and their
+    tasks without a project. The caller passes the user's CURRENT projects (control database), so a revoked role hides them."""
+    states = STATUSES if include_closed else OPEN_STATES
+    allowed = [*projects, PERSONAL]
+    me = user['username']
+    rows = conn_data.execute(f'SELECT {", ".join(COLUMNS)} FROM local_tasks WHERE (assignee = ? OR created_by = ?) '
+                             f'AND status IN ({",".join("?" * len(states))}) AND project_id IN ({",".join("?" * len(allowed))})',
+                             (me, me, *states, *allowed)).fetchall()
+    order = {'HIGH': 0, 'NORMAL': 1, 'LOW': 2}
+    return sorted((_row(r) for r in rows), key=lambda t: (t['status'] not in OPEN_STATES, t['due_date'] or '9999', order[t['priority']], t['id']))

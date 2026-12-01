@@ -3,7 +3,7 @@
 {% block body %}
 <div class="auth">
   <section class="auth-brand">
-    <div class="brand"><img src="/static/brand-mark.svg" alt="" width="34" height="34"><span class="brand-text"><strong>ProjectFlow <span class="brand-ai">AI</span></strong><small>Engineering. Connected.</small></span></div>
+    <div class="brand"><img src="/static/brand-mark.svg" alt="" width="34" height="34"><span class="brand-text"><strong>ProjectFlow</strong><small>Engineering. Connected.</small></span></div>
     <div><h1>Pierwsze uruchomienie</h1>
       <p>Tryb {{ mode }} — dane pozostają na tym komputerze ({{ home }}). Utwórz konto pierwszego administratora; kreator zamyka się na stałe po jego utworzeniu.</p>
       <p><strong>Na początku jesteś jedynym administratorem (BOOTSTRAP)</strong>: możesz sam nadawać uprawnienia, bo inaczej nie dałoby się skonfigurować instalacji. Każda taka zmiana jest zapisana w historii. Przed pilotażem dodaj drugiego administratora z launchera — od tej chwili zmiany dostępu zatwierdza druga osoba (ENFORCED).</p>
@@ -13,7 +13,7 @@
   <section class="auth-form">
     <div class="card auth-card">
       <h2 class="u-fs20">Pierwszy administrator</h2>
-      <p class="u-mt6 muted">Kod pierwszego uruchomienia pokazuje launcher ProjectFlow AI (przy uruchomieniu z kodu źródłowego — okno konsoli).</p>
+      <p class="u-mt6 muted">Kod pierwszego uruchomienia pokazuje launcher ProjectFlow (przy uruchomieniu z kodu źródłowego — okno konsoli).</p>
       {% if error %}<div class="u-mt16 banner danger" role="alert">{{ icon('alert') }}<div><strong>{{ error }}</strong></div></div>{% endif %}
       <form method="post" action="/setup" autocomplete="off">
         <div class="field"><label for="s-token">Kod pierwszego uruchomienia</label><input class="input" id="s-token" name="token" required autocomplete="one-time-code"></div>

@@ -3,7 +3,7 @@
 {% block content %}
 {% set v = view %}
 <header class="ws-head"><div><h1>Centrum diagnostyki</h1>
-  <p class="faint">ProjectFlow AI {{ v.version }} · tryb {{ v.mode }} · Python {{ v.python }} · SQLite {{ v.sqlite }}</p></div>
+  <p class="faint">ProjectFlow {{ v.version }} · tryb {{ v.mode }} · Python {{ v.python }} · SQLite {{ v.sqlite }}</p></div>
   <div class="actions"><a class="btn btn-primary" href="/admin/diagnostics/package">{{ icon('download', 'i-sm') }}Pakiet diagnostyczny…</a></div></header>
 <nav class="ws-summary" aria-label="Stan">
   <span class="ws-counter {{ 'ok' if v.schema.data == v.expected.data and v.schema.control == v.expected.control else 'danger' }}"><strong>v{{ v.schema.data }}/v{{ v.schema.control }}</strong><span>schemat danych / kontroli</span></span>

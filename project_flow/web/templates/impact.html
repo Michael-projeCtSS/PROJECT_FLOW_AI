@@ -1,0 +1,45 @@
+{% extends 'base.html' %}{% from '_ui.html' import icon, empty, source_banner, help_tip, badge %}
+{% block title %}Analiza wpływu {{ access.project_id }}{% endblock %}
+{% block content %}
+{% set p = '/p/' ~ access.project_id %}
+<header class="page-title">
+  <div><h1>Analiza wpływu {{ help_tip('impact') }}</h1><p class="faint">Kogo może dotknąć opóźnienie lub brak — z zależności projektu. Harmonogram bazowy nie jest zmieniany.</p></div>
+  {% if result and result.found %}<a class="btn" href="{{ p }}/flow?view=impact&focus={{ (kind ~ ':' ~ key)|urlencode }}">{{ icon('flow', 'i-sm') }}Pokaż na mapie</a>{% endif %}
+</header>
+{{ source_banner(source) }}
+<form class="filters u-mb16" method="get" action="{{ p }}/impact">
+  <label>Problem <select class="input" name="focus" data-autosubmit><option value="">wybierz…</option>{% for c in problems %}<option value="{{ c.kind }}:{{ c.key }}" {% if c.key == key and c.kind == kind %}selected{% endif %}>{{ c.label }} — {{ c.why }}</option>{% endfor %}</select></label>
+  <noscript><button class="btn" type="submit">Analizuj</button></noscript>
+</form>
+{% if result is none %}
+<div class="card">{{ empty('Wybierz problem', 'Lista zawiera bieżące problemy w Twoim zakresie: zadania po terminie lub zablokowane, zagrożone dostawy, przekazania po terminie.' if problems else 'W Twoim zakresie nie ma teraz zadań po terminie, blokad ani zagrożonych dostaw.', 'alert') }}</div>
+{% elif not result.found %}
+<div class="card">{{ empty('Nie znaleziono rekordu', 'Rekord nie istnieje albo jest poza Twoim zakresem uprawnień.', 'alert') }}</div>
+{% else %}
+{% set o = result.origin %}
+<div class="impact-grid">
+  <section class="card"><div class="card-head"><h2>Źródło problemu</h2><span class="badge neutral plain">fakt ze źródła</span></div>
+    <div class="card-body"><p class="impact-origin"><a href="{{ o.href }}"><strong>{{ o.kind }} {{ o.key }}</strong></a> · {{ o.title }}</p>
+      <dl class="ws-kv">{% for k, v in o.facts %}<dt>{{ k }}</dt><dd>{{ v|label }}</dd>{% endfor %}<dt>Źródło</dt><dd>{{ o.source }}</dd></dl>
+      {% if result.comparisons %}<h3 class="q-group">Porównanie dat ze źródeł</h3><ul class="plain-list">{% for c in result.comparisons %}<li>{{ c }}</li>{% endfor %}</ul>{% endif %}
+    </div></section>
+  <section class="card"><div class="card-head"><h2>Podsumowanie</h2><span class="badge info plain">wniosek systemu</span></div>
+    <div class="card-body">
+      {% if result.count %}<p><strong>{{ result.count }}</strong> {{ 'zadanie może zostać dotknięte' if result.count == 1 else 'zadań może zostać dotkniętych' }} (bezpośrednio: {{ result.levels[0]|length }}).</p>
+      <p>Etapy: {% for s in result.stages %}<span class="badge neutral plain">{{ s }}</span>{% if not loop.last %} → {% endif %}{% endfor %}</p>
+      <p class="faint">Osoby odpowiedzialne: {% for o2, d in result.people %}{{ o2 }} ({{ d }}){% if not loop.last %}, {% endif %}{% endfor %}</p>
+      {% else %}<p>Żadne zadanie w Twoim zakresie nie zależy od tego rekordu.</p>{% endif %}
+      <p class="faint">System nie prognozuje liczby dni opóźnienia — podaje tylko różnice dat zapisanych w źródłach.</p>
+      {% if result.truncated %}<p class="faint">Lista ograniczona do 500 zadań.</p>{% endif %}
+    </div></section>
+</div>
+{% for lvl in result.levels %}
+<section class="card u-mt16"><div class="card-head"><h2>{{ 'Bezpośrednio zależne' if loop.first else 'Dalsze etapy — poziom ' ~ loop.index }}</h2><span class="faint">{{ lvl|length }}</span></div>
+  <div class="table-wrap"><table class="table"><thead><tr><th>Zadanie</th><th>Dział</th><th>Osoba</th><th>Termin</th><th>Status</th><th>Przyczyna ostrzeżenia (wniosek systemu)</th></tr></thead>
+    <tbody>{% for e in lvl %}<tr><td><div class="cell-title"><a href="{{ e.href }}"><strong>{{ e.title }}</strong></a><span>{{ e.task_id }}</span></div></td><td>{{ e.department }}</td><td>{{ e.owner or '—' }}</td>
+      <td>{{ e.due_date or 'brak' }}{% if e.planned_start %} <span class="faint">(start planu {{ e.planned_start }})</span>{% endif %}</td><td>{{ badge(e.status) }} {{ badge(e.readiness, 'readiness') }}</td><td class="faint">{{ e.reason }}</td></tr>{% endfor %}</tbody></table></div>
+</section>
+{% endfor %}
+{% endif %}
+{% endblock %}
+{% block scripts %}<script src="/static/sprint-11.js" defer></script>{% endblock %}

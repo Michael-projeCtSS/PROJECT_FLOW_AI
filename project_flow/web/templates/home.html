@@ -1,0 +1,63 @@
+{% extends 'base.html' %}{% from '_ui.html' import icon, empty, work_item, quick_task, help_tip %}
+{% block title %}Pulpit{% endblock %}
+{% block content %}
+{% set c = model.counts %}
+<header class="page-title">
+  <div><h1>Pulpit</h1><p class="faint">{{ today_text }} · {{ user.display_name }} · {{ pairs|length }} {{ 'projekt' if pairs|length == 1 else 'projekty' if pairs|length < 5 else 'projektów' }}</p></div>
+  <a class="btn btn-quiet" href="/help/start-work">{{ icon('help', 'i-sm') }}Jak korzystać z pulpitu</a>
+</header>
+<section class="intro" id="intro" data-intro hidden aria-labelledby="intro-title">
+  <div class="intro-head"><h2 id="intro-title">Pierwsze kroki — 4 rzeczy, które warto wiedzieć</h2><button class="btn btn-sm" type="button" data-intro-skip>Pomiń</button></div>
+  <ol class="intro-steps">
+    <li><strong>Pulpit</strong> odpowiada na trzy pytania: co masz zrobić, co Cię blokuje, co się zmieniło.</li>
+    <li><strong>Projekty</strong> mają zakładki: Przegląd, Harmonogram, Zadania, Dokumentacja i dalsze.</li>
+    <li><strong>Kliknij pozycję</strong>, aby przejść do rekordu; „Wpływ” pokazuje, kogo dotknie opóźnienie.</li>
+    <li><strong>Pomoc</strong> jest w menu po lewej; ikona <span class="help-inline">?</span> wyjaśnia trudniejsze pojęcia.</li>
+  </ol>
+</section>
+{% for s in sources if s.status != 'AVAILABLE' %}<div class="banner {{ 'warn' if s.status == 'STALE' else 'danger' }}" role="alert">{{ icon('alert') }}<div><strong>{{ s.project }}: {{ 'dane nieaktualne' if s.status == 'STALE' else 'źródło danych niedostępne' if s.status == 'UNAVAILABLE' else 'źródło nie zostało wczytane' }}</strong><p>Pozycje tego projektu mogą być niepełne. Ostatnia poprawna walidacja: {{ s.last_valid_as_of or 'brak' }}.</p></div></div>{% endfor %}
+<nav class="counters" aria-label="Podsumowanie dnia">
+  <a class="counter {{ 'danger' if c.overdue else 'quiet' }}" href="#todo"><strong>{{ c.overdue }}</strong><span>po terminie</span></a>
+  <a class="counter {{ 'warn' if c.today else 'quiet' }}" href="#todo"><strong>{{ c.today }}</strong><span>na dziś</span></a>
+  <a class="counter {{ 'info' if c.week else 'quiet' }}" href="#todo"><strong>{{ c.week }}</strong><span>w ciągu 7 dni</span></a>
+  <a class="counter {{ 'danger' if c.blockers else 'quiet' }}" href="#blockers"><strong>{{ c.blockers }}</strong><span>blokady</span></a>
+  <a class="counter {{ 'warn' if c.handoffs else 'quiet' }}" href="#todo"><strong>{{ c.handoffs }}</strong><span>przekazania do potwierdzenia</span></a>
+  <a class="counter {{ 'info' if c.changes else 'quiet' }}" href="#changes"><strong>{{ c.changes }}</strong><span>zmiany</span></a>
+</nav>
+{{ quick_task(csrf, quick_projects, quick_people, user.username, next, error, created) }}
+<div class="three-q">
+  <section class="card q" id="todo" aria-labelledby="q1">
+    <div class="card-head"><h2 id="q1">Co mam zrobić?</h2><span class="faint">{{ model.todo_total }}</span></div>
+    {% set groups = [('overdue', 'Po terminie'), ('today', 'Na dziś'), ('week', 'Najbliższe 7 dni'), ('handoffs', 'Przekazania do potwierdzenia'), ('decisions', 'Decyzje'), ('extra', 'Zadania dodatkowe')] %}
+    {% for key, label in groups if model.todo[key] %}
+    <h3 class="q-group">{{ label }} <span class="faint">{{ model.todo[key]|length }}</span></h3>
+    <ul class="wlist">{% for it in model.todo[key][:8] %}{{ work_item(it, pairs|length > 1 or key == 'extra') }}{% endfor %}</ul>
+    {% if model.todo[key]|length > 8 %}<a class="q-more" href="/tasks">+ {{ model.todo[key]|length - 8 }} w „Moich zadaniach” →</a>{% endif %}
+    {% endfor %}
+    {% if not model.todo_total %}{{ empty('Nic pilnego', 'Brak zadań po terminie, na dziś i w ciągu tygodnia, przekazań i decyzji.') }}{% endif %}
+  </section>
+  <section class="card q" id="blockers" aria-labelledby="q2">
+    <div class="card-head"><h2 id="q2">Co mnie blokuje? {{ help_tip('blocked') }}</h2><span class="faint">{{ c.blockers }}</span></div>
+    {% if model.blockers %}<ul class="wlist">{% for it in model.blockers[:10] %}{{ work_item(it, pairs|length > 1) }}{% endfor %}</ul>
+    {% if model.blockers|length > 10 %}<a class="q-more" href="/tasks">+ {{ model.blockers|length - 10 }} w „Moich zadaniach” →</a>{% endif %}
+    {% else %}{{ empty('Twoje zadania nie czekają na innych', 'Żadne zadanie Twojego działu nie jest zablokowane ani zagrożone.') }}{% endif %}
+    {% if model.is_pm %}
+    <h3 class="q-group">Zagrożenia w kierowanych projektach <span class="faint">{{ model.risks|length }}</span></h3>
+    {% if model.risks %}<ul class="wlist">{% for it in model.risks[:10] %}{{ work_item(it) }}{% endfor %}</ul><a class="q-more" href="/stats">Statystyki →</a>
+    {% else %}<p class="faint q-pad">Brak zadań po terminie, blokad i zagrożonych dostaw.</p>{% endif %}
+    {% endif %}
+  </section>
+  <section class="card q" id="changes" aria-labelledby="q3">
+    <div class="card-head"><h2 id="q3">Co się zmieniło?</h2><span class="faint">{{ c.changes }}</span></div>
+    {% for ch in model.changes %}
+    <div class="q-proj"><h3 class="q-group">{{ ch.project }} <span class="faint">{{ 'od ostatniego przeglądu' if ch.reviewed else 'ostatnie zmiany' }}</span></h3>
+      <ol class="timeline compact">{% for e in ch.events %}<li><div class="title">{{ e.event_type|label }}</div><div class="faint">{{ e.entity_kind|label }} {{ e.entity_key }}{% set ct = change_text(e.event_type, e.old, e.new) %}{% if ct %} · {{ ct }}{% endif %}</div><div class="when">{{ e.at_local }}</div></li>{% endfor %}</ol>
+      <div class="q-actions">{% if ch.more %}<a href="{{ ch.href }}">+ {{ ch.more }} więcej</a>{% endif %}
+        <form method="post" action="/p/{{ ch.project }}/seen"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="next" value="/home"><button class="btn btn-sm" type="submit">Oznacz jako przejrzane</button></form></div>
+    </div>
+    {% else %}{{ empty('Nic nowego', 'Od ostatniego przeglądu nie wykryto zmian w Twoich projektach.') }}{% endfor %}
+  </section>
+</div>
+{% if not pairs %}<div class="card">{{ empty('Nie masz przydzielonych projektów', 'Administrator przydziela role w projektach. Zadania bez projektu możesz dodawać już teraz.', 'folder') }}</div>{% endif %}
+{% endblock %}
+{% block scripts %}<script src="/static/sprint-11.js" defer></script>{% endblock %}

@@ -5,7 +5,7 @@
 <header class="ws-head"><div><h1>Rejestr zmian <span class="ws-sub">· {{ access.project_id }}</span></h1>
   <p class="faint">Kolumny „Zmiana”, „Status”, „Urządzenia”, „Zadania” to fakty ze źródła. „Wpływ” to wniosek systemu z harmonogramu i testów w Twoim zakresie.</p></div>
   <div class="actions">{% if new_events %}<form method="post" action="{{ p }}/seen"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="next" value="{{ p }}/changes"><button class="btn" type="submit">Oznacz jako przejrzane</button></form>{% endif %}
-    <a class="btn" href="{{ p }}/assistant?q=Co%20zmieni%C5%82o%20si%C4%99%20od%20wczoraj%3F">{{ icon('spark', 'i-sm') }}Co się zmieniło?</a></div></header>
+    <a class="btn" href="{{ p }}/assistant?q=Co%20zmieni%C5%82o%20si%C4%99%20od%20wczoraj%3F">{{ icon('message', 'i-sm') }}Co się zmieniło?</a></div></header>
 {{ source_banner(source) }}
 {% if seen_event is not none %}<p class="ws-note">{{ new_events|length }} nowych zdarzeń od ostatniego przeglądu{% if new_events %} — zmiany oznaczone tłem{% endif %}.</p>{% endif %}
 <section class="card">

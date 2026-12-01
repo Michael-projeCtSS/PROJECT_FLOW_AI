@@ -395,12 +395,21 @@ def reports_label(priority: str) -> str:
     return {'HIGH': 'priorytet wysoki', 'NORMAL': 'priorytet normalny', 'LOW': 'priorytet niski'}.get(priority, priority)
 
 
-def search(conn: sqlite3.Connection, root: Path, user: dict, query: str, now: datetime) -> list[dict]:
+def search(conn: sqlite3.Connection, root: Path, user: dict, query: str, now: datetime, conn_ctl: sqlite3.Connection | None = None) -> list[dict]:
+    """Sprint 11: one search for projects, tasks, devices and documents — each project on the user's ACL projection."""
     q = query.strip().casefold()
     if len(q) < 2:
         return []
     results = []
-    for pid in user['projects']:
+    names = {}
+    if conn_ctl is not None:
+        from .. import control
+        names = {p['project_id']: p['name'] for p in control.projects(conn_ctl)}
+    for pid in sorted(user['projects']):
+        if q in pid.casefold() or q in (names.get(pid) or '').casefold():
+            results.append({'project_id': pid, 'kind': 'Projekt', 'id': pid, 'title': names.get(pid) or pid, 'meta': t_role(user['projects'][pid]),
+                            'href': f'/p/{pid}/dashboard'})
+    for pid in sorted(user['projects']):
         try:
             access = access_for(user, pid, root)
         except Forbidden:
@@ -408,6 +417,11 @@ def search(conn: sqlite3.Connection, root: Path, user: dict, query: str, now: da
         _, state = snapshot(conn, access, now)
         if state is None:
             continue
+        view = acl.filter_state(state, acl.scope_for(access.entry, access.role))
+        for tag, e in sorted(of(view, 'Equipment').items()):
+            if q in tag.casefold() or q in (e.get('name') or e.get('description') or '').casefold():
+                results.append({'project_id': pid, 'kind': 'Urządzenie', 'id': tag, 'title': e.get('name') or e.get('description') or '',
+                                'meta': e.get('cabinet', ''), 'href': f'/p/{pid}/cards#card-{tag}'})
         for tid in sorted(visible_tasks(state, access)):
             t = state[('Task', tid)]
             if q in tid.casefold() or q in t.get('title', '').casefold():
@@ -418,4 +432,9 @@ def search(conn: sqlite3.Connection, root: Path, user: dict, query: str, now: da
             if q in did.casefold() or q in d.get('title', '').casefold():
                 results.append({'project_id': pid, 'kind': 'Dokument', 'id': did, 'title': d.get('title', ''),
                                 'meta': f"rev. {d.get('revision', '')}", 'href': f'/p/{pid}/documents#doc-{did}'})
-    return results[:50]
+    return results[:60]
+
+
+def t_role(role: str) -> str:
+    from .i18n import t
+    return t(role)

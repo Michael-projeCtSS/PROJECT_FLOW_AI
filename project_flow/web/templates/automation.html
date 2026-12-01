@@ -3,7 +3,7 @@
 {% block content %}
 {% call page_head('Reguły automatyzacji', (('Administracja', '/admin'), ('Reguły automatyzacji', '')), 'Reguły są danymi, nie kodem: zdarzenie, warunki, zakres, odbiorcy logiczni, priorytet, planowana akcja i eskalacja. Każda zmiana tworzy nową wersję.') %}
   <a class="btn" href="/admin/automation/simulate">{{ icon('chart', 'i-sm') }}Symulator</a>
-  <a class="btn btn-primary" href="/admin/automation/new">{{ icon('spark', 'i-sm') }}Nowa reguła</a>
+  <a class="btn btn-primary" href="/admin/automation/new">{{ icon('plus', 'i-sm') }}Nowa reguła</a>
 {% endcall %}
 {% if message %}<div class="banner info" role="status">{{ icon('check') }}<div><strong>{{ message }}</strong></div></div>{% endif %}
 <div class="banner {{ 'danger' if settings.kill_switch else 'info' }}" role="status">{{ icon('shield') }}<div><strong>{{ 'Automatyzacja zatrzymana (kill switch włączony)' if settings.kill_switch else 'Automatyzacja aktywna dla zatwierdzonych reguł' }}</strong><p>Reguła działa w projekcie tylko po decyzji kierownika projektu (sprawa „Aktywacja reguły”), dopóki zgoda jest ważna, reguła nie jest zablokowana, a kill switch wyłączony. Dozwolone wyłącznie operacje wewnętrzne: powiadomienie (PLANNED), sprawa do decyzji, propozycja przypomnienia, oznaczenie w raporcie. Brak wysyłki, poleceń systemowych, adresów URL i operacji PLC; eskalacje czasowe czekają na harmonogram (P09).</p></div></div>
@@ -22,6 +22,6 @@
       <td>{{ actions[r.definition.action] }}</td><td>{{ r.versions }}</td>
       <td>{% if r.rule_key in blocked %}<span class="badge danger">zablokowana</span> {% endif %}{% if r.status == 'RETIRED' %}<span class="badge neutral">wycofana</span>{% elif r.approved %}<span class="badge ok">v{{ r.approved }}</span>{% else %}<span class="badge info">szkic</span>{% endif %}</td>
       <td class="u-right"><a class="btn" href="/admin/automation/{{ r.rule_key }}">Edytuj</a></td></tr>{% endfor %}</tbody></table></div>
-  {% else %}{{ empty('Brak reguł', 'Utwórz pierwszą regułę i sprawdź ją w symulatorze na zdarzeniach projektu.', 'spark') }}{% endif %}
+  {% else %}{{ empty('Brak reguł', 'Utwórz pierwszą regułę i sprawdź ją w symulatorze na zdarzeniach projektu.', 'message') }}{% endif %}
 </div>
 {% endblock %}

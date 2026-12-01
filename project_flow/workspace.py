@@ -19,7 +19,7 @@ from datetime import date
 from urllib.parse import quote
 
 from . import acl, reports
-from .web.i18n import t as label
+from .web.i18n import change_text, t as label
 
 PM = 'PROJECT_MANAGER'
 OPEN_HANDOFF = ('PENDING', 'READY', 'REJECTED')
@@ -388,7 +388,7 @@ def panel_mail(ws):
 def panel_since(ws):
     evs = new_events(ws)
     title = 'Nowe od ostatniego przeglądu' if ws.seen_event is not None else 'Ostatnie zmiany'
-    items = [item('info', label(ev['event_type']), f"{ev['entity_key']}" + (f" · {label(ev['old']) or '—'} → {label(ev['new']) or '—'}" if ev['old'] or ev['new'] else '')
+    items = [item('info', label(ev['event_type']), f"{ev['entity_key']}" + (f" · {change_text(ev['event_type'], ev['old'], ev['new'])}" if ev['old'] or ev['new'] else '')
                   + f" · {ev['at_local']}", ws.href('history'), 'historia zdarzeń') for ev in evs[:6]]
     panel = _p('since', title, 'clock', items, 'Nic nowego od ostatniego przeglądu.', ws.href('history'), 'Historia zmian')
     panel['mark_seen'] = bool(evs)

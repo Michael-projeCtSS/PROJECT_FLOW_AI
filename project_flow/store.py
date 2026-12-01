@@ -397,8 +397,27 @@ CREATE TRIGGER local_task_events_no_update BEFORE UPDATE ON local_task_events BE
 CREATE TRIGGER local_task_events_no_delete BEFORE DELETE ON local_task_events BEGIN SELECT RAISE(ABORT, 'APPEND_ONLY'); END;
 CREATE TRIGGER local_tasks_no_delete BEFORE DELETE ON local_tasks BEGIN SELECT RAISE(ABORT, 'APPEND_ONLY'); END;
 """
+# v13 (Sprint 11): plan dates of tasks from an existing Excel schedule (Connect source type "Schedule" -> kind TaskPlan).
+# The kind list of the append-only entity history is extended; existing rows are copied unchanged (as in v5).
+SCHEMA_V13 = """
+CREATE TABLE entities_v13 (
+  snapshot_id INTEGER NOT NULL,
+  project_id TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('Document', 'Dependency', 'Handoff', 'Material', 'Change', 'Equipment', 'IOPoint',
+                                     'Commissioning', 'TaskPlan')),
+  entity_key TEXT NOT NULL,
+  row_index INTEGER NOT NULL CHECK (row_index >= 2),
+  field TEXT NOT NULL,
+  value TEXT NOT NULL,
+  PRIMARY KEY (snapshot_id, kind, entity_key, field),
+  FOREIGN KEY (snapshot_id, project_id) REFERENCES snapshots(id, project_id) ON DELETE CASCADE
+) STRICT;
+INSERT INTO entities_v13 SELECT * FROM entities;
+DROP TABLE entities;
+ALTER TABLE entities_v13 RENAME TO entities;
+""" + _append_only('entities')
 MIGRATIONS: tuple[str, ...] = (SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9, SCHEMA_V10,
-                               SCHEMA_V11, SCHEMA_V12)
+                               SCHEMA_V11, SCHEMA_V12, SCHEMA_V13)
 HANDOFF_BINDING = ('source_task_id', 'doc_id', 'revision', 'from_department', 'to_department')
 CONSOLIDATED_KINDS = ('Readiness', 'HandoffState')
 CONSOLIDATED_EVENTS = frozenset({'TASK_READINESS_CHANGED', 'HANDOFF_READY', 'HANDOFF_ACCEPTED', 'HANDOFF_REJECTED',

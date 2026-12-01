@@ -115,7 +115,7 @@ def test_client_reply_is_a_draft_from_public_facts_for_approval_only(dws):
 def test_assistant_page_dashboard_panel_and_ai_settings(dws):
     pm = make_client(dws)
     login(pm, 'kierownik')
-    assert 'Asystent projektu' in pm.get('/p/DEMO-D/dashboard').text
+    assert '/p/DEMO-D/assistant' in pm.get('/p/DEMO-D/dashboard').text  # Sprint 11: one click away, not a dashboard panel
     page = pm.get('/p/DEMO-D/assistant').text
     token = re.search(r'name="csrf" value="([^"]+)"', page).group(1)
     assert 'Lokalny asystent regułowy' in page and 'nie jest modelem' in page.replace('nie jest model językowy', 'nie jest modelem')

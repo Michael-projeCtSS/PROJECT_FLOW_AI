@@ -34,10 +34,13 @@ LABELS: dict[str, dict[str, str]] = {'pl': {
     'FINDING_RAISED': 'Wykryto problem', 'FINDING_RESOLVED': 'Problem rozwiązany',
     'ROUTING_NO_RULE': 'Brak reguły routingu', 'ROUTING_UNMAPPED_DEPARTMENT': 'Nieprzypisany dział',
     'ROUTING_NO_RECIPIENT': 'Brak odbiorcy',
+    'RECORD_ADDED': 'Nowy rekord w źródle', 'RECORD_REMOVED': 'Usunięto rekord ze źródła', 'RECORD_CHANGED': 'Zmiana w rekordzie źródła',
     # entity kinds
     'Task': 'Zadanie', 'Document': 'Dokument', 'HandoffState': 'Przekazanie', 'Handoff': 'Przekazanie',
     'Readiness': 'Gotowość', 'Material': 'Materiał', 'Change': 'Zmiana projektowa', 'Dependency': 'Zależność',
     'Finding': 'Problem', 'Source': 'Źródło danych', 'Snapshot': 'Stan bazowy',
+    'Equipment': 'Urządzenie', 'IOPoint': 'Sygnał I/O', 'Commissioning': 'Test FAT/SAT', 'TaskPlan': 'Daty planu zadania',
+    'Schedule': 'Harmonogram (daty planu)',
 }}
 
 
@@ -63,7 +66,10 @@ COLUMNS = {'task_id': 'Zadanie', 'title': 'Nazwa', 'department': 'Dział', 'stat
            'test_id': 'Nr testu', 'test_type': 'Rodzaj testu (FAT/SAT)', 'planned_date': 'Planowany termin', 'test_result': 'Wynik testu',
            'performed_by': 'Wykonawca', 'executed_date': 'Data wykonania', 'remarks': 'Uwagi', 'protocol': 'Protokół',
            'nonconformity': 'Niezgodności', 'quantity': 'Ilość', 'owner': 'Osoba odpowiedzialna', 'updated_at': 'Data aktualizacji',
-           'approved_at': 'Data zatwierdzenia', 'locator': 'Lokalizacja dokumentu'}
+           'approved_at': 'Data zatwierdzenia', 'locator': 'Lokalizacja dokumentu',
+           # Sprint 11: plan dates (Connect source type "Schedule")
+           'planned_start': 'Planowany start', 'planned_finish': 'Planowany koniec', 'actual_start': 'Rzeczywisty start',
+           'actual_finish': 'Rzeczywisty koniec', 'milestone': 'Kamień milowy'}
 TONES = {'ok': ('DONE', 'ACCEPTED', 'APPROVED', 'AVAILABLE', 'DELIVERED', 'IMPLEMENTED', 'DATA', 'FUTURE'),
          'warn': ('WAITING', 'PENDING', 'TODAY', 'STALE', 'ORDERED', 'PROPOSED', 'REQUESTED', 'NORMAL', 'IN_PROGRESS'),
          'danger': ('BLOCKED', 'AT_RISK', 'REJECTED', 'OVERDUE', 'UNAVAILABLE', 'SHORTAGE', 'FAILED', 'HIGH'),
@@ -88,3 +94,20 @@ def initials(name: object) -> str:
 
 def column(key: object) -> str:
     return COLUMNS.get(str(key), str(key))
+
+
+def change_text(event_type: object, old: object, new: object, limit: int = 3) -> str:
+    """Sprint 11: an event's change in words. Record events of mapped sources carry {field: value} JSON — shown as
+    "Pole: stara → nowa" with Polish column labels instead of raw JSON; other events: "stara → nowa" labels."""
+    import json
+    if str(event_type) == 'RECORD_CHANGED':
+        try:
+            before, after = json.loads(str(old or '{}')), json.loads(str(new or '{}'))
+        except ValueError:
+            before, after = {}, {}
+        if isinstance(before, dict) and isinstance(after, dict) and (before or after):
+            parts = [f"{column(f)}: {before.get(f) or '—'} → {after.get(f) or '—'}" for f in sorted(set(before) | set(after))]
+            return '; '.join(parts[:limit]) + (f' (+{len(parts) - limit})' if len(parts) > limit else '')
+    if old or new:
+        return f'{t(old) or "—"} → {t(new) or "—"}'
+    return ''

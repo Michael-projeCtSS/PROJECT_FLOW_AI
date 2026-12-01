@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import copy
 import html
+import json
 import re
 import shutil
 import sys
@@ -112,6 +113,17 @@ WORKBOOKS = {  # seven independent files, deliberately different layouts (the si
     'changes': {'type': 'Changes', 'name': 'Rejestr zmian', 'owner': 'Kierownictwo projektu', 'path': f'{BASE}/rejestr-zmian.xlsx', 'sheet': 'Zmiany',
                 'headers': ['Nr zmiany', 'Opis zmiany', 'Status', 'Urządzenie', 'Zadania'],
                 'rows': [['ZM-P1-01', 'Zmiana zakresu pomiaru PT-202 na 0–16 bar', 'APPROVED', 'PT-202', 'P1-AK-01']]},
+    # Sprint 11: the project's existing Excel schedule (plan dates) — the Gantt chart is built from it automatically
+    'plan': {'type': 'Schedule', 'name': 'Harmonogram Excel (daty planu)', 'owner': 'Kierownictwo projektu', 'path': f'{BASE}/plan-pompowni.xlsx',
+             'sheet': 'Plan', 'title': ['Pompownia P1 — harmonogram realizacji (syntetyczny)'],
+             'headers': ['Zadanie', 'Nazwa zadania', 'Start', 'Koniec', 'Start rzeczywisty'],
+             'rows': [['P1-PM-01', 'Koordynacja projektu', '16.11.2026', '29.01.2027', '16.11.2026'],
+                      ['P1-EL-01', 'Schematy SZ-01 i zasilanie falowników', '16.11.2026', '04.12.2026', '16.11.2026'],
+                      ['P1-AK-01', 'Karty aparatury', '18.11.2026', '05.12.2026', '19.11.2026'],
+                      ['P1-PU-01', 'Zakup falowników i aparatury', '20.11.2026', '03.12.2026', '20.11.2026'],
+                      ['P1-AU-01', 'Program PLC i ekrany HMI', '07.12.2026', '16.12.2026', ''],
+                      ['P1-AS-01', 'Montaż szafy SZ-01', '04.12.2026', '10.12.2026', ''],
+                      ['P1-CO-01', 'FAT, SAT i rozruch', '17.12.2026', '22.12.2026', '']]},
 }
 RELATIONS = (('Urządzenie → sygnały I/O', 'devices', 'tag', 'io', 'device'), ('Urządzenie → testy FAT/SAT', 'devices', 'tag', 'tests', 'device'),
              ('Urządzenie → zmiany', 'devices', 'tag', 'changes', 'device'))
@@ -232,7 +244,7 @@ def scenario(workdir: Path, home: Path | None = None) -> list[dict]:
     refresh = lambda: admin.post(f'/admin/projects/{PROJECT}/refresh', {}, page=f'/admin/sources?project={PROJECT}')  # noqa: E731
     refresh()
     src_page = text(users['f-kierownik'].c.get(f'/p/{PROJECT}/data-sources').text)
-    step('Siedem plików Excel o różnych strukturach — tryb prosty Excel Connect (propozycja z pewnością, potwierdzenie operatora danych)',
+    step('Osiem plików Excel o różnych strukturach (w tym harmonogram z datami planu) — tryb prosty Excel Connect (propozycja z pewnością, potwierdzenie operatora danych)',
          propozycje=proposals, źródła_aktualne=src_page.count('Dane aktualne'))
 
     # 3. documentation update: E-102 approved in revision B
@@ -309,6 +321,32 @@ def scenario(workdir: Path, home: Path | None = None) -> list[dict]:
     step('Raport tygodniowy i podsumowanie dla kierownika; centrum informacji',
          sekcje_raportu=re.findall(r'^## (.+)$', report, re.M), podsumowanie=weekly[:4],
          centrum_informacji={k: int(v) for v, k in re.findall(r'(\d+) (Wymagane działanie|Zatwierdzenie|Zagrożenie terminowe|Ostrzeżenie|Informacja)', info)})
+
+    # 12. Sprint 11: the automatic Gantt chart from the schedule, the dependencies and the milestones
+    gantt = json.loads(html.unescape(re.search(r'<script type="application/json" id="schedule-data">(.*?)</script>',
+                                               pm.c.get(f'/p/{PROJECT}/schedule').text, re.S).group(1)))
+    step('Harmonogram (wykres Gantta) generowany automatycznie — paski z dat planu, terminy, kamienie milowe, zależności',
+         paski=sum(r['k'] == 'bar' for r in gantt['rows']), kamienie_milowe=len(gantt['milestones']), zależności=len(gantt['links']),
+         po_terminie=sorted(r['id'] for r in gantt['rows'] if r['c'] == 'late'), zagrożone=sorted(r['id'] for r in gantt['rows'] if r['c'] == 'risk'),
+         ścieżka_krytyczna=gantt['critical']['tasks'] if gantt['critical']['available'] else gantt['critical']['reason'])
+
+    # 13. Sprint 11: delay impact of the late VFD delivery (facts vs system inferences)
+    impact = text(pm.c.get(f'/p/{PROJECT}/impact?kind=material&key=009101').text)
+    step('Analiza wpływu opóźnionej dostawy falownika 009101 — bezpośrednio montaż, dalej rozruch',
+         bezpośrednio='P1-AS-01' in impact.split('Bezpośrednio zależne', 1)[1].split('Dalsze etapy', 1)[0],
+         dalsze_etapy='P1-CO-01' in impact.split('Dalsze etapy', 1)[1] if 'Dalsze etapy' in impact else False,
+         porównanie_dat=re.findall(r'ETA [0-9-]+ jest \d+ dni po terminie zadania [A-Z0-9-]+', impact))
+
+    # 14. Sprint 11: manager statistics (every number links to its records)
+    stats = text(pm.c.get('/stats').text)
+    kpis = dict((k, int(v)) for k, v in re.findall(r'(Aktywne projekty|Projekty zagrożone|Zadania zakończone|Zadania po terminie|Otwarte blokady|Oczekujące decyzje) (\d+)', stats))
+    step('Statystyki kierownika — wskaźniki z odnośnikami do rekordów, bez danych fikcyjnych', wskaźniki=kpis,
+         zaległe_w_czasie='Brak danych historycznych' not in stats)
+
+    # 15. Sprint 11: the engineer's Pulpit — three questions on one screen, across projects
+    home = text(users['f-automatyk'].c.get('/home').text)
+    step('Pulpit automatyka: Co mam zrobić? Co mnie blokuje? Co się zmieniło?',
+         sekcje=[q for q in ('Co mam zrobić?', 'Co mnie blokuje?', 'Co się zmieniło?') if q in home], zadanie_dodatkowe=key in home)
     return steps
 
 

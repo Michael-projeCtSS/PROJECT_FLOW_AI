@@ -1,0 +1,28 @@
+{% extends 'base.html' %}{% from '_ui.html' import icon, empty %}
+{% block title %}Informacje{% endblock %}
+{% block content %}
+<header class="page-title">
+  <div><h1>Informacje</h1><p class="faint">Co się zmieniło, czy musisz zareagować i do kiedy — ze wszystkich Twoich projektów. Nic nie jest wysyłane automatycznie.</p></div>
+  <form class="filters" method="get" action="/info"><input type="hidden" name="category" value="{{ category }}">
+    <label class="sr-only" for="i-project">Projekt</label><select class="input" id="i-project" name="project" data-autosubmit><option value="">Wszystkie projekty</option>{% for pid in projects %}<option value="{{ pid }}" {% if pid == project %}selected{% endif %}>{{ pid }}</option>{% endfor %}</select>
+    <noscript><button class="btn" type="submit">Pokaż</button></noscript></form>
+</header>
+<nav class="subtabs" aria-label="Rodzaj informacji">
+  <a href="/info" aria-current="page">Powiadomienia</a>
+  <a href="/approvals">Zatwierdzenia</a>
+  {% if mail_ok %}<a href="/mail-center">Korespondencja</a>{% endif %}
+</nav>
+<div class="chips u-mb16" role="group" aria-label="Kategoria">
+  <a class="chip" href="/info?{{ 'project=' ~ project if project }}" {% if not category %}aria-pressed="true"{% endif %}>Wszystkie</a>
+  {% for key, label in categories.items() %}<a class="chip" href="/info?category={{ key }}{{ '&project=' ~ project if project }}" {% if category == key %}aria-pressed="true"{% endif %}>{{ label }} <span class="faint">{{ counts[key] }}</span></a>{% endfor %}
+</div>
+<section class="card">
+  {% if groups %}<ul class="list info-list">{% for g in groups %}
+    <li><span class="attention-mark {{ g.tone }}"></span><div class="grow">
+      <div class="title"><a href="{{ g.href }}">{{ g.subject }}</a> <span class="badge {{ g.tone }} plain">{{ g.label }}</span> <span class="wi-project">{{ g.project }}</span></div>
+      <div class="sub">{{ g.what|join(' · ') }}</div>
+      <div class="sub">{% if g.step %}<strong>Do zrobienia:</strong> {{ g.step }} · {% endif %}{% if g.deadline %}termin {{ g.deadline }} · {% endif %}{% if g.who %}rozwiązuje: {{ g.who }} · {% endif %}źródło: {{ g.origin }}{% if g.at %} · {{ g.at }}{% endif %}</div>
+    </div></li>{% endfor %}</ul>
+  {% else %}{{ empty('Brak informacji w wybranym zakresie') }}{% endif %}
+</section>
+{% endblock %}

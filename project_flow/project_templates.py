@@ -15,7 +15,8 @@ from . import control
 
 STEPS = ('Nazwa i numer', 'Klient i informacje', 'Kierownik i uczestnicy', 'Działy', 'Pierwsze źródło danych', 'Podsumowanie')
 SOURCE_LABELS = {'Documents': 'rejestr dokumentacji', 'Materials': 'lista materiałowa', 'Equipment': 'lista urządzeń', 'IO List': 'lista I/O',
-                 'Commissioning': 'lista testów FAT/SAT', 'Changes': 'rejestr zmian', 'Handoffs': 'przekazania', 'Dependencies': 'zależności'}
+                 'Commissioning': 'lista testów FAT/SAT', 'Changes': 'rejestr zmian', 'Handoffs': 'przekazania', 'Dependencies': 'zależności',
+                 'Schedule': 'harmonogram (daty planu zadań)'}
 TEMPLATES = {
     'automation': {'name': 'Automatyka przemysłowa', 'weeks': 16,
                    'departments': ('Kierownictwo projektu', 'Elektryka', 'Automatyka', 'AKPiA', 'Zaopatrzenie', 'Montaż', 'Rozruch'),

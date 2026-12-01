@@ -16,7 +16,7 @@ Uruchomienie: `python -m project_flow.demo_f --report docs/examples/DEMO-F.md` (
   - f-rozruch: COMMISSIONING
   - f-zakupy: PURCHASING
 
-## 2. Siedem plików Excel o różnych strukturach — tryb prosty Excel Connect (propozycja z pewnością, potwierdzenie operatora danych)
+## 2. Osiem plików Excel o różnych strukturach (w tym harmonogram z datami planu) — tryb prosty Excel Connect (propozycja z pewnością, potwierdzenie operatora danych)
 - **propozycje**:
   - Lista urządzeń: {'Oznaczenie': 'pewne', 'Nazwa urządzenia': 'pewne', 'Szafa': 'pewne', 'Nr seryjny': 'pewne', 'Lokalizacja': 'pewne'}
   - Lista I/O: {'Signal tag': 'pewne', 'Device': 'pewne', 'Signal type': 'pewne', 'Cabinet': 'pewne', 'Channel': 'pewne', 'Drawing': 'pewne'}
@@ -24,7 +24,8 @@ Uruchomienie: `python -m project_flow.demo_f --report docs/examples/DEMO-F.md` (
   - Rejestr dokumentacji: {'Document no': 'pewne', 'Title': 'pewne', 'Revision': 'pewne', 'Status': 'pewne', 'Discipline': 'pewne'}
   - Lista testów FAT/SAT: {'Nr testu': 'pewne', 'Urządzenie': 'pewne', 'Rodzaj': 'pewne', 'Planowany termin': 'pewne', 'Wynik': 'pewne', 'Wykonawca': 'pewne', 'Uwagi': 'pewne'}
   - Rejestr zmian: {'Nr zmiany': 'pewne', 'Opis zmiany': 'pewne', 'Status': 'pewne', 'Urządzenie': 'pewne', 'Zadania': 'pewne'}
-- **źródła_aktualne**: 8
+  - Harmonogram Excel (daty planu): {'Zadanie': 'pewne', 'Nazwa zadania': 'pewne', 'Start': 'pewne', 'Koniec': 'pewne', 'Start rzeczywisty': 'pewne'}
+- **źródła_aktualne**: 9
 
 ## 3. Aktualizacja dokumentacji: E-102 rew. B zatwierdzona, schematy elektryczne zakończone
 - **asystent**:
@@ -102,3 +103,39 @@ Uruchomienie: `python -m project_flow.demo_f --report docs/examples/DEMO-F.md` (
   - Zagrożenie terminowe: 2
   - Ostrzeżenie: 1
   - Informacja: 7
+
+## 12. Harmonogram (wykres Gantta) generowany automatycznie — paski z dat planu, terminy, kamienie milowe, zależności
+- **paski**: 7
+- **kamienie_milowe**: 10
+- **zależności**: 6
+- **po_terminie**:
+  - —
+- **zagrożone**:
+  - P1-AS-01
+- **ścieżka_krytyczna**:
+  - P1-EL-01
+  - P1-AU-01
+  - P1-CO-01
+
+## 13. Analiza wpływu opóźnionej dostawy falownika 009101 — bezpośrednio montaż, dalej rozruch
+- **bezpośrednio**: True
+- **dalsze_etapy**: True
+- **porównanie_dat**:
+  - ETA 2026-12-14 jest 4 dni po terminie zadania P1-AS-01
+
+## 14. Statystyki kierownika — wskaźniki z odnośnikami do rekordów, bez danych fikcyjnych
+- **wskaźniki**:
+  - Aktywne projekty: 1
+  - Projekty zagrożone: 1
+  - Zadania zakończone: 1
+  - Zadania po terminie: 0
+  - Otwarte blokady: 0
+  - Oczekujące decyzje: 1
+- **zaległe_w_czasie**: False
+
+## 15. Pulpit automatyka: Co mam zrobić? Co mnie blokuje? Co się zmieniło?
+- **sekcje**:
+  - Co mam zrobić?
+  - Co mnie blokuje?
+  - Co się zmieniło?
+- **zadanie_dodatkowe**: True

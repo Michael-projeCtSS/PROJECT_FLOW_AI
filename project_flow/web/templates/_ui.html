@@ -130,5 +130,35 @@
 {%- endmacro %}
 
 {% macro ask(pid, questions, csrf, label='Zapytaj asystenta') -%}
-<div class="ws-ask chips" aria-label="{{ label }}"><span class="faint">{{ icon('spark', 'i-sm') }} {{ label }}:</span>{% for q in questions %}<form method="post" action="/p/{{ pid }}/assistant"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="question" value="{{ q }}"><button class="chip" type="submit">{{ q }}</button></form>{% endfor %}</div>
+<div class="ws-ask chips" aria-label="{{ label }}"><span class="faint">{{ icon('message', 'i-sm') }} {{ label }}:</span>{% for q in questions %}<form method="post" action="/p/{{ pid }}/assistant"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="question" value="{{ q }}"><button class="chip" type="submit">{{ q }}</button></form>{% endfor %}</div>
+{%- endmacro %}
+
+{# Sprint 11: discreet contextual help — a short answer on demand (no JavaScript), link to the full topic #}
+{% macro help_tip(key) -%}
+{% set tip = help_tips[key] %}<details class="help-tip"><summary aria-label="Pomoc: {{ tip[0] }}" title="{{ tip[0] }}">?</summary><div class="help-pop" role="note"><strong>{{ tip[0] }}</strong><p>{{ tip[1] }}</p><a href="/help/{{ tip[2] }}">Więcej w pomocy →</a></div></details>
+{%- endmacro %}
+
+{# Sprint 11: one line of a work list (Pulpit, Moje zadania) #}
+{% macro work_item(it, show_project=True) -%}
+<li class="wi"><span class="attention-mark {{ it.tone }}"></span><div class="grow"><a class="wi-title" href="{{ it.href }}">{{ it.title }}</a><div class="wi-sub">{% if show_project and it.project %}<span class="wi-project">{{ it.project }}</span> · {% endif %}{{ it.sub }}</div></div>{% if it.why %}<span class="badge {{ it.tone }} plain">{{ it.why }}</span>{% endif %}{% if it.impact %}<a class="wi-action" href="{{ it.impact }}" title="Pokaż, kogo dotknie opóźnienie">Wpływ</a>{% endif %}</li>
+{%- endmacro %}
+
+{# Sprint 11: quick additional task — name, project or none, person, optional due date; details folded #}
+{% macro quick_task(csrf, projects, people, me, next, error='', created='', selected='') -%}
+<form class="quick-task" id="quick-task" method="post" action="/tasks/new" aria-label="Szybkie zadanie dodatkowe">
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="next" value="{{ next }}">
+  <div class="qt-row">
+    <label class="qt-title"><span class="sr-only">Nazwa zadania</span><input class="input" name="title" required minlength="3" maxlength="200" placeholder="Nowe zadanie, np. „Sprawdzić adresy Profinet”"></label>
+    <label><span class="sr-only">Projekt</span><select class="input" name="project">{% for pid, name in projects %}<option value="{{ pid }}" {% if pid == selected %}selected{% endif %}>{{ pid }}</option>{% endfor %}<option value="" {% if not projects %}selected{% endif %}>bez projektu</option></select></label>
+    <label><span class="sr-only">Osoba odpowiedzialna</span><select class="input" name="assignee">{% for m in people %}<option value="{{ m.username }}" {% if m.username == me %}selected{% endif %}>{{ 'Ja' if m.username == me else m.display_name }}</option>{% endfor %}</select></label>
+    <label><span class="sr-only">Termin (opcjonalnie)</span><input class="input" type="date" name="due_date" title="Termin (opcjonalnie)"></label>
+    <button class="btn btn-primary" type="submit">{{ icon('plus', 'i-sm') }}Dodaj</button>
+  </div>
+  <details class="qt-more"><summary>Więcej ustawień</summary>
+    <div class="qt-row"><label>Priorytet <select class="input" name="priority"><option value="NORMAL">normalny</option><option value="HIGH">wysoki</option><option value="LOW">niski</option></select></label>
+      <label class="grow">Opis <input class="input" name="description" maxlength="4000" placeholder="opcjonalnie"></label>
+      <label>Dotyczy rekordu <input class="input" name="related" maxlength="60" placeholder="np. P1-AU-01"></label></div>
+  </details>
+  {% if error %}<p class="qt-msg danger" role="alert">{{ error }}</p>{% elif created %}<p class="qt-msg ok" role="status">Dodano zadanie {{ created }} (zadanie w aplikacji, nie w pliku Excel).</p>{% endif %}
+</form>
 {%- endmacro %}

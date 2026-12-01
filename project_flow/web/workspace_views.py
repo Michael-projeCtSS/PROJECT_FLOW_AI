@@ -93,7 +93,7 @@ def install(app, cfg, dbs, user_of, render, project_page) -> None:
             access = data.access_for(user, pid, cfg.root)
             data.mark_seen(dconn, aconn, access, cfg.clock())
         back = (form.get('next') or [''])[0]
-        target = back if back.startswith(f'/p/{pid}/') and '//' not in back and '\\' not in back else f'/p/{quote(pid)}/dashboard'
+        target = back if (back == '/home' or back.startswith(f'/p/{pid}/')) and '//' not in back and '\\' not in back else f'/p/{quote(pid)}/dashboard'
         return RedirectResponse(target, status_code=303)
 
 

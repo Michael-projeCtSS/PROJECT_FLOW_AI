@@ -16,7 +16,7 @@ from project_flow.web.i18n import t
 def demo_home(tmp_path_factory):
     home = tmp_path_factory.mktemp('mgmt') / 'ProjectFlowAI-Demo'
     steps = demo_f.prepare_home(home)
-    assert len(steps) == 11 and demo_f.is_demo_home(home) and (home / 'demo-report.md').exists()
+    assert len(steps) == 15 and demo_f.is_demo_home(home) and (home / 'demo-report.md').exists()
     return home
 
 
