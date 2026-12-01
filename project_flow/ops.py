@@ -905,6 +905,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument('--reason', default='', help='emergency-access: written reason (audited)')
     p.add_argument('--hours', type=int, default=8, help='emergency-access: validity in hours (1-24 under the pilot policy, then the grant expires)')
     args = p.parse_args(argv)
+    for stream in (sys.stdout, sys.stderr):  # Sprint 11 (CI Windows, cp1252): never fail an operation on printing Polish text
+        if hasattr(stream, 'reconfigure'):
+            stream.reconfigure(errors='replace')
     lay = Layout(args.home or default_home())
     try:
         if args.command == 'init':

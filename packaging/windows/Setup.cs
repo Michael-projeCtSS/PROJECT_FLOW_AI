@@ -183,7 +183,8 @@ namespace ProjectFlow.Setup
         public static int RunPython(string programDir, string data, params string[] args)
         {
             ProcessStartInfo psi = new ProcessStartInfo(Path.Combine(programDir, "runtime", "python.exe"));
-            List<string> all = new List<string>(new[] { "-I", "-m", "project_flow.ops" });
+            // -X utf8: UTF-8 output whatever the console code page (PYTHONIOENCODING/PYTHONUTF8 are ignored under -I)
+            List<string> all = new List<string>(new[] { "-I", "-X", "utf8", "-m", "project_flow.ops" });
             all.AddRange(args);
             all.Add("--home"); all.Add(data);
             StringBuilder cmd = new StringBuilder();

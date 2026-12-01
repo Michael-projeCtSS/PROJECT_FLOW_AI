@@ -146,7 +146,8 @@ def test_02_fresh_install_per_user_with_spaces_and_polish_letters(env):
                 'runtime/sp/project_flow/web/app.py', 'Dokumentacja', 'LICENSES/Python-LICENSE.txt'):
         assert (env['target'] / rel).exists(), rel
     reg = registry()
-    assert reg['InstallLocation'] == str(env['target']) and reg['DisplayVersion'] == version_of(env) and 'Maintenance.exe' in reg['UninstallString']
+    # the same directory (CI temp paths use 8.3 short names such as RUNNER~1, the installer stores the long form)
+    assert os.path.samefile(reg['InstallLocation'], env['target']) and reg['DisplayVersion'] == version_of(env) and 'Maintenance.exe' in reg['UninstallString']
     assert not env['data'].exists() or not any(env['data'].iterdir())  # the program never writes into the data directory itself
 
 
