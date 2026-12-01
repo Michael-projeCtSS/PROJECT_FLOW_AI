@@ -435,7 +435,7 @@ def backup(lay: Layout, reason: str = 'MANUAL', keep: int | None = None) -> Path
         shutil.rmtree(work, ignore_errors=True)
     keep = max(1, keep if keep is not None else _keep(lay))
     for old in _newest_first(lay)[keep:]:  # retention only after a verified publish
-        if '-pre_restore' not in old.name and old != target:
+        if '-pre_restore' not in old.name and '-pre_upgrade' not in old.name and old != target:  # recovery points stay
             old.unlink(missing_ok=True)
     LOG.info('backup created %s (%s)', target.name, reason)
     return target
@@ -732,13 +732,55 @@ def _prepare(lay: Layout, home: Path, mode: str) -> tuple[Layout, dict]:
     current = {'data': db_version(lay.data_db), 'control': db_version(lay.auth_db)}
     if current['data'] > expected['data'] or current['control'] > expected['control']:
         raise OpsError('Bazy danych pochodzą z nowszej wersji aplikacji — uruchomienie wstrzymane (zgodność schematu).')
-    if 0 < current['data'] < expected['data'] or 0 < current['control'] < expected['control']:
+    previous = installed_version(lay)
+    from .web.admin import APP_VERSION
+    if previous and previous['version'] != APP_VERSION and (current['data'] or current['control']):
+        backup(lay, 'PRE_UPGRADE')  # Sprint 10: a new program version starts on this data — recoverable state first
+    elif 0 < current['data'] < expected['data'] or 0 < current['control'] < expected['control']:
         backup(lay, 'PRE_MIGRATION')
     from . import store
     from .web import auth
     store.connect(lay.data_db).close()
     auth.connect(lay.auth_db).close()
+    _atomic_write(lay.home / 'app_version.json', json.dumps({'version': APP_VERSION, 'schema': expected_versions(),
+                                                             'previous': previous['version'] if previous else None,
+                                                             'at': clock().strftime('%Y-%m-%dT%H:%M:%SZ')}, indent=2))
     return lay, cfg
+
+
+def installed_version(lay: Layout) -> dict | None:
+    """The program version that last opened this data directory (app_version.json), None for a fresh or older home."""
+    try:
+        return json.loads((Path(lay.home) / 'app_version.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return None
+
+
+def check_upgrade(lay: Layout) -> dict:
+    """Sprint 10 / ETAP E: may THIS program open the data directory? Never an older program on a newer schema."""
+    from .web.admin import APP_VERSION
+    expected = expected_versions()
+    current = {'data': db_version(lay.data_db), 'control': db_version(lay.auth_db)}
+    newer = current['data'] > expected['data'] or current['control'] > expected['control']
+    previous = installed_version(lay)
+    return {'program_version': APP_VERSION, 'program_schema': expected, 'home_schema': current,
+            'home_version': previous['version'] if previous else None, 'compatible': not newer,
+            'migration_needed': not newer and (0 < current['data'] < expected['data'] or 0 < current['control'] < expected['control']),
+            'reason': 'Bazy pochodzą z nowszej wersji programu — instalacja starszej wersji na tych danych jest zablokowana.' if newer else ''}
+
+
+def rollback_upgrade(lay: Layout) -> dict:
+    """Restore the newest PRE_UPGRADE backup — run by the PREVIOUS program after its files are back. The backup's schema
+    must match this program exactly (restore checks it is not newer; equality is checked here)."""
+    candidates = sorted(lay.backups.glob('pf-backup-*-pre_upgrade.zip'), reverse=True)
+    if not candidates:
+        raise OpsError('Brak kopii PRE_UPGRADE — wycofanie aktualizacji danych nie jest możliwe.')
+    manifest = verify_backup(candidates[0])
+    expected = expected_versions()
+    if manifest['schema'] != {'data': expected['data'], 'control': expected['control']}:
+        raise OpsError(f"Kopia PRE_UPGRADE ma schemat {manifest['schema']}, a ten program {expected} — wycofanie wstrzymane (zgodność).")
+    result = restore(lay, candidates[0])
+    return {'restored': candidates[0].name, 'schema': manifest['schema'], **({'result': result} if isinstance(result, dict) else {})}
 
 
 def setup_needed(conn_ctl) -> bool:
@@ -851,7 +893,8 @@ def diagnostics(lay: Layout) -> dict:
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description='ProjectFlow AI — operacje trybu LOCAL (kopie, odtwarzanie, diagnostyka, retencja)')
-    p.add_argument('command', choices=('init', 'diagnose', 'backup', 'verify', 'restore', 'retention', 'emergency-access'))
+    p.add_argument('command', choices=('init', 'diagnose', 'backup', 'verify', 'restore', 'retention', 'emergency-access', 'check-upgrade',
+                                       'rollback-upgrade'))
     p.add_argument('archive', nargs='?', type=Path)
     p.add_argument('--home', type=Path, default=None)
     p.add_argument('--mode', default='LOCAL', choices=('LOCAL', 'TEST'))
@@ -870,7 +913,14 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == 'diagnose':
             print(json.dumps(diagnostics(lay), indent=2, ensure_ascii=False))
         elif args.command == 'backup':
-            print(f'Utworzono kopię: {backup(lay, "MANUAL")}')
+            reason = args.reason.upper() if args.reason.upper() in ('MANUAL', 'PRE_UPGRADE') else 'MANUAL'
+            print(f'Utworzono kopię: {backup(lay, reason)}')
+        elif args.command == 'check-upgrade':  # Sprint 10: the installer asks the NEW program before swapping files
+            result = check_upgrade(lay)
+            print(json.dumps(result, ensure_ascii=False))
+            return 0 if result['compatible'] else 3
+        elif args.command == 'rollback-upgrade':  # Sprint 10: run by the previous program after its files are back
+            print(json.dumps(rollback_upgrade(lay), ensure_ascii=False, default=str))
         elif args.command == 'verify':
             print(json.dumps(verify_backup(args.archive), indent=2, ensure_ascii=False))
         elif args.command == 'restore':

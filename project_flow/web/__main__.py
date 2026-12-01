@@ -99,18 +99,34 @@ def run_local(args) -> int:
     if ops.auto_backup_due(lay, conf):
         print(f'Automatyczna kopia zapasowa: {ops.backup(lay, "AUTO").name}')
     ops.apply_retention(lay)
+    from .. import runtime_control
     conn = auth.connect(lay.auth_db)
-    token = secrets.token_urlsafe(9) if ops.setup_needed(conn) else None
+    token = runtime_control.setup_token(os.environ.get('PROJECTFLOW_SETUP_TOKEN')) if ops.setup_needed(conn) else None
     conn.close()
+    try:  # Sprint 10: a busy port never stops a foreign process — the next free one is used and published in runtime.json
+        port = runtime_control.choose_port(conf['host'], args.port or conf['port'])
+    except runtime_control.ControlError as exc:
+        print(f'Uruchomienie wstrzymane: {exc}', file=sys.stderr)
+        return 2
+    control_token = secrets.token_urlsafe(24)
+    from .admin import APP_VERSION
     cfg = WebConfig(data_db=lay.data_db, auth_db=lay.auth_db, root=lay.root, bind_host=conf['host'], mode=mode, home=lay.home,
-                    setup_token=token, scheduler_thread=conf['scheduler_thread'])
+                    setup_token=token, scheduler_thread=conf['scheduler_thread'], control_token=control_token,
+                    instance=runtime_control.fingerprint(conf.get('instance_id', '')))
     print(f'Tryb {mode} — dane trwałe w {lay.home} (kopie: {lay.backups}, dziennik: {lay.logs})')
     if token:
         print(f'Pierwsze uruchomienie: otwórz stronę i podaj kod {token} (ważny do utworzenia administratora).')
-    port = args.port or conf['port']  # Sprint 09: an explicit --port wins over config.json (it was silently ignored)
     print(f"Otwórz w przeglądarce: http://{conf['host']}:{port}/")
     import uvicorn
-    uvicorn.run(create_app(cfg), host=conf['host'], port=port, log_level='warning')
+    app = create_app(cfg)
+    server = uvicorn.Server(uvicorn.Config(app, host=conf['host'], port=port, log_level='warning'))
+    app.state.request_shutdown = lambda: setattr(server, 'should_exit', True)
+    runtime_control.write_runtime(lay.home, port=port, host=conf['host'], version=APP_VERSION, mode=mode,
+                                  instance_id=conf.get('instance_id', ''), token=control_token)
+    try:
+        server.run()
+    finally:
+        runtime_control.clear_runtime(lay.home, control_token)
     return 0
 
 

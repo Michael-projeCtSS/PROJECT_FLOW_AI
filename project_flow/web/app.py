@@ -87,6 +87,8 @@ class WebConfig:
     mode: str = ''                  # DEMO / LOCAL / TEST (Sprint 08 / ETAP F); '' = derived from `demo`
     home: Path | None = None        # LOCAL/TEST home directory (backups, diagnostics)
     setup_token: str | None = None  # first-run wizard code printed in the console while no administrator exists
+    control_token: str | None = None  # Sprint 10: launcher control channel (runtime.json); None = no shutdown endpoint
+    instance: str = ''              # fingerprint of the installation identity, answered by /healthz
 
     def __post_init__(self):
         if not self.mode:
@@ -273,6 +275,32 @@ def create_app(cfg: WebConfig) -> FastAPI:
         response = RedirectResponse('/login', status_code=303)
         response.delete_cookie(SESSION_COOKIE, path='/')
         return response
+
+    # --- Sprint 10: launcher control channel (docs/DEPLOYMENT_ARCHITECTURE.md) ---
+
+    @app.get('/healthz')
+    def healthz():
+        """Readiness for the launcher: both databases answer; no login, no project data, no secrets."""
+        from .admin import APP_VERSION
+        try:
+            with dbs() as (d, a):
+                d.execute('SELECT 1').fetchone()
+                a.execute('SELECT 1').fetchone()
+        except Exception:  # noqa: BLE001 - not ready
+            return JSONResponse({'status': 'starting', 'app': 'ProjectFlow AI'}, status_code=503)
+        return JSONResponse({'status': 'ok', 'app': 'ProjectFlow AI', 'version': APP_VERSION, 'mode': cfg.mode, 'instance': cfg.instance})
+
+    @app.post('/__ops/shutdown')
+    def ops_shutdown(request: Request):
+        if not cfg.control_token:
+            raise StarletteHTTPException(status_code=404)
+        if not secrets.compare_digest(request.headers.get('x-pf-control', ''), cfg.control_token):
+            return JSONResponse({'error': 'forbidden'}, status_code=403)
+        stop = getattr(app.state, 'request_shutdown', None)
+        if stop is None:
+            return JSONResponse({'error': 'not running under the launcher'}, status_code=409)
+        stop()
+        return JSONResponse({'status': 'stopping'}, status_code=202)
 
     # --- navigation ---
 
