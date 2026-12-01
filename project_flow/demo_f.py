@@ -328,6 +328,8 @@ def scenario(workdir: Path, home: Path | None = None) -> list[dict]:
     step('Harmonogram (wykres Gantta) generowany automatycznie — paski z dat planu, terminy, kamienie milowe, zależności',
          paski=sum(r['k'] == 'bar' for r in gantt['rows']), kamienie_milowe=len(gantt['milestones']), zależności=len(gantt['links']),
          po_terminie=sorted(r['id'] for r in gantt['rows'] if r['c'] == 'late'), zagrożone=sorted(r['id'] for r in gantt['rows'] if r['c'] == 'risk'),
+         zakończone_po_aktualizacji=sorted(r['id'] for r in gantt['rows'] if r['c'] == 'done'),
+         dostawa_009101=next(m['date'] for m in gantt['milestones'] if m['id'] == '009101'),
          ścieżka_krytyczna=gantt['critical']['tasks'] if gantt['critical']['available'] else gantt['critical']['reason'])
 
     # 13. Sprint 11: delay impact of the late VFD delivery (facts vs system inferences)

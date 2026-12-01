@@ -39,7 +39,7 @@ LABELS: dict[str, dict[str, str]] = {'pl': {
     'Task': 'Zadanie', 'Document': 'Dokument', 'HandoffState': 'Przekazanie', 'Handoff': 'Przekazanie',
     'Readiness': 'Gotowość', 'Material': 'Materiał', 'Change': 'Zmiana projektowa', 'Dependency': 'Zależność',
     'Finding': 'Problem', 'Source': 'Źródło danych', 'Snapshot': 'Stan bazowy',
-    'Equipment': 'Urządzenie', 'IOPoint': 'Sygnał I/O', 'Commissioning': 'Test FAT/SAT', 'TaskPlan': 'Daty planu zadania',
+    'Equipment': 'Urządzenie', 'IOPoint': 'Punkt I/O', 'Commissioning': 'Test FAT/SAT', 'TaskPlan': 'Daty planu zadania',
     'Schedule': 'Harmonogram (daty planu)',
 }}
 

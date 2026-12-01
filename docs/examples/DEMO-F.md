@@ -112,6 +112,9 @@ Uruchomienie: `python -m project_flow.demo_f --report docs/examples/DEMO-F.md` (
   - —
 - **zagrożone**:
   - P1-AS-01
+- **zakończone_po_aktualizacji**:
+  - P1-EL-01
+- **dostawa_009101**: 2026-12-14
 - **ścieżka_krytyczna**:
   - P1-EL-01
   - P1-AU-01

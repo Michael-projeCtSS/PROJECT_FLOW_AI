@@ -1,5 +1,18 @@
 # Raport weryfikacyjny
 
+## 2026-12-01 — Sprint 11: Professional Simplicity & Project Planning (`feature/sprint-11`)
+
+| Obszar | Test | Wynik |
+|---|---|---|
+| Punkt startowy | CI PR #34/#35 (runy 46677108463, 46677119390): Linux zielony, Windows — 6/14 kroków testu pakietu | naprawione `f0fbcc6` (konsola cp1252 w `ops`, `-X utf8` w instalatorze, porównanie ścieżki) + test regresji z wymuszonym cp1252 |
+| Silnik planowania | `tests/test_planning.py` | PASS (12) |
+| Widoki Sprintu 11 (ACL, szybkie zadania, statystyki = rekordy, Gantt, mapa, wpływ, pomoc, wyszukiwarka, źródło Harmonogram, migracja v13) | `tests/test_sprint11_web.py` | PASS (21) |
+| Ścieżki użytkownika (symulowane) | `tests/test_usability_paths.py` — wszystkie ≤ 3 kliknięć | PASS (3) |
+| Przeglądarka rzeczywista | `PF_BROWSER_TESTS=1` — nowe strony, 2 role, laptop/telefon, jasny/ciemny; logowanie kont obu demonstracji | PASS (3) |
+| Wydajność | `tools/bench_http.py --page` (2000 zadań × 4 użytkowników) | wszystkie nowe strony p95 < 500 ms (max 350 ms); 5000 zadań: harmonogram podczas importów p95 530 ms — `docs/PERFORMANCE.md` |
+| DEMO-F | `test_demo_f`, `test_management_demo`; `docs/examples/DEMO-F.md` (15 kroków) | PASS, odtwarzalne |
+| Regresja (pośrednia) | Windows `python -X warn_default_encoding -m pytest -q` | 796 passed, 1 failed (etykieta `IOPoint` — poprawiona), 22 skipped |
+
 ## 2026-12-01 — Sprint 10: Deployment, Configuration & Pilot Readiness (`feature/sprint-10`, kandydat `release/v0.2.0-beta.1`)
 
 | Obszar | Test | Wynik |
