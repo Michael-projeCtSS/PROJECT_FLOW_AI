@@ -355,6 +355,6 @@ def install(app, cfg, dbs, user_of, render, gate) -> None:
         topic = help_content.topic(topic_id)
         if topic is None:
             raise HTTPException(404)
-        shot = topic['shot'] if topic['shot'] and (STATIC / 'help' / f"{topic['shot']}.png").exists() else None
+        shot = topic['shot'] if topic['shot'] and (STATIC / 'help' / f"{topic['shot']}.jpg").exists() else None
         related = [t for t in help_content.topics(topic['section']) if t['id'] != topic_id]
         return render(request, 'help_topic.html', {'active': 'help', 'topic': topic, 'shot': shot, 'related': related})

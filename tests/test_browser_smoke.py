@@ -48,12 +48,13 @@ def server(plant):
 
 
 def test_workspace_in_a_real_browser(server, tmp_path):
-    views = [f'/p/{PID}/{v}' for v in ('dashboard', 'my-tasks', 'tests', 'changes', 'materials', 'notifications')]
-    users = {'uat-kierownik': {'password': USER_PASSWORD, 'pages': views}, 'uat-rozruch': {'password': USER_PASSWORD, 'pages': views},
+    views = [f'/p/{PID}/{v}' for v in ('dashboard', 'my-tasks', 'tests', 'changes', 'materials', 'notifications', 'schedule', 'flow',
+                                        'flow?view=tasks&focus=Automatyka', 'impact')] + ['/home', '/tasks', '/info', '/help']  # + Sprint 11
+    users = {'uat-kierownik': {'password': USER_PASSWORD, 'pages': views + ['/stats']}, 'uat-rozruch': {'password': USER_PASSWORD, 'pages': views},
              'admin': {'password': ADMIN_PASSWORD, 'pages': ['/admin', '/admin/projects/wizard?template=automation']}}
     report = smoke.run(server, users, ['laptop', 'phone'], ['light', 'dark'], tmp_path / 'shots', keyboard=True, shot_filter='dashboard_phone')
     rows = report['results']
-    assert len(rows) == 2 * len(views) * 4 + 2 * 4 and all(r['logged_in'] for r in rows)
+    assert len(rows) == (2 * len(views) + 1) * 4 + 2 * 4 and all(r['logged_in'] for r in rows)
     bad = [(r['user'], r['page'], r['viewport'], r['theme'], r['status'], r['errors'], r['overflow']) for r in rows
            if r['status'] != 200 or r['errors'] or r['overflow'] > 1 or r['theme_applied'] != r['theme']]
     assert not bad, bad

@@ -24,6 +24,7 @@
   <a class="counter {{ 'warn' if c.handoffs else 'quiet' }}" href="#todo"><strong>{{ c.handoffs }}</strong><span>przekazania do potwierdzenia</span></a>
   <a class="counter {{ 'info' if c.changes else 'quiet' }}" href="#changes"><strong>{{ c.changes }}</strong><span>zmiany</span></a>
 </nav>
+{% if quick_projects %}<nav class="proj-strip" aria-label="Twoje projekty">{% for pid, name in quick_projects %}<div class="proj-row"><a class="proj-code" href="/p/{{ pid }}/dashboard" title="{{ name }}">{{ pid }}</a>{% for key, label in (('schedule', 'Harmonogram'), ('project', 'Zadania'), ('documents', 'Dokumentacja'), ('flow', 'Powiązania')) %}<a href="/p/{{ pid }}/{{ key }}">{{ label }}</a>{% endfor %}</div>{% endfor %}</nav>{% endif %}
 {{ quick_task(csrf, quick_projects, quick_people, user.username, next, error, created) }}
 <div class="three-q">
   <section class="card q" id="todo" aria-labelledby="q1">

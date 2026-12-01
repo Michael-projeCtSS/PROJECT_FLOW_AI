@@ -137,7 +137,7 @@ class Browser:
         end = time.time() + self.STARTUP_SECONDS
         while time.time() < end:
             try:
-                text = port_file.read_text().strip() if port_file.exists() else ''
+                text = port_file.read_text(encoding='ascii', errors='replace').strip() if port_file.exists() else ''
             except OSError:
                 text = ''
             if text:

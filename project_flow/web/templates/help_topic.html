@@ -9,7 +9,7 @@
     <p class="help-summary">{{ topic.summary }}</p>
     <ol class="help-steps">{% for s in topic.steps %}<li>{{ s }}</li>{% endfor %}</ol>
     {% if topic.links %}<p class="help-links">{% for label, href in topic.links %}<a class="btn btn-sm" href="{{ href }}">{{ label }} →</a>{% endfor %}</p>{% endif %}
-    {% if shot %}<figure class="help-shot"><img src="/static/help/{{ shot }}.png" alt="Zrzut ekranu: {{ topic.title }} (demonstracja DEMO-F, dane syntetyczne)" loading="lazy" width="1366" height="768"><figcaption>Zrzut ekranu z demonstracji DEMO-F (dane syntetyczne).</figcaption></figure>{% endif %}
+    {% if shot %}<figure class="help-shot"><img src="/static/help/{{ shot }}.jpg" alt="Zrzut ekranu: {{ topic.title }} (demonstracja DEMO-F, dane syntetyczne)" loading="lazy" width="1366" height="768"><figcaption>Zrzut ekranu z demonstracji DEMO-F (dane syntetyczne).</figcaption></figure>{% endif %}
   </article>
   <aside class="card"><div class="card-head"><h2>Zobacz też</h2></div>
     <ul class="help-list">{% for t in related %}<li><a href="/help/{{ t.id }}">{{ t.title }}</a></li>{% endfor %}<li><a href="/help">Wszystkie tematy</a></li></ul></aside>

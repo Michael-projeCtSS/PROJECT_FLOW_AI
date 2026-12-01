@@ -83,6 +83,13 @@ a.kpi:hover { transform: none; }
 .timeline.compact li { padding-bottom: 8px; }
 .cell-why { max-width: 360px; font-size: var(--fs-xs); }
 
+/* projects of the user: one click to the main tabs */
+.proj-strip { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-bottom: 10px; }
+.proj-row { display: inline-flex; align-items: center; gap: 2px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); padding: 3px 4px; }
+.proj-row a { font-size: var(--fs-sm); padding: 3px 8px; border-radius: var(--r-sm); color: var(--text-2); text-decoration: none; }
+.proj-row a:hover { background: var(--surface-hover); color: var(--text); }
+.proj-row a.proj-code { font-weight: 700; color: var(--text); border-right: 1px solid var(--border); border-radius: var(--r-sm) 0 0 var(--r-sm); }
+
 /* quick task */
 .quick-task { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); padding: 10px 12px; }
 .qt-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }

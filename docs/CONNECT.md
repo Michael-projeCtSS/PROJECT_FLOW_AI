@@ -64,3 +64,12 @@ Ochrony P00.1 dla każdego pliku (rozmiar, rozpakowanie, metadane pakietu, makra
 - Finalizacja zapisuje mapowanie tylko na wersji ustawień, z której powstał podgląd. Nowszych ustawień nigdy nie nadpisuje (`SOURCE_IMPORT_CONFIG_KEPT`).
 - Przerwanie między rezerwacją a finalizacją dokańcza `recover_imports`.
 - Testy: `tests/test_import_commit_race.py`.
+
+## Sprint 11 — źródło typu „Harmonogram” (daty planu)
+
+Istniejący harmonogram Excel (np. eksport z MS Project lub arkusz kierownika) podłącza się jak każde źródło dodatkowe: typ **Harmonogram** (`Schedule`) → rodzaj rekordu `TaskPlan`, klucz `task_id` (kod zadania z arkusza zadań projektu). Pola: `planned_start`, `planned_finish`, `actual_start`, `actual_finish` (daty), `milestone` (tak/nie), `title`, `owner`, `updated_at`. Tryb prosty rozpoznaje nagłówki PL/EN („Start”, „Koniec”, „Rozpoczęcie”, „Planned finish”, „Kamień milowy”…).
+
+- Wiersz z końcem wcześniejszym niż start (plan lub rzeczywisty) jest **błędem importu** w podglądzie — nigdy nie jest rysowany.
+- Rekord `TaskPlan` jest widoczny dokładnie wtedy, gdy widoczne jest zadanie (ACL), routing zmian → dział zadania.
+- Plik pozostaje tylko do odczytu; harmonogram w aplikacji jest tylko do odczytu (zmiany planu wprowadza się w Excelu).
+- Rekord harmonogramu bez zadania o tym kodzie nie tworzy zadania — widok Gantta opiera się na zadaniach z arkusza zadań.

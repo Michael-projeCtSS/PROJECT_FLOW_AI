@@ -63,3 +63,13 @@ Sam `ADMIN` konfiguruje źródła, ale nie widzi treści arkuszy (PF-002). Treś
 - **Asystent, wyszukiwarka i raporty działu stosują regułę rekordu** (A06): asystent nie korzysta z wyjątku kart — gdy odpowiedź wymagałaby listy innego działu (np. „urządzenia bez sygnałów” dla AKPiA bez listy I/O), mówi wprost, że nie da się tego stwierdzić w zakresie roli (`tests/test_copilot_practical.py`, `tests/test_copilot_consistency.py`).
 - Zadania dodatkowe (`LocalTask`) mają własną, deterministyczną regułę widoczności ([EXTRA_TASKS.md](EXTRA_TASKS.md)).
 - **Decyzja PO (otwarta, PF-006):** czy wyjątek kart ma obejmować także widoki FAT/SAT i Zmiany (stan Sprintu 09: tak, z polami współdzielonymi), czy tylko stronę kart.
+
+## Widoki Sprintu 11 (Pulpit, Moje zadania, Informacje, Statystyki, Harmonogram, Powiązania, Analiza wpływu)
+
+- Wszystkie liczone na projekcji `data.work` (ta sama co pozostałe widoki): `planning.schedule`, `planning.impact`, `planning.map_*`, `manager_stats`.
+- `TaskPlan` (daty planu) — widoczny razem z zadaniem (`acl.visible_record`), brak osobnej reguły działu.
+- Mapa działów: obciążenie (otwarte/zablokowane/po terminie) innego działu widzi tylko koordynator; dla roli działowej węzeł bez liczb („dział powiązany”).
+- Ścieżka krytyczna: tylko koordynator (pełna sieć zależności); rola działowa dostaje wyjaśnienie zamiast częściowej, mylącej ścieżki.
+- Statystyki: tylko projekty, w których użytkownik ma rolę PROJECT_MANAGER; lista rekordów za każdym wskaźnikiem z tymi samymi filtrami.
+- Wyszukiwarka: projekty użytkownika, zadania (projekcja), urządzenia (`acl.filter_state`), dokumenty (polityka dokumentów).
+- Szybkie zadanie: lista osób = osoby, którym użytkownik może przydzielić zadanie według reguły projektu (koordynator — wszyscy członkowie; rola działowa — własne działy); nie ujawnia szerszej listy nazwisk. Testy: `tests/test_sprint11_web.py`, `tests/test_planning.py`.

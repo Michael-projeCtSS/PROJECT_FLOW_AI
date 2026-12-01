@@ -2,7 +2,7 @@
 "?" help. Plain data: no HTML (templates escape everything), links point to application routes only.
 
 Screenshots are real screens of the management demo (DEMO-F), captured by tools/help_screenshots.py into
-static/help/<shot>.png; a topic whose screenshot file is missing is shown without it."""
+static/help/<shot>.jpg; a topic whose screenshot file is missing is shown without it."""
 from __future__ import annotations
 
 import re
