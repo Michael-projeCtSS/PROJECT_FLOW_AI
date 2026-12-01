@@ -1,4 +1,4 @@
-# Instrukcja administratora — ProjectFlow AI Beta 1
+# Instrukcja administratora — ProjectFlow 0.3.0-beta.1
 
 ## Pierwsze uruchomienie (LOCAL)
 
@@ -26,7 +26,7 @@
 | Ustawienia organizacji | dni robocze, próg aktualności biznesowej, szablon i status nowego projektu, przypomnienia, kopie, logo (PNG) |
 | Słowniki | firmowe nazwy kolumn, statusy, wyniki FAT/SAT, skróty działów: wersja robocza → kontrola sprzeczności → podgląd wpływu → aktywacja; przywracanie wcześniejszej wersji |
 | Polityki dostępu | pola współdzielone kart urządzeń (tylko odczyt), dostęp awaryjny (8 h / maks. 24 h), rejestr i przeglądy |
-| Źródła danych | dodanie źródła, import (tryb prosty z propozycją mapowania albo zaawansowany), relacje kart urządzeń |
+| Źródła danych | dodanie źródła, import (tryb prosty z propozycją mapowania albo zaawansowany), relacje kart urządzeń; **opcjonalnie** typ „Harmonogram” (istniejący harmonogram Excel: kod zadania, start, koniec, kamień milowy) — paski i ścieżka krytyczna na wykresie Gantta; bez niego Gantt działa na terminach zadań |
 | Operacje i kopie | kopia na żądanie, lista kopii; odtwarzanie: [BACKUP_RESTORE_ROLLBACK.md](BACKUP_RESTORE_ROLLBACK.md) |
 
 ## Dostęp awaryjny (break-glass)

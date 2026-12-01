@@ -1,6 +1,6 @@
 """Sprint 10 / ETAP B: reproducible build of the Windows x64 installer ProjectFlowAI-Setup-x64.exe.
 
-    python tools/build_windows.py [--out dist] [--version 0.2.0-beta.1] [--compiler auto|roslyn|csc]
+    python tools/build_windows.py [--out dist] [--version 0.3.0-beta.1] [--compiler auto|roslyn|csc]
 
 Inputs: the CPython 3.12 installation that runs this script (sys.base_prefix — the same interpreter the test suite runs
 on), the runtime closure of the locked dependencies installed in the active environment (pytest and developer tools

@@ -23,6 +23,13 @@ Stara wersja nie jest usuwana przed potwierdzeniem możliwości odzyskania. Kole
 
 IT, bez interfejsu: `ProjectFlowAI-Setup-x64.exe /S /D=<katalog programu> /LOG=<plik>`. Kody wyjścia: 0 OK, 2 błąd, 3 dane z nowszego programu, 4 aplikacja/launcher działa albo pliki w użyciu, 5 brak miejsca, 6 integralność pakietu, 7 nieprawidłowy katalog, 8 ścieżka za długa.
 
+## Aktualizacja 0.2.0-beta.1 → 0.3.0-beta.1
+
+- Schemat danych **v12 → v13** (nowy rodzaj rekordu `TaskPlan` — daty planu ze źródła Excel „Harmonogram”); schemat kontrolny bez zmian (v23). Migracja przy pierwszym starcie nowej wersji, po kopii PRE_UPGRADE; historia (`entities`) kopiowana bez zmian.
+- Wycofanie (`Maintenance.exe /rollback`) przywraca program 0.2.0-beta.1 i kopię PRE_UPGRADE z danymi v12. Dane zmienione po aktualizacji (nowe importy, zadania) nie są przenoszone do wycofanej wersji.
+- Program 0.2.0-beta.1 **nie uruchomi się** na danych v13 (kod 3 instalatora / odmowa launchera) — to zabezpieczenie, nie błąd.
+- Przetestowano na zbudowanych pakietach: instalacja Beta 1, dane v12, aktualizacja do 0.3.0-beta.1, migracja, wycofanie, odmowa starszego programu (`VERIFY.md`, Sprint 11).
+
 ## Wycofanie aktualizacji (rollback)
 
 Do wycofania służy `Maintenance.exe /rollback` w katalogu programu (to nie jest „Odinstaluj”; IT: `Maintenance.exe /rollback /S /LOG=<plik>`):

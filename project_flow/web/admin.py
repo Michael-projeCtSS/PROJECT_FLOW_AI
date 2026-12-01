@@ -14,7 +14,7 @@ from .. import connect, control, reports
 from ..workflow import ROLES
 from . import auth, data
 
-APP_VERSION = '0.2.0-beta.1'
+APP_VERSION = '0.3.0-beta.1'
 
 
 def install(app, cfg, dbs, user_of, render) -> None:
