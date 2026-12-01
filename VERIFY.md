@@ -1,5 +1,22 @@
 # Raport weryfikacyjny
 
+## 2026-12-01 — Sprint 10: Deployment, Configuration & Pilot Readiness (`feature/sprint-10`, kandydat `release/v0.2.0-beta.1`)
+
+| Obszar | Test | Wynik |
+|---|---|---|
+| Punkt startowy | CI PR #33 @ `b1f6f53` (Linux, Windows, przeglądarka) | zielone; niestabilny test przeglądarkowy z przebiegu `push` naprawiony (`68cea5e`) |
+| Kanał launchera | `test_runtime_control` (healthz, token zatrzymania, zajęty port, własność runtime.json, kod pierwszego uruchomienia, PRE_UPGRADE, wycofanie, endpointy przed pierwszym administratorem, dziennik konsoli serwera, „Pierwsze kroki”) | PASS (11) |
+| Organizacja, słowniki, polityki, diagnostyka | `test_organisation` | PASS (8) |
+| Logowanie DEMO (P0) | `test_demo_login` (wszystkie konta przez formularz, role, brak obcych danych, wylogowanie, błędne hasło, zmiana konta, login skopiowany, panel tylko ze zweryfikowanymi kontami, zmienione hasło, restart, nowa sesja, LOCAL bez panelu, zajęty port) + `test_management_demo` (9 kont, po resecie, po aktualizacji) | PASS (6 + 7) |
+| Przeglądarka rzeczywista | `test_browser_smoke` z `PF_BROWSER_TESTS=1`: pulpity UAT + logowanie każdego konta obu demonstracji („Wypełnij” → „Zaloguj się” → wyloguj → ponownie, błędne hasło) | PASS (3) |
+| DEMO na żywo | dwa `start_demo.ps1` po kolei: druga sesja zajmuje 8766 i mówi o tym; Chrome loguje każde konto obu sesji | PASS |
+| Zbudowany pakiet | `test_windows_installer` (`PF_INSTALLER_TESTS=1`, pakiet bieżący + 9.9.9-upgrade-test) | **14 passed** (18 min) |
+| Launcher — sposoby uruchomienia | skrót (ShellExecute), PowerShell z potokiem, przechwycone wyjście: start, zatrzymanie, brak osieroconych procesów, dziennik UTF-8 z przyczyną zatrzymania, katalog zwolniony | PASS ×3 |
+| Wydajność | `tools/bench_http.py` 2000/5000 zadań × 4/8 użytkowników — `docs/PERFORMANCE.md` | SLA (4 użytkowników, ~2000 zadań) p95 218 ms |
+| Demonstracje | DEMO, DEMO-D ×3, DEMO-E (schemat 12/23), DEMO-F | odtwarzalne (bez różnic) |
+| Regresja | Windows `python -X warn_default_encoding -m pytest -q` | **763 passed, 22 skipped** (5 live, 3 przeglądarkowe bez `PF_BROWSER_TESTS`, 14 pakietowe bez `PF_INSTALLER_TESTS`); `pip check` bez błędów |
+| CI | GitHub Actions Windows (z krokiem instalatora) i Linux (z przeglądarką) | w toku (PR kandydata) |
+
 ## 2026-11-30 — Sprint 09: Engineering Workspace & UX (`feature/sprint-09`)
 
 | Obszar | Test | Wynik |

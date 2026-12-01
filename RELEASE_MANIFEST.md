@@ -1,49 +1,52 @@
-# Manifest wydania — ProjectFlow AI 0.1.0-alpha.2
+# Manifest wydania — ProjectFlow AI 0.2.0-beta.1
 
 | Pole | Wartość |
 |---|---|
-| Wersja aplikacji | `0.1.0-alpha.2` |
-| Gałąź kandydata | `fix/alpha2-final-hardening` |
-| Zweryfikowane drzewo kodu (SHA) | `53746ec18447caeff317bc49aad1a51e0b9500e8` |
-| Różnice kodu kandydata względem zweryfikowanego SHA | brak — kandydat dodaje wyłącznie dokumentację |
-| Schemat danych / kontroli | v11 / v21 |
+| Wersja aplikacji | `0.2.0-beta.1` |
+| Gałąź kandydata | `release/v0.2.0-beta.1` (z `feature/sprint-10`) |
+| Zweryfikowane drzewo kodu (SHA) | `454fde6a564986b89a59d6c559b21009231dd749` |
+| Różnice kandydata względem zweryfikowanego SHA | wyłącznie dokumentacja wydania (ten plik, `SPRINT_10_REPORT.md`, `STATUS.md`, `VERIFY.md`, `TASKS.md`) — bez zmian w `project_flow/`, `packaging/`, `tools/`, `tests/` |
+| Schemat danych / kontroli | v12 / v23 |
 | Lock zależności (SHA-256) | `7e4a1ff6ebbab37d0ed0766c53cfa281521157c4dbc37a092bc30a654c4415b7` |
-| Python / SQLite (generowanie) | 3.12.10 / 3.49.1 |
+| Python / SQLite | 3.12.10 / 3.49.1 |
 
-## Wyniki testów
+## Pakiet Windows (nieopublikowany, niepodpisany)
+
+| Pole | Wartość |
+|---|---|
+| Plik | `ProjectFlowAI-Setup-x64.exe` (lokalnie `dist\`, nie jest częścią repozytorium ani wydania) |
+| SHA-256 | `dc963aebf88be0c1f9ba5e06564a9415f3770ea259f4af768df6e0b0cf1013aa` |
+| Rozmiar | 38 542 848 B |
+| Zbudowany z | `454fde6` (`dirty_sources: false`), `tools/build_windows.py` |
+| Ładunek | 14 290 plików (97 MB przed kompresją), `payload.zip` SHA-256 `825994cedff13fe399b357cc0d0184e20aa9c2db8919c308ee6833cf17b98227` |
+| Kompilator C# | Roslyn `/deterministic` (.NET SDK 9.0.318) |
+| Podpis | **brak** (`signed: false`) — decyzja IT przed pilotażem |
+
+Suma dotyczy pakietu zbudowanego na tym komputerze. Inny interpreter bazowy albo inne pliki zależności dają inną sumę; zawartość jest wtedy opisana przez `build-manifest.json` i `files.sha256` w pakiecie. Podpisany pakiet będzie miał nową sumę, którą trzeba wpisać do notatek wydania.
+
+Pakiet testowany w scenariuszach z [SPRINT_10_REPORT.md](SPRINT_10_REPORT.md) (14 passed) był zbudowany z drzewa `9cef2d3` + zmian zatwierdzonych jako `a875b63`. Porównanie `files.sha256` z pakietem finalnym: wszystkie 14 289 plików identyczne poza `Dokumentacja/INSTALL.md` (opis trybu bez interfejsu) i `release.json` (commit). Test powtórzony na pakiecie finalnym: w toku przy publikacji (01–07 PASS).
+
+## Wyniki testów (drzewo `454fde6`)
 
 | Środowisko | Wynik |
 |---|---|
-| Windows 11, lokalnie (`python -X warn_default_encoding -m pytest -q`) | **670 passed, 5 skipped** (5 = testy live bramkowane); `pip check` bez błędów; świeża instalacja LOCAL z czystego checkoutu OK |
-| Linux, GitHub Actions | do potwierdzenia w zakładce Checks PR gałęzi `fix/alpha2-final-hardening`; poprzedni przebieg (`3760fe8`): 1 failed, 667 passed, 6 skipped — test kopii podczas zmian konfiguracji, naprawione w `53746ec` |
-| Windows, GitHub Actions | do potwierdzenia w zakładce Checks PR (limit 60 min); poprzedni przebieg (`3760fe8`): 1 failed, 668 passed, 5 skipped — surowy `PermissionError` przy odczycie podmienianego `config.json`, naprawione w `53746ec` |
+| Windows 11, lokalnie (`python -X warn_default_encoding -m pytest -q`) | **763 passed, 22 skipped** (5 live, 3 przeglądarkowe, 14 pakietowe — bramkowane); `pip check` bez błędów |
+| Windows 11, przeglądarka (`PF_BROWSER_TESTS=1`) | **3 passed** |
+| Windows 11, zbudowany pakiet (`PF_INSTALLER_TESTS=1`) | **14 passed** |
+| Linux, GitHub Actions (z przeglądarką) | w toku (PR kandydata) |
+| Windows, GitHub Actions (z budową i testem pakietu) | w toku (PR kandydata) |
 
-Scenariusze: core CLI, DEMO (P02/P03), DEMO-D (scenariusz, end-to-end, harmonogram), DEMO-E — raporty w `docs/examples/` odtwarzalne (krok CI `git diff --exit-code`). UAT: `tests/test_uat.py`. Szczegóły: `VERIFY.md`, `AUDIT_REMEDIATION.md`.
+Scenariusze DEMO, DEMO-D (×3), DEMO-E, DEMO-F i CLI: raporty w `docs/examples/` odtwarzalne bez różnic. Szczegóły: `VERIFY.md`, `SPRINT_10_REPORT.md`.
 
 ## Migracje
 
-| Baza | Wersje | Nowe |
+| Baza | Wersje | Nowe od Alpha 2 |
 |---|---|---|
-| dane | v1 → v11 | v11 `source_observations`, `source_checks.observation` (PF-004) |
-| kontrola | v1 → v21 | v18 `source_operators` (PF-002); v19 `mail_settings.trusted_authserv_id` (PF-003) |
-
-## Moduły
-
-| Moduł | Stan w kandydacie |
-|---|---|
-| Silnik (P00–P03) | XLSX tylko do odczytu, snapshoty, diff, routing, raporty |
-| Aplikacja WWW | pulpity ról, ACL na polach i kartach (PF-001/PF-006) |
-| Control | konta, projekty, operator danych (PF-002) |
-| Connect | wiele źródeł, kreator 10 kroków, chronologia odczytów (PF-004) |
-| Zatwierdzenia, Automate, Scheduler | bez zmian funkcjonalnych |
-| Copilot i dostawcy AI | domyślnie tryb lokalny; projekcja ACL pól |
-| Źródła live | foldery, SharePoint (makiety); dwie aktualności (PF-013) |
-| Centrum korespondencji | Graph tylko odczyt, zaufany serwer odbiorczy (PF-003), partie (PF-010), bez wysyłki |
-| Operations | kopie weryfikowane i strumieniowe (PF-005/PF-012), blokada katalogu (PF-007) |
-| Integration Center | stan PARTIAL poczty jako połączenie |
+| dane | v1 → v12 | v12 zadania dodatkowe |
+| kontrola | v1 → v23 | v22 znaczniki przeglądu, szkice kreatora, dostęp awaryjny z wygaśnięciem; v23 ustawienia organizacji, logo, słowniki, przegląd dostępu awaryjnego |
 
 ## Ograniczenia
 
-- Integracje live (tenant, SharePoint, skrzynka, SMB, płatne AI) niezweryfikowane; brak wysyłki poczty.
-- Otwarte decyzje PO/IT: PF-002 dostęp awaryjny, PF-003 atestacja nagłówków, PF-006 pola współdzielone, PF-008 SLA, PF-012 nośnik i podpis kopii, PF-013 progi aktualności.
-- Scalenie do `main`, tag i wydanie GitHub wymagają osobnej decyzji PO.
+- Pakiet niepodpisany, nieopublikowany. Integracje live niezweryfikowane, brak wysyłki poczty, tryb COMPANY zablokowany.
+- Brak testu na fabrycznie czystym Windows i na zapełnionym dysku.
+- Scalenie do `main`, tag, wydanie i dystrybucja instalatora wymagają decyzji PO ([docs/MERGE_PLAN.md](docs/MERGE_PLAN.md), [docs/RELEASE.md](docs/RELEASE.md)).
