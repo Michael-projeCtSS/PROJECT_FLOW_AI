@@ -99,3 +99,12 @@ fieldset { border:0; padding:0; margin:0; } legend { font-weight:600; margin-bot
 .ws-checklist li::marker { color:var(--text-3); font-weight:600; }
 .ws-checklist li.done { color:var(--text-2); }
 .ws-checklist li.done strong::after { content:" \2713"; color:var(--ok); }
+/* Sprint 10: login page — accounts of the isolated demo */
+.demo-accounts { margin-top:18px; padding-top:14px; border-top:1px solid var(--border); }
+.demo-accounts h3 { font-size:14px; margin:0 0 4px; }
+.demo-accounts > p { font-size:12.5px; margin:0 0 8px; }
+.demo-accounts-list { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:6px; }
+.demo-accounts-list li { display:flex; align-items:center; gap:10px; padding:7px 9px; border:1px solid var(--border); border-radius:var(--r-md, 8px); font-size:12.5px; }
+.demo-accounts-list li .grow { flex:1 1 auto; min-width:0; }
+.demo-accounts-list li strong { margin-right:6px; }
+.demo-accounts-list code { font-size:12px; word-break:break-all; }

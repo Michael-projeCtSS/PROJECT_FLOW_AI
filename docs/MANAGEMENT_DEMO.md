@@ -4,7 +4,7 @@
 
 ## Jak uruchomić
 
-- **Z instalatora:** ikona ProjectFlow AI → **Demonstracja dla kierownictwa**. Za pierwszym razem dane przygotowują się ok. 20–60 s, potem przeglądarka otwiera stronę logowania z listą kont demonstracyjnych. Zacznij od `f-kierownik`.
+- **Z instalatora:** ikona ProjectFlow AI → **Demonstracja dla kierownictwa**. Za pierwszym razem dane przygotowują się ok. 20–60 s, potem przeglądarka otwiera stronę logowania z sekcją „Konta demonstracyjne” (rola, login, hasło, przycisk „Wypełnij”; [DEMO_ACCOUNTS.md](DEMO_ACCOUNTS.md)). Zacznij od `f-kierownik`.
 - **Reset:** launcher → Więcej → **Resetuj demonstrację**. Reset usuwa i odtwarza **wyłącznie** katalog demonstracji (`%LOCALAPPDATA%\ProjectFlowAI-Demo`, znacznik `.pf-demo`). Odmawia, gdy demonstracja działa albo gdy katalog nie ma znacznika. Dane lokalne (LOCAL) nie są nigdy dotykane (testy: `tests/test_management_demo.py`).
 - **Bez instalatora (IT, deweloper):** `python -m project_flow.web --demo-management --home <pusty katalog>` (127.0.0.1).
 

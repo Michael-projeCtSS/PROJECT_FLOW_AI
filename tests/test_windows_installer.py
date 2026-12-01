@@ -11,6 +11,8 @@ stop and restart (data kept) · locked program files during an upgrade (refused,
 installation (old version intact, next run cleans up) · upgrade while running (stopped by token, PRE_UPGRADE backup,
 previous kept, new version serves the data) · rollback (previous program + PRE_UPGRADE data) · downgrade on newer data
 refused · uninstall keeps data · reinstall serves the old data · uninstall with explicit purge.
+Sprint 10 (P0 login): the management demo started by the installed launcher — every account listed on its login page
+logs in through the real form, before and after the upgrade; the LOCAL login page never lists accounts.
 """
 import http.cookiejar
 import json
@@ -63,12 +65,14 @@ def env():
     if existing and 'pf ąę' not in existing['InstallLocation']:
         pytest.skip(f'a real ProjectFlow AI installation exists ({existing["InstallLocation"]}) — not touched by tests')
     base = Path(os.environ.get('TEMP', r'C:\Temp')) / f'pf ąę {uuid.uuid4().hex[:4]}'
-    e = {'base': base, 'target': base / 'Programy ść' / 'ProjectFlow AI', 'data': base / 'Dane Użytkownika', 'logs': base / 'logi'}
+    e = {'base': base, 'target': base / 'Programy ść' / 'ProjectFlow AI', 'data': base / 'Dane Użytkownika', 'logs': base / 'logi',
+         'demo': base / 'Demonstracja ąę'}
     e['logs'].mkdir(parents=True)
     yield e
     launcher = e['target'] / 'ProjectFlow AI.exe'
     if launcher.exists():
         run(launcher, '--stop', '--data', str(e['data']))
+        run(launcher, '--stop', '--demo', '--data', str(e['demo']))
     if (e['target'] / 'Maintenance.exe').exists():
         run(e['target'] / 'Maintenance.exe', '/uninstall', '/S', f'/DATA={e["data"]}')
     shutil.rmtree(base, ignore_errors=True)
@@ -78,9 +82,9 @@ def install(e, setup=SETUP, *extra, log='install.log'):
     return run(setup, '/S', f'/D={e["target"]}', f'/DATA={e["data"]}', '/NODESKTOP', '/NOSTARTMENU', f'/LOG={e["logs"] / log}', *extra)
 
 
-def launcher(e, mode, *extra):
+def launcher(e, mode, *extra, data=None):
     result = e['logs'] / f'launcher-{mode.strip("-")}-{uuid.uuid4().hex[:6]}.json'
-    p = run(e['target'] / 'ProjectFlow AI.exe', mode, '--data', str(e['data']), '--result', str(result), *extra)
+    p = run(e['target'] / 'ProjectFlow AI.exe', mode, '--data', str(data or e['data']), '--result', str(result), *extra, timeout=300)
     return p.returncode, json.loads(result.read_text(encoding='utf-8')) if result.exists() else {}
 
 
@@ -99,6 +103,28 @@ def call(url, data=None, jar=None, headers=None):
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
         return None
+
+
+def demo_logins(e):
+    """Sprint 10 (P0 login): the management demo started by the INSTALLED launcher (--demo, its own data directory);
+    every account listed on its login page logs in through the real form and reaches its project or the administration."""
+    code, result = launcher(e, '--start', '--demo', data=e['demo'])
+    assert code == 0 and result['ok'], result
+    url = result['url']
+    assert json.loads(call(url + 'healthz')[1])['mode'] == 'DEMO'
+    page = call(url + 'login')[1]
+    listed = dict(re.findall(r'data-demo-fill data-username="([^"]+)" data-password="([^"]+)"', page))
+    assert len(listed) == 9 and {'admin', 'f-kierownik', 'f-akpia', 'f-rozruch', 'f-operator'} <= set(listed), sorted(listed)
+    for username, password in listed.items():
+        jar = http.cookiejar.CookieJar()
+        token = re.search(r'name="csrf" value="([^"]+)"', call(url + 'login', jar=jar)[1]).group(1)
+        status, _, headers = call(url + 'login', {'csrf': token, 'username': username, 'password': password}, jar=jar)
+        assert status == 303 and headers['location'] == '/', username
+        where = 'admin' if username in ('admin', 'f-operator') else 'p/WTP-P1/dashboard'
+        assert call(url + where, jar=jar)[0] == 200, (username, where)
+    code, result = launcher(e, '--stop', '--demo', data=e['demo'])
+    assert code == 0 and result['ok'], result
+    return listed
 
 
 def version_of(e):
@@ -173,6 +199,13 @@ def test_06_stop_and_restart_keep_the_data(env):
     assert call(env['url'] + 'setup')[0] == 403  # the administrator exists: the first-run wizard stays closed
 
 
+def test_06b_management_demo_from_the_launcher_every_account_logs_in(env):
+    page = call(env['url'] + 'login')[1]
+    assert 'data-demo-fill' not in page and 'Konta demonstracyjne' not in page  # LOCAL: never a list of accounts
+    demo_logins(env)
+    assert (env['demo'] / '.pf-demo').exists() and call(env['url'] + 'setup')[0] == 403  # LOCAL untouched by the demo
+
+
 def test_07_locked_program_files_block_the_upgrade_and_keep_the_old_version(env):
     if NEXT is None:
         pytest.skip('PF_INSTALLER_NEXT not built')
@@ -217,6 +250,8 @@ def test_09_upgrade_while_running_keeps_data_and_previous_version(env):
     assert call(env['url'] + 'setup')[0] == 403  # same accounts after the upgrade
     assert json.loads((env['data'] / 'app_version.json').read_text(encoding='utf-8'))['previous'] == old
     env['old'], env['new'] = old, new
+    demo_logins(env)  # the demo made by the previous version: opened by the new one (PRE_UPGRADE), every account still logs in
+    assert list((env['demo'] / 'backups').glob('*-pre_upgrade.zip'))
 
 
 def test_10_rollback_restores_previous_program_and_pre_upgrade_data(env):

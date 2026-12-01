@@ -65,21 +65,29 @@ def main(argv: list[str] | None = None) -> int:
         return run_local(args)
     if args.demo_management:
         return run_management_demo(args)
+    from .. import runtime_control
+    try:  # Sprint 10 (P0 login): a busy port is never shared — a second server would print its accounts and then fail to
+        # bind, while the browser keeps talking to the previous session (or another installation) with other passwords
+        port = runtime_control.choose_port(args.host, args.port or DEFAULT_PORT)
+    except runtime_control.ControlError as exc:
+        print(f'Uruchomienie wstrzymane: {exc}', file=sys.stderr)
+        return 2
+    if port != (args.port or DEFAULT_PORT):
+        print(f'Port {args.port or DEFAULT_PORT} jest zajęty (inna aplikacja albo poprzednia demonstracja) — ta sesja używa portu {port}.')
     if args.demo:
         ws = prepare_demo(Path('runtime/demo'), password=os.environ.get('PROJECTFLOW_DEMO_PASSWORD') or None,
                         include_demo_d=True)
         cfg = WebConfig(data_db=ws['data_db'], auth_db=ws['auth_db'], root=ws['root'], clock=lambda: demo.REPORT_NOW,
-                        demo=True, bind_host=args.host, scheduler_thread=True)
+                        demo=True, bind_host=args.host, scheduler_thread=True, demo_accounts=dict(ws['users']))
         print(f"Tryb demonstracyjny — dane syntetyczne w {ws['workdir']}")
         if os.environ.get('PROJECTFLOW_DEMO_PASSWORD'):
             print('Konta demo: ' + ', '.join(ws['users']) + ' (hasło z PROJECTFLOW_DEMO_PASSWORD)')
         else:
-            print('Konta demo (hasła jednorazowe dla tej sesji, zapisane też w demo-credentials.txt):')
+            print('Konta demo (hasła jednorazowe dla TEJ sesji; lista kont jest też na stronie logowania):')
             for user, password in ws['users'].items():
                 print(f'  {user:10s} {password}')
     else:
         cfg = WebConfig(data_db=args.data_db, auth_db=args.auth_db, root=args.root, bind_host=args.host)
-    port = args.port or DEFAULT_PORT
     print(f'Otwórz w przeglądarce: http://{args.host}:{port}/')
     import uvicorn
     uvicorn.run(create_app(cfg), host=args.host, port=port, log_level='warning')
@@ -104,7 +112,7 @@ def run_management_demo(args) -> int:
         print(f'Uruchomienie wstrzymane: {exc}', file=sys.stderr)
         return 2
     token = secrets.token_urlsafe(24)
-    accounts = {u: demo_f.USER_PASSWORD for u in demo_f.USERS}
+    accounts = demo_f.accounts()  # every account of the scenario with the password it sets (verified again in create_app)
     cfg = WebConfig(data_db=lay.data_db, auth_db=lay.auth_db, root=lay.root, clock=lambda: demo_f.NOW, demo=True, mode='DEMO', home=lay.home,
                     control_token=token, instance=runtime_control.fingerprint(conf.get('instance_id', '')), demo_accounts=accounts)
     import uvicorn

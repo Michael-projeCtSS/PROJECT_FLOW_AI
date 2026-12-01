@@ -27,7 +27,17 @@
         <div class="field"><label for="password">Hasło</label><input class="input" id="password" name="password" type="password" autocomplete="current-password" required></div>
         <button class="btn btn-primary" type="submit">Zaloguj się</button>
       </form>
-      {% if demo and demo_accounts %}<div class="u-mt18 faint"><strong>Demonstracja — dane syntetyczne (pompownia P1).</strong> Konta: {% for u in demo_accounts %}<code>{{ u }}</code>{% if not loop.last %}, {% endif %}{% endfor %}; hasło: <code>{{ demo_accounts.values()|first }}</code>. Zacznij od <code>f-kierownik</code>.</div>
+      {% if demo and demo_panel %}<section class="demo-accounts" id="demo-accounts" aria-labelledby="demo-accounts-title">
+        <h3 id="demo-accounts-title">Konta demonstracyjne</h3>
+        <p class="faint">Demonstracja — dane syntetyczne tej sesji; hasła sprawdzone w bazie kont przy starcie. „Wypełnij” uzupełnia formularz — zaloguj się przyciskiem powyżej.</p>
+        <ul class="demo-accounts-list">
+          {% for a in demo_panel %}{% set role_text = a.roles|map('label')|join(', ') if a.roles else ('Administrator' if a.system_role == 'ADMIN' else a.display_name) %}<li data-demo-account="{{ a.username }}">
+            <div class="grow"><strong>{{ role_text }}</strong>{% if a.display_name != role_text %} <span class="faint">{{ a.display_name }}</span>{% endif %}
+              <div><code>{{ a.username }}</code> · {% if a.password %}<code>{{ a.password }}</code>{% else %}<span class="faint">hasło zmienione w tej demonstracji</span>{% endif %}</div></div>
+            {% if a.password %}<button class="btn btn-sm" type="button" data-demo-fill data-username="{{ a.username }}" data-password="{{ a.password }}" aria-label="Wypełnij formularz kontem {{ a.username }}">Wypełnij</button>{% endif %}
+          </li>{% endfor %}
+        </ul>
+      </section>
       {% elif demo %}<p class="u-mt18 faint">Tryb demonstracyjny: konta i jednorazowe hasła wypisał skrypt startowy.</p>{% endif %}
     </div>
   </section>

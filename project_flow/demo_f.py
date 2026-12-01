@@ -44,6 +44,12 @@ USERS = {  # username: (display name, department, role) — role accounts, no re
 OPERATOR = 'f-operator'
 
 
+def accounts() -> dict[str, str]:
+    """Every account of the scenario with the password the scenario sets (administrator, seven roles, data operator).
+    The login page of the management demo lists them only after checking each one against the account database."""
+    return {'admin': ADMIN_PASSWORD, **{u: USER_PASSWORD for u in USERS}, OPERATOR: ADMIN_PASSWORD}
+
+
 def _task(tid, title, dept, status, due, public=None):
     summary, pstatus, pdue, approved = public or (None, None, None, 'NO')
     return [PROJECT, tid, title, dept, f'Lider: {dept}', status, due, '2026-12-01', summary, pstatus, pdue, approved]

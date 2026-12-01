@@ -41,7 +41,8 @@ CORE_FILES = ('python.exe', 'pythonw.exe', 'python3.dll', 'python312.dll', 'vcru
 SECRET_ALWAYS = re.compile(r'(^|/)(\.env.*|.*\.pfx|.*\.p12|id_rsa.*|credentials.*\.json|.*\.kdbx)$', re.I)
 SECRET_APP = re.compile(r'(^|/)(.*\.pem|.*\.key|secrets?\.(json|ya?ml|txt|ini|cfg))$', re.I)
 PUBLIC_ALLOWED = {'runtime/sp/certifi/cacert.pem'}  # the public CA bundle of certifi
-USER_DOCS = ('docs/USER_GUIDE.md', 'docs/ADMIN_GUIDE.md', 'docs/INSTALL.md', 'docs/UPGRADE.md', 'docs/MANAGEMENT_DEMO.md', 'docs/LICENSES.md')
+USER_DOCS = ('docs/USER_GUIDE.md', 'docs/ADMIN_GUIDE.md', 'docs/INSTALL.md', 'docs/UPGRADE.md', 'docs/MANAGEMENT_DEMO.md', 'docs/DEMO_ACCOUNTS.md',
+             'docs/LICENSES.md')
 EPOCH = (2026, 1, 1, 0, 0, 0)
 PTH = 'Lib\nDLLs\nsp\nimport site\n'  # python312._pth: the runtime's whole module search path
 

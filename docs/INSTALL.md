@@ -66,7 +66,7 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -X warn_default_encoding -m pytest -q
 ```
 
-Demo: `.\start_demo.ps1` (hasła w `runtime/demo/session-*/demo-credentials.txt`). LOCAL: `.\start_local.ps1`. Demonstracja dla kierownictwa: `.\.venv\Scripts\python.exe -m project_flow.web --demo-management` ([MANAGEMENT_DEMO.md](MANAGEMENT_DEMO.md)). Budowa instalatora: `.\.venv\Scripts\python.exe tools\build_windows.py` → `dist\` ([PACKAGING.md](PACKAGING.md)).
+Demo: `.\start_demo.ps1` albo `start_demo.bat` (konta i hasła tej sesji na stronie logowania i w konsoli — [DEMO_ACCOUNTS.md](DEMO_ACCOUNTS.md)). LOCAL: `.\start_local.ps1`. Demonstracja dla kierownictwa: `.\.venv\Scripts\python.exe -m project_flow.web --demo-management` ([MANAGEMENT_DEMO.md](MANAGEMENT_DEMO.md)). Budowa instalatora: `.\.venv\Scripts\python.exe tools\build_windows.py` → `dist\` ([PACKAGING.md](PACKAGING.md)).
 
 Drugi administrator z konsoli (z kodu źródłowego):
 

@@ -265,6 +265,53 @@ def login(b: Browser, base: str, username: str, password: str) -> bool:
     return '/login' not in b.js('location.pathname')
 
 
+def _load(b: Browser, script: str) -> None:
+    """Run a script that starts a navigation (a real click / form submission) and wait for the next page."""
+    b.events = [e for e in b.events if e.get('method') != 'Page.loadEventFired']
+    b.js(script)
+    b.wait_for('Page.loadEventFired')
+
+
+def demo_logins(base: str, wrong_password_for: str | None = None) -> dict:
+    """Sprint 10 (P0 login): every account listed in the "Konta demonstracyjne" panel of an isolated demo, in a real
+    browser: click "Wypełnij" (app.js fills the form), click "Zaloguj się" (normal form, CSRF, authentication), check the
+    page after login, log out, log in again; optionally a wrong password first. Nothing is injected into the session."""
+    executable = find_browser()
+    if not executable:
+        return {'skipped': 'brak przeglądarki Chrome/Edge w systemie'}
+    b = Browser(executable)
+    rows = []
+    try:
+        b.goto(base + '/login')
+        accounts = b.js("[...document.querySelectorAll('[data-demo-fill]')].map(x => x.dataset.username)") or []
+        if wrong_password_for:
+            b.js(f"document.querySelector('#username').value = {json.dumps(wrong_password_for)};"
+                 "document.querySelector('#password').value = 'zle-haslo-demo-123';")
+            _load(b, "document.querySelector('form[action=\"/login\"] button[type=submit]').click()")
+            rows.append({'user': wrong_password_for, 'wrong_password_rejected': b.js('location.pathname') == '/login' and
+                         'Nieprawidłowy login lub hasło' in (b.js('document.body.innerText') or '')})
+        for username in accounts:
+            row = {'user': username}
+            for attempt in ('first', 'again'):
+                b.goto(base + '/login')
+                b.errors()
+                b.js(f"document.querySelector('[data-demo-fill][data-username={json.dumps(username)}]').click()")
+                row[f'{attempt}_filled'] = b.js("document.querySelector('#username').value") == username and bool(b.js(
+                    "document.querySelector('#password').value"))
+                _load(b, "document.querySelector('form[action=\"/login\"] button[type=submit]').click()")
+                row[f'{attempt}_path'] = b.js('location.pathname')
+                row[f'{attempt}_logged_in'] = row[f'{attempt}_path'] != '/login' and bool(b.js("!!document.querySelector('form[action=\"/logout\"]')"))
+                row[f'{attempt}_text'] = (b.js('document.body.innerText') or '')[:4000]
+                row[f'{attempt}_errors'] = b.errors()
+                if row[f'{attempt}_logged_in']:  # the confirmation dialog is a convenience of app.js; the POST is the real one
+                    _load(b, "document.querySelector('form[action=\"/logout\"]').submit()")
+                    row[f'{attempt}_logged_out'] = b.js('location.pathname') == '/login'
+            rows.append(row)
+    finally:
+        b.close()
+    return {'browser': Path(executable).name, 'base': base, 'accounts': rows}
+
+
 def run(base: str, users: dict, viewports: list[str], themes: list[str], shots: Path | None, keyboard: bool, shot_filter: str = '') -> dict:
     executable = find_browser()
     if not executable:

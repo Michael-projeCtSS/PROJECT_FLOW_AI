@@ -23,6 +23,18 @@
     });
   });
 
+  /* Sprint 10: isolated demo only — fill the login form with a listed account (the form is still submitted normally) */
+  $$('[data-demo-fill]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var u = $('#username'), p = $('#password');
+      if (!u || !p) return;
+      u.value = b.getAttribute('data-username');
+      p.value = b.getAttribute('data-password');
+      var submit = u.form && u.form.querySelector('button[type="submit"]');
+      if (submit) submit.focus();
+    });
+  });
+
   /* sidebar */
   var app = $('#app');
   if (app && store.get('pf-collapsed') === '1') app.classList.add('collapsed');

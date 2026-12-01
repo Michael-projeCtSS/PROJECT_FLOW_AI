@@ -29,7 +29,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from .. import reports
 from ..store import connect as connect_data
 from .. import approvals, automate, connect, control, scheduler
-from . import auth, data
+from . import auth, data, demo_accounts
 from .i18n import column, dept_tone, initials, t, tone
 
 HERE = Path(__file__).parent
@@ -90,11 +90,13 @@ class WebConfig:
     setup_token: str | None = None  # first-run wizard code printed in the console while no administrator exists
     control_token: str | None = None  # Sprint 10: launcher control channel (runtime.json); None = no shutdown endpoint
     instance: str = ''              # fingerprint of the installation identity, answered by /healthz
-    demo_accounts: dict = field(default_factory=dict)  # management demo: synthetic accounts shown on the login page
+    demo_accounts: dict = field(default_factory=dict)  # isolated demo only: {username: password} of THIS session (login page panel)
 
     def __post_init__(self):
         if not self.mode:
             self.mode = 'DEMO' if self.demo else 'LOCAL'
+        if self.demo_accounts and not (self.demo and self.mode == 'DEMO'):
+            raise ValueError('demo accounts are shown only in an isolated demo (never LOCAL, TEST or COMPANY)')
 
 
 class LoginRequired(Exception):
@@ -121,6 +123,8 @@ def create_app(cfg: WebConfig) -> FastAPI:
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=list(cfg.allowed_hosts))
     app.mount('/static', StaticFiles(directory=str(HERE / 'static')), name='static')
     throttle = auth.LoginThrottle()
+    # Sprint 10: login page panel of the isolated demo — passwords checked against the database now (demo_accounts.py)
+    demo_panel = demo_accounts.verified(cfg.auth_db, cfg.demo_accounts) if cfg.demo and cfg.demo_accounts else []
 
     @app.middleware('http')
     async def security_headers(request: Request, call_next):
@@ -231,7 +235,11 @@ def create_app(cfg: WebConfig) -> FastAPI:
 
     def login_form(request: Request, error: str = '', status: int = 200) -> HTMLResponse:
         token = secrets.token_urlsafe(32)
-        response = render(request, 'login.html', {'login_csrf': token, 'error': error, 'demo_accounts': cfg.demo_accounts}, status)
+        panel = []
+        if cfg.demo and demo_panel:
+            with dbs() as (_, aconn):
+                panel = demo_accounts.current(aconn, demo_panel)
+        response = render(request, 'login.html', {'login_csrf': token, 'error': error, 'demo_panel': panel}, status)
         response.set_cookie(LOGIN_COOKIE, token, httponly=True, samesite='strict', secure=cfg.secure_cookies, path='/login')
         return response
 
@@ -249,7 +257,7 @@ def create_app(cfg: WebConfig) -> FastAPI:
         if not auth.same(form.get('csrf'), request.cookies.get(LOGIN_COOKIE)):
             return render(request, 'error.html', {'title': 'Sesja formularza wygasła',
                                                   'message': 'Odśwież stronę logowania i spróbuj ponownie.'}, 403)
-        username = form.get('username', '')[:40]
+        username = form.get('username', '').strip().lower()[:40]  # logins are lowercase (control.USERNAME); copied spaces do not matter
         if throttle.blocked(username):
             return login_form(request, 'Zbyt wiele nieudanych prób. Spróbuj ponownie za kilka minut.', 429)
         with dbs() as (_, aconn):
