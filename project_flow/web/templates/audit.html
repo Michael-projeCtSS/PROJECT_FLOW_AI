@@ -1,0 +1,18 @@
+{% extends 'base.html' %}{% from '_ui.html' import icon, badge, empty, page_head %}
+{% block title %}Historia operacji{% endblock %}
+{% block content %}
+{{ page_head('Historia operacji', (('Administracja', '/admin'), ('Historia operacji', '')), 'Rejestr tylko do dopisywania: kto, kiedy, co zmienił, poprzednia i nowa wartość, wynik. Bez haseł, tokenów i sekretów.') }}
+<form class="card toolbar u-rounded u-mb16" action="/admin/audit">
+  <label class="sr-only" for="f-project">Projekt</label><input class="input" id="f-project" name="project" value="{{ filters.project_id }}" placeholder="Projekt">
+  <label class="sr-only" for="f-actor">Użytkownik</label><input class="input" id="f-actor" name="actor" value="{{ filters.actor }}" placeholder="Użytkownik">
+  <label class="sr-only" for="f-action">Operacja</label><select class="input" id="f-action" name="action"><option value="">Każda operacja</option>{% for a in actions %}<option value="{{ a }}" {% if a == filters.action %}selected{% endif %}>{{ a }}</option>{% endfor %}</select>
+  <label class="faint" for="f-since">Od</label><input class="input" id="f-since" type="date" name="since" value="{{ filters.since }}">
+  <label class="faint" for="f-until">Do</label><input class="input" id="f-until" type="date" name="until" value="{{ filters.until }}">
+  <button class="btn btn-primary" type="submit">{{ icon('search', 'i-sm') }}Filtruj</button>
+</form>
+<section class="card">
+  {% if entries %}<div class="table-wrap"><table class="table"><thead><tr><th>Czas (UTC)</th><th>Kto</th><th>Operacja</th><th>Projekt</th><th>Obiekt</th><th>Było</th><th>Jest</th><th>Wynik</th></tr></thead>
+    <tbody>{% for a in entries %}<tr><td>{{ a.at }}</td><td>{{ a.actor }}</td><td>{{ a.action }}</td><td>{{ a.project_id or '—' }}</td><td>{{ a.target or '—' }}</td><td class="faint"><code>{{ a.old or '—' }}</code></td><td class="faint"><code>{{ a.new or '—' }}</code></td><td><span class="badge {{ 'ok' if a.result == 'OK' else 'danger' }}">{{ a.result }}</span></td></tr>{% endfor %}</tbody></table></div>
+  {% else %}{{ empty('Brak operacji dla wybranych filtrów', '', 'clock') }}{% endif %}
+</section>
+{% endblock %}

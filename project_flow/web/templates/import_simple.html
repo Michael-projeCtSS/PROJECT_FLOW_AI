@@ -1,0 +1,30 @@
+{% extends 'base.html' %}{% from '_ui.html' import icon, badge %}
+{% block title %}Import · {{ src.name }}{% endblock %}
+{% block content %}
+<header class="ws-head"><div><h1>Podłącz plik Excel · {{ src.name }}</h1>
+  <p class="faint">Tryb prosty · {{ project.project_id }} · {{ src.type }}. Plik nie jest modyfikowany. Propozycja nie jest stosowana automatycznie — sprawdź i potwierdź; potem podgląd i zatwierdzenie jak w pełnym kreatorze.</p></div>
+  <div class="actions"><a class="btn" href="/admin/sources/{{ src.source_id|urlencode }}">Anuluj</a></div></header>
+{% if error %}<div class="banner danger" role="alert">{{ icon('alert') }}<div><strong>{{ error }}</strong></div></div>{% endif %}
+<form method="post" action="/admin/sources/{{ src.source_id|urlencode }}/import" class="card">
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="sha" value="{{ state.sha }}"><input type="hidden" name="config" value="{}"><input type="hidden" name="step" value="20">
+  <div class="card-head"><h2>{{ icon('file') }}Propozycja</h2><span class="faint">arkusz „{{ proposal.sheet }}” · wiersz nagłówków {{ proposal.header_row }}{% if not proposal.detected %} (nie rozpoznano nagłówków — sprawdź w trybie zaawansowanym){% endif %} · {{ proposal.total }} wierszy danych</span></div>
+  <div class="table-wrap"><table class="table">
+    <thead><tr><th>Kolumna w pliku</th><th>Pole w aplikacji</th><th>Pewność</th><th class="hide-sm">Przykład</th></tr></thead>
+    <tbody>{% for c in proposal.columns %}{% set i = loop.index0 %}<tr>
+      <td><strong>{{ c.header }}</strong></td>
+      <td><select class="input" name="field__{{ i }}" aria-label="Pole dla kolumny {{ c.header }}"><option value="">— nie importuj —</option>
+        {% for f in (proposal.fields|list + ([c.field] if c.level == 'APPROVED' and c.field not in proposal.fields else [])) %}<option value="{{ f }}" {% if chosen.get(c.header) == f %}selected{% endif %}>{{ f|col }}</option>{% endfor %}</select>
+        {% if c.level == 'AMBIGUOUS' %}<span class="ws-fact">pasuje do: {{ c.options|join(', ') }} — wybierz ręcznie</span>{% endif %}</td>
+      <td><span class="badge {{ {'APPROVED': 'ok', 'EXACT': 'ok', 'PARTIAL': 'warn', 'AMBIGUOUS': 'danger', 'NONE': 'neutral'}[c.level] }} plain">{{ levels[c.level] }}</span></td>
+      <td class="hide-sm faint">{{ (proposal.rows[0][proposal.headers.index(c.header)] if proposal.rows and proposal.headers.index(c.header) < proposal.rows[0]|length else '') or '—' }}</td></tr>{% endfor %}
+    </tbody></table></div>
+  <div class="card-body form-stack">
+    <label>Identyfikator rekordu (klucz)<select class="input" name="key">{% for f in proposal.fields %}<option value="{{ f }}" {% if proposal.key == f %}selected{% endif %}>{{ f|col }}</option>{% endfor %}</select></label>
+    {% if proposal.required %}<p class="ws-note">Pola wymagane dla tego typu: {{ proposal.required|join(', ') }}.</p>{% endif %}
+    {% if proposal.status_map %}<p class="ws-note">Statusy z pliku zamienione na słownik aplikacji: {% for k, v in proposal.status_map.items() %}„{{ k }}” → {{ v }}{% if not loop.last %}, {% endif %}{% endfor %}.</p>{% endif %}
+    <label class="ws-check"><input type="checkbox" name="confirm" value="1" required> Sprawdziłem propozycję mapowania</label>
+  </div>
+  <div class="card-foot ws-foot"><button class="btn" type="submit" name="action" value="advanced" formnovalidate>Przejdź do trybu zaawansowanego</button>
+    <button class="btn btn-primary" type="submit" name="action" value="next">Dalej: podgląd</button></div>
+</form>
+{% endblock %}

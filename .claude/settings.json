@@ -1,1 +1,61 @@
-{"permissions":{"deny":["Read(./.env)","Read(./.env.*)","Read(./private/**)","Read(./runtime/**)"]}}
+{
+  "permissions": {
+    "disableBypassPermissionsMode": "disable",
+    "allow": [
+      "Bash(git push origin *)",
+      "PowerShell(git push origin *)"
+    ],
+    "deny": [
+      "Read(.env)",
+      "Read(.env.*)",
+      "Read(!.env.example)",
+      "Read(./private/**)",
+      "Read(./runtime/**)",
+      "Read(./logs/**)",
+      "Read(**/secrets/**)",
+      "Read(*.pem)",
+      "Read(*.key)",
+      "Read(*.pfx)",
+      "Read(*.p12)",
+      "Read(~/.ssh/**)",
+      "Read(~/.aws/**)",
+      "Read(~/.azure/**)",
+      "Read(~/.git-credentials)",
+      "Read(~/.config/gh/**)",
+      "Read(~/AppData/Roaming/GitHub CLI/**)",
+      "Edit(./.claude/settings.json)",
+      "Edit(./.claude/settings.local.json)",
+      "PowerShell(Get-Content *.env*)",
+      "PowerShell(Get-Content *private*)",
+      "PowerShell(Get-Content *runtime*)",
+      "PowerShell(Select-String *.env*)",
+      "PowerShell(Copy-Item *.env*)",
+      "Bash(gh auth token*)",
+      "PowerShell(gh auth token*)",
+      "Bash(git push --force*)",
+      "Bash(git push -f*)",
+      "Bash(git push * --force*)",
+      "Bash(git push * -f*)",
+      "Bash(git push * +*)",
+      "PowerShell(git push --force*)",
+      "PowerShell(git push -f*)",
+      "PowerShell(git push * --force*)",
+      "PowerShell(git push * -f*)",
+      "PowerShell(git push * +*)",
+      "Bash(gh repo delete*)",
+      "Bash(gh repo create * --public*)",
+      "Bash(gh repo edit * --visibility*)",
+      "PowerShell(gh repo delete*)",
+      "PowerShell(gh repo create * --public*)",
+      "PowerShell(gh repo edit * --visibility*)"
+    ],
+    "ask": [
+      "Bash(gh pr merge*)",
+      "PowerShell(gh pr merge*)",
+      "Bash(git reset --hard*)",
+      "PowerShell(git reset --hard*)",
+      "Bash(git clean -f*)",
+      "PowerShell(git clean -f*)"
+    ]
+  }
+}

@@ -1,0 +1,20 @@
+{% extends 'base.html' %}{% from '_ui.html' import icon, page_head %}
+{% block title %}Integration Center{% endblock %}
+{% block content %}
+{{ page_head('Integration Center', (('Administracja', '/admin'), ('Integration Center', '')), 'Stan wszystkich integracji w jednym miejscu. Każdy status pochodzi z modułu, który za niego odpowiada; „połączona” oznacza wyłącznie konfigurację zweryfikowaną testem albo udanym rzeczywistym odczytem.') }}
+<div class="banner info" role="note">{{ icon('info') }}<div><strong>Tryb {{ mode }}</strong><p>Integracje zewnętrzne są domyślnie wyłączone; poczta i pliki tylko do odczytu; brak wysyłki wiadomości.</p></div></div>
+<div class="grid grid-2">
+  {% for s in sections %}
+  <section class="card" id="ic-{{ s.key }}">
+    <div class="card-head"><h2>{{ icon(s.icon) }}{{ s.title }}</h2><span class="badge {{ s.tone }}" id="state-{{ s.key }}">{{ s.state }}</span></div>
+    <div class="card-body">
+      <ul class="pf-ic-details">{% for d in s.details %}<li class="faint">{{ d }}</li>{% endfor %}</ul>
+      {% if s.checked_at %}<p class="faint">Ostatnia weryfikacja: {{ s.checked_at }}</p>{% endif %}
+      {% if s.rows %}<div class="table-wrap"><table class="table"><thead><tr><th>Element</th><th>Rodzaj</th><th>Stan</th></tr></thead>
+        <tbody>{% for r in s.rows %}<tr><td>{{ r.name }}</td><td>{{ r.kind }}</td><td>{{ r.value }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+      <div class="actions">{% for a in s.actions %}{% if a.href %}<a class="btn" href="{{ a.href }}">{{ a.label }}</a>{% else %}<span class="btn" aria-disabled="true" title="{{ a.unavailable }}">{{ a.label }}</span> <span class="faint">niedostępne: {{ a.unavailable }}</span>{% endif %}{% endfor %}</div>
+    </div>
+  </section>
+  {% endfor %}
+</div>
+{% endblock %}

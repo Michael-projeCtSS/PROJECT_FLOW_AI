@@ -1,0 +1,44 @@
+{% extends 'base.html' %}{% from '_ui.html' import icon, empty, page_head, badge %}
+{% block title %}Centrum informacji{% endblock %}
+{% block content %}
+<header class="ws-head"><div><h1>Centrum informacji <span class="ws-sub">· {{ access.project_id }}</span></h1>
+  <p class="faint">Co się zmieniło, dlaczego Cię to dotyczy, czy musisz coś zrobić, do kiedy, kto odpowiada i skąd pochodzi informacja. Powtarzające się zdarzenia o tym samym rekordzie są zgrupowane.</p></div></header>
+<nav class="ws-summary" aria-label="Kategorie">
+  <a class="ws-counter {{ 'info' if not category else 'quiet' }}" href="?"><strong>{{ counts.values()|sum }}</strong><span>wszystkie</span></a>
+  {% for key, name in categories.items() %}<a class="ws-counter {{ ('danger' if key == 'DEADLINE' else 'warn' if key in ('ACTION', 'WARNING') else 'info') if counts[key] else 'quiet' }}" href="?category={{ key }}" {% if category == key %}aria-current="true"{% endif %}><strong>{{ counts[key] }}</strong><span>{{ name }}</span></a>{% endfor %}
+</nav>
+<section class="card" aria-label="Informacje">
+  {% if groups %}<ul class="list ws-list">{% for g in groups %}
+    <li><span class="attention-mark {{ g.tone }}"></span><div class="grow">
+      <div class="title"><span class="badge {{ g.tone }} plain">{{ g.label }}</span> {% if g.href %}<a href="{{ g.href }}">{{ g.subject }}</a>{% else %}{{ g.subject }}{% endif %}{% if g.count > 1 %} <span class="faint">· {{ g.count }} zdarzenia</span>{% endif %}</div>
+      <div class="sub"><strong>Co:</strong> {{ g.what|join('; ') }}</div>
+      <div class="sub"><strong>Dlaczego Ty:</strong> {{ g.why }}{% if g.step %} · <strong>Do zrobienia:</strong> {{ g.step }}{% else %} · nie wymaga działania{% endif %}</div>
+      <div class="ws-origin">{% if g.deadline %}do {{ g.deadline }} · {% endif %}{% if g.who %}odpowiada: {{ g.who }} · {% endif %}źródło: {{ g.origin }}{% if g.at %} · {{ g.at }}{% endif %}</div>
+    </div></li>{% endfor %}</ul>
+  {% else %}{{ empty('Nic nie wymaga Twojej uwagi', 'Nowe informacje z harmonogramu, przypomnień i zatwierdzeń pojawią się tutaj.', 'bell') }}{% endif %}
+  <div class="card-foot ws-foot"><span class="faint">Bez wysyłki — informacje są tylko w aplikacji.</span>{% if not technical %}<a class="faint" href="?technical=1">Pokaż także zdarzenia techniczne</a>{% endif %}</div>
+</section>
+<details class="card ws-section"><summary class="card-head"><h2>{{ icon('bell') }}Kolejka powiadomień (szczegóły techniczne)</h2><span class="faint">{{ items|length }} pozycji</span></summary>
+<div class="card" data-table>
+  <div class="toolbar">
+    <input class="input grow" type="search" data-filter="text" placeholder="Filtruj powiadomienia…" aria-label="Filtruj powiadomienia">
+    <select class="input" data-filter="priority" aria-label="Priorytet"><option value="">Każdy priorytet</option>{% for p in ('HIGH', 'NORMAL', 'LOW') %}<option value="{{ p }}">{{ p|label }}</option>{% endfor %}</select>
+    <span class="faint"><span data-count>{{ items|length }}</span> pozycji</span>
+  </div>
+  <div class="table-wrap"><table class="table">
+    <thead><tr><th data-sort>Zdarzenie</th><th data-sort>Odbiorca</th><th data-sort>Priorytet</th><th class="hide-sm">Źródło</th><th data-sort>Czas</th><th>Status</th></tr></thead>
+    <tbody>{% for n in items %}
+      <tr data-priority="{{ n.priority }}" data-detail-title="{{ n.event_type|label }}" data-detail='{{ {"Zdarzenie": t(n.event_type), "Odbiorca": t(n.recipient_role), "Priorytet": t(n.priority), "Obiekt": n.entity, "Było": n.old, "Jest": n.new, "Szczegóły": n.detail, "Rewizja dokumentu": n.document_revision, "Lokalizator (tekst)": n.document_locator, "Czas": n.at_local, "Status": t(n.status)}|tojson }}'>
+        <td><div class="cell-title"><strong>{{ n.event_type|label }}</strong><span>{{ n.entity }}{% if n.old or n.new %} · {{ n.old|label or '—' }} → {{ n.new|label or '—' }}{% endif %}</span></div></td>
+        <td>{{ n.recipient_role|label }}</td>
+        <td data-value="{{ {'HIGH': 0, 'NORMAL': 1, 'LOW': 2}[n.priority] }}">{{ badge(n.priority) }}</td>
+        <td class="hide-sm faint">{{ n.document_locator or '—' }}</td>
+        <td data-value="{{ n.at_local }}">{{ n.at_local }}</td>
+        <td>{{ badge(n.status) }}</td>
+      </tr>{% endfor %}
+    </tbody></table>
+    <div data-empty {% if items %}hidden{% endif %}>{{ empty('Brak powiadomień', 'Nowe zdarzenia projektu pojawią się tutaj.', 'bell') }}</div>
+  </div>
+</div>
+</details>
+{% endblock %}

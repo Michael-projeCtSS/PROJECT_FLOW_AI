@@ -1,0 +1,12 @@
+{% extends 'base.html' %}{% from '_ui.html' import icon %}
+{% block title %}{{ title }}{% endblock %}
+{% block content %}
+<section class="u-narrow card">
+  <div class="u-pad-lg empty">
+    {{ icon('alert', 'i-lg') }}
+    <strong class="u-fs18">{{ title }}</strong>
+    <span>{{ message }}</span>
+    <div class="u-mt12 u-center actions"><a class="btn btn-primary" href="/">Wróć do pulpitu</a></div>
+  </div>
+</section>
+{% endblock %}

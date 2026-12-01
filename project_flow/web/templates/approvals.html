@@ -1,0 +1,17 @@
+{% extends 'base.html' %}{% from '_ui.html' import icon, badge, empty, page_head %}
+{% block title %}Zatwierdzenia{% endblock %}
+{% block content %}
+{% call page_head('Zatwierdzenia', (), 'Sprawy wymagające decyzji człowieka. Zatwierdzenie dotyczy konkretnej wersji i nie oznacza wysłania ani wykonania operacji.') %}
+  <a class="btn btn-primary" href="/approvals/new">{{ icon('shield', 'i-sm') }}Nowa sprawa</a>
+{% endcall %}
+<nav class="chips" aria-label="Widoki spraw">{% for key, label in tabs %}<a class="chip" href="/approvals?tab={{ key }}" {% if tab == key %}aria-pressed="true" aria-current="page"{% endif %}>{{ label }} ({{ counts[key] }})</a>{% endfor %}</nav>
+<div class="card">
+  {% if rows %}<div class="table-wrap"><table class="table"><thead><tr><th>Sprawa</th><th>Typ</th><th>Projekt</th><th>Stan</th><th>Priorytet</th><th>Ważna do</th><th></th></tr></thead>
+    <tbody>{% for c in rows %}<tr><td><div class="cell-title"><strong><a href="/approvals/{{ c.case_key }}">{{ c.title }}</a></strong><span>{{ c.case_key }} · v{{ c.version }} · {{ c.created_by }}</span></div></td>
+      <td>{{ types[c.case_type] }}</td><td>{{ c.project_id }}</td>
+      <td>{% if c.effect_state == 'PENDING' %}<span class="badge warn">skutek oczekuje</span> {% endif %}<span class="badge {{ 'ok' if c.state == 'APPROVED' else 'danger' if c.state in ('REJECTED', 'INVALIDATED', 'EXPIRED') else 'warn' if c.state in ('PENDING_REVIEW', 'CHANGES_REQUESTED') else 'neutral' }}">{{ states[c.state] }}</span></td>
+      <td><span class="badge {{ 'danger' if c.priority == 'HIGH' else 'info' }} plain">{{ c.priority }}</span></td><td class="faint">{{ (c.expires_at or '—')[:10] }}</td>
+      <td class="u-right"><a class="btn" href="/approvals/{{ c.case_key }}">Otwórz</a></td></tr>{% endfor %}</tbody></table></div>
+  {% else %}{{ empty('Brak spraw w tym widoku', 'Sprawy powstają z przekazań dokumentacji, reguł, korespondencji i zgłoszeń uczestników projektu.') }}{% endif %}
+</div>
+{% endblock %}

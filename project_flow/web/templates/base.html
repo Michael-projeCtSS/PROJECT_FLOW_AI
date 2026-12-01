@@ -1,0 +1,111 @@
+{% from '_ui.html' import icon, badge %}<!doctype html>
+<html lang="pl" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}ProjectFlow AI{% endblock %} · ProjectFlow AI</title>
+  <link rel="icon" href="/static/brand-mark.svg" type="image/svg+xml">
+  <link rel="preload" href="/static/fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/static/app.css">
+  <link rel="stylesheet" href="/static/ui-refresh.css">
+  <link rel="stylesheet" href="/static/brand-02.css">
+  <link rel="stylesheet" href="/static/workspace-03.css">
+  <link rel="stylesheet" href="/static/workspace-09.css">
+  <script src="/static/theme.js"></script>
+</head>
+<body>
+<a class="skip-link" href="#content">Przejdź do treści</a>
+{% block body %}
+<div class="app" id="app">
+  <aside class="sidebar" aria-label="Nawigacja główna">
+    <a class="brand" href="/"><img src="/static/brand-mark.svg" alt="" width="30" height="30"><span class="brand-text"><strong>ProjectFlow <span class="brand-ai">AI</span></strong><small>Engineering. Connected.</small></span></a>
+    {% if org_logo and user %}<img class="org-logo" src="/org/logo.png?v={{ org_logo[:8] }}" alt="Logo organizacji" height="28">{% endif %}
+    {% set mail_ok = user and ('PROJECT_MANAGER' in user.projects.values() or user.mail_triage) %}
+    <nav class="nav" aria-label="Praca">
+      {% if access %}<div class="nav-label" title="Bieżący projekt">{{ access.project_id }}</div>
+      {% set p = '/p/' ~ access.project_id %}
+      <a href="{{ p }}/dashboard" {% if active == 'dashboard' %}aria-current="page"{% endif %} title="Mój pulpit">{{ icon('home') }}<span class="label">Mój pulpit</span></a>{% endif %}
+      <a href="/projects" {% if active == 'projects' %}aria-current="page"{% endif %} title="Projekty">{{ icon('folder') }}<span class="label">Projekty</span></a>
+      {% if access %}{% for key, label, ico in project_nav(access.entry)[1:] %}
+      <a href="{{ p }}/{{ key }}" {% if active == key %}aria-current="page"{% endif %} title="{{ label }}">{{ icon(ico) }}<span class="label">{{ label }}</span></a>
+      {% endfor %}{% endif %}
+      <a href="/approvals" {% if active == 'approvals' %}aria-current="page"{% endif %} title="Zatwierdzenia — sprawy wymagające decyzji">{{ icon('shield') }}<span class="label">Zatwierdzenia</span></a>
+      {% if mail_ok %}<a href="/mail-center" {% if active == 'mail' %}aria-current="page"{% endif %} title="Centrum korespondencji (bez wysyłki)">{{ icon('mail') }}<span class="label">Korespondencja</span></a>{% endif %}
+      {% if access %}<a href="{{ p }}/assistant" {% if active == 'assistant' %}aria-current="page"{% endif %} title="Asystent projektu">{{ icon('spark') }}<span class="label">Asystent</span></a>{% endif %}
+    </nav>
+    {% set pm_any = user and 'PROJECT_MANAGER' in user.projects.values() %}
+    {% if access or pm_any %}
+    <details class="nav-group" {% if active in ('project', 'notifications', 'flow', 'reports', 'history', 'reminders', 'data-sources', 'organization', 'simulator') %}open{% endif %}>
+      <summary class="nav-label">Więcej</summary>
+      <nav class="nav" aria-label="Więcej widoków">
+        {% if access %}{% for key, label, ico in more_nav %}<a href="{{ p }}/{{ key }}" {% if active == key %}aria-current="page"{% endif %} title="{{ label }}">{{ icon(ico) }}<span class="label">{{ label }}</span></a>{% endfor %}{% endif %}
+        {% if pm_any %}<a href="/organization" {% if active == 'organization' %}aria-current="page"{% endif %} title="Pulpit organizacji — projekty, którymi kierujesz">{{ icon('grid') }}<span class="label">Pulpit organizacji</span></a>{% endif %}
+        {% if pm_any and user.system_role != 'ADMIN' %}<a href="/admin/automation/simulate" {% if active == 'simulator' %}aria-current="page"{% endif %} title="Symulator reguł automatyzacji">{{ icon('chart') }}<span class="label">Symulator reguł</span></a>{% endif %}
+      </nav>
+    </details>
+    {% endif %}
+    {% if user and user.system_role == 'ADMIN' %}
+    <div class="nav-label nav-section">Administracja</div>
+    {% for group, links in admin_nav %}
+    <details class="nav-group" {% if active in links|map(attribute=3)|list or (group == 'Ludzie i dostęp' and user.pending_access_requests) %}open{% endif %}>
+      <summary class="nav-label">{{ group }}</summary>
+      <nav class="nav" aria-label="{{ group }}">{% for href, label, ico, key in links %}<a href="{{ href }}" {% if active == key %}aria-current="page"{% endif %} title="{{ label }}">{{ icon(ico) }}<span class="label">{{ label }}{% if key == 'admin-access' and user.pending_access_requests %} <span class="nav-count" aria-label="oczekujące wnioski">{{ user.pending_access_requests }}</span>{% endif %}</span></a>{% endfor %}</nav>
+    </details>
+    {% endfor %}
+    {% endif %}
+    <div class="sidebar-foot">
+      <button class="collapse-btn" type="button" data-action="collapse" aria-expanded="true" title="Zwiń lub rozwiń menu">{{ icon('panel') }}<span class="label">Zwiń menu</span></button>
+    </div>
+  </aside>
+  <div class="main">
+    <header class="topbar">
+      <button class="icon-btn mobile-only" type="button" data-action="nav-toggle" aria-label="Otwórz menu">{{ icon('menu') }}</button>
+      <form class="search" action="/search" role="search">
+        {{ icon('search') }}<input name="q" value="{{ q|default('') }}" placeholder="Szukaj zadań i dokumentów…" aria-label="Szukaj zadań i dokumentów" autocomplete="off"><kbd>/</kbd>
+      </form>
+      <div class="topbar-right">
+        {% if user and user.projects %}
+        <form class="switcher" action="/switch">
+          <label class="sr-only" for="project-switch">Projekt</label>
+          <select class="input" id="project-switch" name="project" data-autosubmit>
+            {% if not access %}<option value="" selected disabled>Wybierz projekt</option>{% endif %}
+            {% for pid, role in user.projects.items() %}<option value="{{ pid }}" {% if access and access.project_id == pid %}selected{% endif %}>{{ pid }} · {{ role|label }}</option>{% endfor %}
+          </select>
+          <noscript><button class="btn" type="submit">Przejdź</button></noscript>
+        </form>
+        {% endif %}
+        {% if source %}<span class="pill {{ tone(source.status) }}" data-tip="Ostatnia poprawna walidacja: {{ source.last_valid_as_of or 'brak' }}"><span class="tone-dot {{ tone(source.status) }}"></span>{{ source.status|label }}</span>{% endif %}
+        <a class="icon-btn mobile-only" href="/search" aria-label="Szukaj">{{ icon('search') }}</a>
+        {% if access %}<a class="icon-btn" href="/p/{{ access.project_id }}/notifications" aria-label="Centrum powiadomień" data-tip="Powiadomienia (kolejka bez wysyłki)">{{ icon('bell') }}</a>{% endif %}
+        <button class="icon-btn" type="button" data-action="theme" aria-label="Przełącz jasny lub ciemny motyw" data-tip="Motyw jasny / ciemny">{{ icon('moon', 'theme-moon') }}{{ icon('sun', 'theme-sun') }}</button>
+        {% if user %}
+        <details class="profile">
+          <summary aria-label="Menu profilu"><span class="avatar tone-{{ dept_tone(user.display_name) }}">{{ initials(user.display_name) }}</span><span class="profile-name">{{ user.display_name }}</span></summary>
+          <div class="menu">
+            <div class="who"><strong>{{ user.display_name }}</strong><div class="faint">{{ user.username }}{% if access %} · {{ access.role|label }}{% elif user.system_role == 'ADMIN' %} · Administrator{% endif %}</div></div>
+            <a href="/settings">{{ icon('settings', 'i-sm') }}Ustawienia konta</a>
+            <form method="post" action="/logout" data-confirm="Czy na pewno chcesz się wylogować?">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <button type="submit">{{ icon('logout', 'i-sm') }}Wyloguj</button>
+            </form>
+          </div>
+        </details>
+        {% endif %}
+      </div>
+    </header>
+    {% if demo %}<div class="demo-strip">Tryb demonstracyjny · dane syntetyczne · czas zamrożony: {{ now_local }} (Europe/Warsaw) · bez wysyłki wiadomości</div>{% endif %}
+    <main class="content" id="content">{% block content %}{% endblock %}</main>
+    <footer class="pf-credit"><span>ProjectFlow AI · Engineering. Connected.</span><span>Autor: <strong>Michał Gomółka</strong></span></footer>
+  </div>
+</div>
+<aside class="drawer" id="drawer" aria-hidden="true" aria-label="Szczegóły">
+  <div class="drawer-head"><h2 data-drawer-title>Szczegóły</h2><button class="icon-btn drawer-close" type="button" aria-label="Zamknij">{{ icon('x') }}</button></div>
+  <dl></dl>
+</aside>
+<dialog id="confirm"><form method="dialog"><h2>Potwierdź</h2><p data-confirm-text></p>
+  <div class="actions"><button class="btn" value="cancel">Anuluj</button><button class="btn btn-primary" value="ok">Potwierdź</button></div></form></dialog>
+{% endblock %}
+<script src="/static/app.js" defer></script>
+<script src="/static/workspace-03.js" defer></script>
+</body>
+</html>

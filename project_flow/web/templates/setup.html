@@ -1,0 +1,30 @@
+{% extends 'base.html' %}{% from '_ui.html' import icon %}
+{% block title %}Pierwsze uruchomienie{% endblock %}
+{% block body %}
+<div class="auth">
+  <section class="auth-brand">
+    <div class="brand"><img src="/static/brand-mark.svg" alt="" width="34" height="34"><span class="brand-text"><strong>ProjectFlow <span class="brand-ai">AI</span></strong><small>Engineering. Connected.</small></span></div>
+    <div><h1>Pierwsze uruchomienie</h1>
+      <p>Tryb {{ mode }} — dane pozostają na tym komputerze ({{ home }}). Utwórz konto pierwszego administratora; kreator zamyka się na stałe po jego utworzeniu.</p>
+      <p><strong>Na początku jesteś jedynym administratorem (BOOTSTRAP)</strong>: możesz sam nadawać uprawnienia, bo inaczej nie dałoby się skonfigurować instalacji. Każda taka zmiana jest zapisana w historii. Przed pilotażem dodaj drugiego administratora z launchera — od tej chwili zmiany dostępu zatwierdza druga osoba (ENFORCED).</p>
+      <p>Po zalogowaniu pulpit administratora prowadzi przez następne kroki: działy, kopie zapasowe, pierwszy projekt albo demonstracja na danych syntetycznych. Integracje (SharePoint, poczta, AI) nie są potrzebne do startu.</p></div>
+    <div><p class="pf-auth-credit">Autor: <strong>Michał Gomółka</strong></p></div>
+  </section>
+  <section class="auth-form">
+    <div class="card auth-card">
+      <h2 class="u-fs20">Pierwszy administrator</h2>
+      <p class="u-mt6 muted">Kod pierwszego uruchomienia pokazuje launcher ProjectFlow AI (przy uruchomieniu z kodu źródłowego — okno konsoli).</p>
+      {% if error %}<div class="u-mt16 banner danger" role="alert">{{ icon('alert') }}<div><strong>{{ error }}</strong></div></div>{% endif %}
+      <form method="post" action="/setup" autocomplete="off">
+        <div class="field"><label for="s-token">Kod pierwszego uruchomienia</label><input class="input" id="s-token" name="token" required autocomplete="one-time-code"></div>
+        <div class="field"><label for="s-org">Nazwa organizacji</label><input class="input" id="s-org" name="organization" required maxlength="120"></div>
+        <div class="field"><label for="s-user">Login administratora</label><input class="input" id="s-user" name="username" required maxlength="40" autocomplete="username"></div>
+        <div class="field"><label for="s-name">Imię i nazwisko</label><input class="input" id="s-name" name="display_name" maxlength="80"></div>
+        <div class="field"><label for="s-pass">Hasło (min. 12 znaków)</label><input class="input" id="s-pass" name="password" type="password" required minlength="12" autocomplete="new-password"></div>
+        <div class="field"><label for="s-conf">Powtórz hasło</label><input class="input" id="s-conf" name="confirm" type="password" required minlength="12" autocomplete="new-password"></div>
+        <button class="btn btn-primary" type="submit">Utwórz administratora</button>
+      </form>
+    </div>
+  </section>
+</div>
+{% endblock %}

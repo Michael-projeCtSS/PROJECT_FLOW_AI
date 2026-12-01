@@ -1,0 +1,50 @@
+{% extends 'base.html' %}{% from '_ui.html' import icon, badge, page_head %}
+{% block title %}{{ rule_key or 'Nowa reguła' }}{% endblock %}
+{% block content %}
+{{ page_head((rule_key ~ ' · ' ~ values.name) if rule_key else 'Nowa reguła', (('Administracja', '/admin'), ('Reguły automatyzacji', '/admin/automation'), (rule_key or 'Nowa', '')), 'Zapis tworzy nową, niezmienną wersję w statusie szkicu.' ) }}
+{% if error %}<div class="banner danger" role="alert">{{ icon('alert') }}<div><strong>Popraw regułę</strong><p>{{ error }}</p></div></div>{% endif %}
+<form class="grid" method="post" action="{{ '/admin/automation/' ~ rule_key if rule_key else '/admin/automation' }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <fieldset class="card"><legend class="card-head"><h2>1 · Zdarzenie i zakres</h2></legend><div class="card-body grid grid-3">
+    <div class="field"><label for="a-name">Nazwa</label><input class="input" id="a-name" name="name" value="{{ values.name }}" required maxlength="80"></div>
+    <div class="field"><label for="a-event">Zdarzenie</label><select class="input" id="a-event" name="event_type" required><option value="">— wybierz —</option>{% for e in event_types %}<option value="{{ e }}" {% if values.event_type == e %}selected{% endif %}>{{ e }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="a-project">Projekt</label><select class="input" id="a-project" name="project_id"><option value="">cała organizacja</option>{% for p in projects %}<option value="{{ p.project_id }}" {% if values.project_id == p.project_id %}selected{% endif %}>{{ p.project_id }} · {{ p.name }}</option>{% endfor %}</select></div>
+    <div class="field span-3"><span class="faint">Tylko działy właściciela zdarzenia (puste = wszystkie)</span><div class="chips">{% for d in departments %}<label class="pill"><input type="checkbox" name="departments" value="{{ d.name }}" {% if d.name in (values.departments or []) %}checked{% endif %}> {{ d.name }}</label>{% endfor %}</div></div>
+  </div></fieldset>
+  <fieldset class="card"><legend class="card-head"><h2>2 · Warunki (wszystkie muszą być spełnione)</h2></legend><div class="card-body grid">
+    <p class="faint">Pola zdarzenia: {{ fields|join(', ') }}; pola rekordu: <code>entity.status</code>, <code>entity.department</code>, <code>entity.eta</code>… Wartości są porównywane jako tekst — bez wyrażeń regularnych i bez wykonywania kodu.</p>
+    {% for i in rows %}{% set c = (values.conditions or [])[i] if (values.conditions or [])|length > i else {} %}
+    <div class="grid grid-3">
+      <input class="input" name="cond_field_{{ i }}" value="{{ c.field }}" placeholder="np. entity.department" maxlength="48" aria-label="Pole warunku {{ i + 1 }}">
+      <select class="input" name="cond_op_{{ i }}" aria-label="Operator warunku {{ i + 1 }}">{% for op, label in operators.items() %}<option value="{{ op }}" {% if c.op == op %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+      <input class="input" name="cond_value_{{ i }}" value="{{ c.value }}" maxlength="200" placeholder="wartość" aria-label="Wartość warunku {{ i + 1 }}">
+    </div>{% endfor %}
+  </div></fieldset>
+  <fieldset class="card"><legend class="card-head"><h2>3 · Odbiorcy, priorytet i akcja</h2></legend><div class="card-body grid">
+    <div class="field"><span class="faint">Odbiorcy logiczni — role i selektory workflow (bez osób i adresów)</span><div class="chips">{% for r in roles %}<label class="pill"><input type="checkbox" name="recipients" value="{{ r }}" {% if r in (values.recipients or []) %}checked{% endif %}> {{ r|label }}</label>{% endfor %}{% for s in selectors %}<label class="pill"><input type="checkbox" name="recipients" value="{{ s }}" {% if s in (values.recipients or []) %}checked{% endif %}> {{ s }}</label>{% endfor %}</div></div>
+    <div class="grid grid-2">
+      <div class="field"><label for="a-priority">Priorytet</label><select class="input" id="a-priority" name="priority">{% for p in priorities %}<option value="{{ p }}" {% if values.priority == p %}selected{% endif %}>{{ p }}</option>{% endfor %}</select></div>
+      <div class="field"><label for="a-action">Planowana akcja</label><select class="input" id="a-action" name="action">{% for a, label in actions.items() %}<option value="{{ a }}" {% if values.action == a %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+    </div>
+  </div></fieldset>
+  <fieldset class="card"><legend class="card-head"><h2>4 · Eskalacja (opcjonalnie)</h2></legend><div class="card-body grid">
+    <div class="field"><label for="a-esc">Eskalacja po liczbie godzin bez reakcji (1–720)</label><input class="input" id="a-esc" name="escalation_hours" type="number" min="1" max="720" value="{{ values.escalation_hours }}"></div>
+    <div class="field"><span class="faint">Odbiorcy eskalacji</span><div class="chips">{% for r in roles %}<label class="pill"><input type="checkbox" name="escalation_to" value="{{ r }}" {% if r in (values.escalation_to or []) %}checked{% endif %}> {{ r|label }}</label>{% endfor %}<label class="pill"><input type="checkbox" name="escalation_to" value="coordinator" {% if 'coordinator' in (values.escalation_to or []) %}checked{% endif %}> coordinator</label></div></div>
+    <div class="actions"><a class="btn" href="/admin/automation">Anuluj</a><button class="btn btn-primary" type="submit">{{ 'Zapisz nową wersję' if rule_key else 'Utwórz regułę' }}</button></div>
+  </div></fieldset>
+</form>
+{% if rule_key %}<section class="card"><div class="card-head"><h2>{{ icon('shield') }}Aktywacja i blokada</h2>{% if blocked %}<span class="badge danger">zablokowana</span>{% endif %}</div><div class="card-body grid">
+  {% set approved = history|selectattr('status', 'equalto', 'APPROVED')|list %}
+  {% if approved %}<form class="grid grid-3" method="post" action="/admin/automation/{{ rule_key }}/activate"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="version" value="{{ approved[0].version }}">
+    <div class="field"><label for="a-act-project">Projekt</label><select class="input" id="a-act-project" name="project_id">{% for p in projects if not values.project_id or values.project_id == p.project_id %}<option value="{{ p.project_id }}">{{ p.project_id }} · {{ p.name }}</option>{% endfor %}</select></div>
+    <div class="actions span-3"><button class="btn btn-primary" type="submit">Wnioskuj o aktywację wersji v{{ approved[0].version }}</button><span class="faint">Powstanie sprawa z podglądem wpływu; decyduje kierownik projektu.</span></div></form>
+  {% else %}<p class="faint">Najpierw zatwierdź wersję do aktywacji (tabela wersji poniżej).</p>{% endif %}
+  <form method="post" action="/admin/automation/{{ rule_key }}/block"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="blocked" value="{{ '0' if blocked else '1' }}"><button class="btn" type="submit">{{ 'Odblokuj regułę' if blocked else 'Zablokuj regułę (natychmiast zatrzymuje wykonywanie)' }}</button></form>
+</div></section>{% endif %}
+{% if history %}<section class="card">
+  <div class="card-head"><h2>{{ icon('clock') }}Wersje</h2></div>
+  <div class="table-wrap"><table class="table"><thead><tr><th>Wersja</th><th>Status</th><th>Zapisano</th><th>Autor</th><th></th></tr></thead>
+    <tbody>{% for v in history %}<tr><td>v{{ v.version }}</td><td>{% if v.status == 'APPROVED' %}<span class="badge ok">zatwierdzona do aktywacji</span>{% elif v.status == 'RETIRED' %}<span class="badge neutral">wycofana</span>{% else %}<span class="badge info">szkic</span>{% endif %}</td><td>{{ v.created_at }}</td><td>{{ v.created_by }}</td>
+      <td class="u-right actions">{% for st, label in (('APPROVED', 'Zatwierdź do aktywacji'), ('RETIRED', 'Wycofaj'), ('DRAFT', 'Przywróć jako szkic')) if st != v.status %}<form method="post" action="/admin/automation/{{ rule_key }}"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="version" value="{{ v.version }}"><input type="hidden" name="status" value="{{ st }}"><button class="btn" type="submit">{{ label }}</button></form>{% endfor %}</td></tr>{% endfor %}</tbody></table></div>
+</section>{% endif %}
+{% endblock %}

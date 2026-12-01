@@ -1,0 +1,18 @@
+{% extends 'base.html' %}{% from '_ui.html' import icon, empty, source_banner, page_head, task_table, badge, extra_tasks, ask %}
+{% block title %}Moje zadania{% endblock %}
+{% block content %}
+{{ page_head('Moje zadania', ((access.project_id, '/p/' ~ access.project_id ~ '/dashboard'), ('Moje zadania', '')),
+             'Zadania działów przypisanych do roli ' ~ (access.role|label) ~ '.') }}
+{{ source_banner(source) }}
+{{ ask(access.project_id, ('Co mam dzisiaj do zrobienia?', 'Co blokuje rozpoczęcie programowania PLC?' if access.role == 'AUTOMATION_ENGINEERING' else 'Kto czeka na mój dział?', 'Jakie zadania są opóźnione?'), csrf) }}
+{% if rows is none %}
+<div class="card">{{ empty('Brak aktualnych danych', 'Lista pojawi się po poprawnym wczytaniu arkusza.', 'database') }}</div>
+{% elif not rows %}
+<div class="card">{{ empty('Brak zadań przypisanych do Twojego działu', 'Jeśli to błąd, sprawdź przypisanie działu w konfiguracji projektu.', 'check') }}</div>
+{% else %}
+{% set ready = rows|selectattr('readiness', 'equalto', 'READY')|selectattr('status', 'equalto', 'TODO')|list %}
+{% if ready %}<div class="banner info">{{ icon('spark') }}<div><strong>Możesz rozpocząć {{ ready|length }} {{ 'zadanie' if ready|length == 1 else 'zadania' }}</strong><p>{{ ready|map(attribute='task_id')|join(', ') }} — wszystkie zależności i przekazania są spełnione.</p></div></div>{% endif %}
+{{ task_table(rows, departments) }}
+{% endif %}
+{{ extra_tasks(extra, members, access, csrf, user.username, 'my-tasks', error) }}
+{% endblock %}

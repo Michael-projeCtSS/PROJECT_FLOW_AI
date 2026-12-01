@@ -1,0 +1,16 @@
+{% extends 'base.html' %}{% from '_ui.html' import icon, page_head %}
+{% block title %}Zakres danych dla modelu{% endblock %}
+{% block content %}
+{{ page_head('Zakres danych dla modelu', (('Asystent projektu', '/p/' ~ access.project_id ~ '/assistant'), ('Zakres danych', '')), 'Podgląd tylko dla Ciebie: rodzaje rekordów i NAZWY pól, które trafiłyby do modelu dla tego pytania. Wartości nie są pokazywane ani zapisywane.') }}
+<div class="banner {{ 'info' if scope.allowed else 'warn' }}" role="note">{{ icon('shield') }}<div><strong>{{ scope.provider }}{% if scope.external %} · dostawca zewnętrzny{% endif %} · najwyższa dozwolona klasa: {{ scope.max_class }}</strong>
+  <p>{% if scope.allowed %}Do modelu trafiłoby {{ scope.records }} rekordów (klasy: {{ scope.classes|join(', ') }}) oraz treść pytania.{% else %}Model nie zostałby użyty: {{ scope.reason }}. Odpowie lokalny asystent regułowy.{% endif %}</p></div></div>
+<section class="card"><div class="card-body">
+  <p><strong>Pytanie:</strong> {{ question or '—' }}</p>
+  {% if scope.fields %}<div class="table-wrap"><table class="table"><thead><tr><th>Rodzaj rekordu</th><th>Pola przekazywane</th><th>Pola wstrzymane przez politykę</th></tr></thead>
+  <tbody>{% for kind, fields in scope.fields.items() %}<tr><td>{{ kind }}</td><td><code>{{ fields|join(', ') }}</code></td><td class="faint">{{ (scope.withheld.get(kind) or [])|join(', ') or '—' }}</td></tr>{% endfor %}
+  {% for kind, fields in scope.withheld.items() if kind not in scope.fields %}<tr><td>{{ kind }}</td><td>—</td><td class="faint">{{ fields|join(', ') }}</td></tr>{% endfor %}</tbody></table></div>
+  {% if scope.record_keys %}<p class="faint">Rekordy: {{ scope.record_keys|join(', ') }}</p>{% endif %}{% endif %}
+  <p class="faint">Pola spoza jawnej listy dozwolonych są zawsze wstrzymane (klasa RESTRICTED). Filtr danych kontaktowych w tekstach swobodnych działa w trybie „najlepszej staranności” — nie gwarantuje usunięcia wszystkich informacji poufnych.</p>
+  <p><a class="btn" href="/p/{{ access.project_id }}/assistant">Wróć do asystenta</a></p>
+</div></section>
+{% endblock %}

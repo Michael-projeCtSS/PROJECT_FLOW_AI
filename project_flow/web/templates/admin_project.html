@@ -1,0 +1,40 @@
+{% extends 'base.html' %}{% from '_ui.html' import icon, badge, empty, page_head %}
+{% block title %}{{ project.project_id }}{% endblock %}
+{% block content %}
+{{ page_head(project.project_id ~ ' · ' ~ project.name, (('Administracja', '/admin'), ('Projekty', '/admin/projects'), (project.project_id, '')), 'Status: ' ~ project.status ~ ' · wersja konfiguracji v' ~ project.version) }}
+{% if message %}<div class="banner info" role="status">{{ icon('check') }}<div><strong>{{ message }}</strong></div></div>{% endif %}
+{% if error %}<div class="banner danger" role="alert">{{ icon('alert') }}<div><strong>{{ error }}</strong></div></div>{% endif %}
+<div class="grid grid-2">
+  <section class="card">
+    <div class="card-head"><h2>{{ icon('folder') }}Metadane administracyjne</h2></div>
+    <div class="card-body"><dl class="kv kv-160">
+      <dt class="faint">Opis</dt><dd>{{ project.description or '—' }}</dd><dt class="faint">Klient</dt><dd>{{ project.customer or '—' }}</dd>
+      <dt class="faint">Kierownik</dt><dd>{{ project.manager or '—' }}</dd><dt class="faint">Planowane daty</dt><dd>{{ project.planned_start or '—' }} → {{ project.planned_end or '—' }}</dd>
+      <dt class="faint">Działy</dt><dd>{{ project.departments|join(', ') or '—' }}</dd><dt class="faint">Zmieniono</dt><dd>{{ project.updated_at }}</dd>
+    </dl></div>
+  </section>
+  <section class="card">
+    <div class="card-head"><h2>{{ icon('settings') }}Cykl życia</h2><span class="badge info plain">{{ project.status }}</span></div>
+    <div class="card-body actions">{% for s in transitions %}<form method="post" action="/admin/projects/{{ project.project_id }}/status" data-confirm="{{ 'Zarchiwizować projekt? Dane pozostaną w historii, projekt zniknie z widoków roboczych.' if s == 'ARCHIVED' else 'Zmienić status na ' ~ s ~ '?' }}"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="status" value="{{ s }}"><button class="btn {{ 'btn-primary' if s == 'ACTIVE' }}" type="submit">{{ {'ACTIVE': 'Aktywuj', 'ON_HOLD': 'Wstrzymaj', 'COMPLETED': 'Zakończ', 'ARCHIVED': 'Archiwizuj'}[s] }}</button></form>{% else %}<span class="faint">Projekt zarchiwizowany — tylko do wglądu w historii.</span>{% endfor %}</div>
+  </section>
+  <form class="card" method="post" action="/admin/projects/{{ project.project_id }}/ai-policy">
+    <div class="card-head"><h2>{{ icon('shield') }}Polityka danych AI</h2></div>
+    <div class="card-body grid"><input type="hidden" name="csrf" value="{{ csrf }}">
+      <p class="faint">Najwyższa klasa informacji, jaka może trafić do modelu (PUBLIC &lt; INTERNAL &lt; CONFIDENTIAL; RESTRICTED nigdy). Domyślnie dane firmowe nie opuszczają aplikacji. Użytkownik potrzebuje dodatkowo uprawnienia AI_EXTERNAL.</p>
+      <div class="field"><label for="ai-ext">Zewnętrzni dostawcy (Anthropic, OpenAI)</label><select class="input" id="ai-ext" name="external">{% for l in ai_levels %}<option value="{{ l }}" {% if ai_policy.external == l %}selected{% endif %}>{{ 'brak — dane nie opuszczają aplikacji' if l == 'NONE' else l }}</option>{% endfor %}</select></div>
+      <div class="field"><label for="ai-loc">Lokalny serwer modeli (Ollama, 127.0.0.1)</label><select class="input" id="ai-loc" name="local">{% for l in ai_levels %}<option value="{{ l }}" {% if ai_policy.local == l %}selected{% endif %}>{{ 'brak' if l == 'NONE' else l }}</option>{% endfor %}</select></div>
+      <div class="actions"><button class="btn btn-primary" type="submit">Zapisz politykę</button>{% if ai_policy.updated_at %}<span class="faint">{{ ai_policy.updated_at }} {{ ai_policy.updated_by }}</span>{% endif %}</div>
+    </div>
+  </form>
+  <section class="card span-2">
+    <div class="card-head"><h2>{{ icon('database') }}Źródła danych</h2></div>
+    <div class="table-wrap"><table class="table"><thead><tr><th>Źródło</th><th>Typ</th><th>Ścieżka</th><th>Mapowanie</th><th>Rola</th></tr></thead>
+      <tbody>{% for s in project.sources %}<tr><td>{{ s.name }}<div class="faint">{{ s.source_id }}</div></td><td>{{ s.type }}</td><td><code>{{ s.path }}</code></td><td>v{{ s.mapping_version }}</td><td>{{ 'główne' if s.is_primary else 'dodatkowe' }}</td></tr>{% endfor %}</tbody></table></div>
+  </section>
+  <section class="card span-2">
+    <div class="card-head"><h2>{{ icon('user') }}Przypisani użytkownicy</h2><a class="faint" href="/admin/users">Zarządzaj dostępem →</a></div>
+    {% if members %}<ul class="list">{% for u in members %}<li><div class="grow"><div class="title">{{ u.display_name }}</div><div class="sub">{{ u.username }}</div></div><span class="badge info plain">{{ u.projects[project.project_id]|label }}</span></li>{% endfor %}</ul>
+    {% else %}{{ empty('Brak przypisanych użytkowników') }}{% endif %}
+  </section>
+</div>
+{% endblock %}
