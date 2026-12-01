@@ -113,3 +113,16 @@ def test_rollback_restores_the_pre_upgrade_backup_only_with_a_matching_schema(ho
     monkeypatch.setattr(ops, 'expected_versions', lambda: {'data': 11, 'control': 21})
     with pytest.raises(ops.OpsError, match='nowszej wersji|zgodność'):  # verification already refuses a newer backup
         ops.rollback_upgrade(home)
+
+
+def test_control_endpoints_work_before_the_first_administrator(tmp_path):
+    """Sprint 10 / installer test finding: the first-run redirect sent /healthz to /setup, so a fresh installation never
+    looked ready to the launcher."""
+    lay, _ = ops.prepare(tmp_path / 'fresh', 'LOCAL')
+    app = create_app(WebConfig(data_db=lay.data_db, auth_db=lay.auth_db, root=lay.root, mode='LOCAL', home=lay.home, setup_token='code-1234',
+                               control_token='T0ken-for-tests-123456', instance=runtime_control.fingerprint('x')))
+    client = TestClient(app, base_url='http://127.0.0.1')
+    assert client.get('/', follow_redirects=False).headers['location'] == '/setup'  # pages still lead to the wizard
+    assert client.get('/healthz').json()['status'] == 'ok'
+    app.state.request_shutdown = lambda: None
+    assert client.post('/__ops/shutdown', headers={'x-pf-control': 'T0ken-for-tests-123456', 'content-length': '0'}).status_code == 202
