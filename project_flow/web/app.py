@@ -30,7 +30,7 @@ from .. import reports
 from ..store import connect as connect_data
 from .. import approvals, automate, connect, control, scheduler
 from . import auth, data, demo_accounts
-from .i18n import change_text, column, dept_tone, initials, t, tone
+from .i18n import change_text, column, dept_tone, initials, plural, t, tone
 
 HERE = Path(__file__).parent
 SESSION_COOKIE, LOGIN_COOKIE = 'pf_session', 'pf_login_csrf'
@@ -57,7 +57,7 @@ ADMIN_NAV = (  # (group, ((href, label, icon, active key), ...))
     ('Projekty i dane', (('/admin/projects', 'Projekty', 'folder', 'admin-projects'), ('/admin/sources', 'Źródła danych', 'file', 'admin-sources'),
                          ('/admin/templates', 'Szablony importu', 'copy', 'admin-templates'),
                          ('/admin/source-locations', 'Lokalizacje źródeł', 'folder', 'admin-locations'))),
-    ('Automatyzacja', (('/admin/automation', 'Reguły automatyzacji', 'spark', 'admin-automation'),
+    ('Automatyzacja', (('/admin/automation', 'Reguły automatyzacji', 'flow', 'admin-automation'),
                        ('/admin/scheduler', 'Harmonogram zadań', 'calendar', 'admin-scheduler'))),
     ('System', (('/admin/diagnostics', 'Centrum diagnostyki', 'database', 'admin-diagnostics'), ('/admin/integrations', 'Integracje', 'grid', 'admin-integrations'), ('/admin/operations', 'Operacje i kopie', 'database', 'admin-operations'),
                 ('/admin/mail', 'Poczta — konfiguracja', 'mail', 'admin-mail'), ('/admin/ai', 'Dostawcy AI', 'settings', 'admin-ai'),
@@ -122,10 +122,11 @@ def polish_date(moment: datetime) -> str:
 def create_app(cfg: WebConfig) -> FastAPI:
     app = FastAPI(title='ProjectFlow AI', docs_url=None, redoc_url=None, openapi_url=None)
     templates = Jinja2Templates(directory=str(HERE / 'templates'))
+    from .admin import APP_VERSION
     from .help_content import TIPS
     templates.env.globals.update(t=t, project_nav=project_nav, more_nav=MORE_NAV, admin_nav=ADMIN_NAV, main_nav=MAIN_NAV, info_keys=INFO_KEYS,
                                  tone=tone, dept_tone=dept_tone, initials=initials, column=column, help_tips=TIPS,
-                                 change_text=change_text)
+                                 change_text=change_text, plural=plural, app_version=APP_VERSION)
     templates.env.filters['label'] = t
     templates.env.filters['col'] = lambda v: f'{column(v)} ({v})' if column(v) != v else str(v)  # field name + its label
     templates.env.filters['local'] = lambda v: reports.local_text(v) if v else ''  # UTC text -> Europe/Warsaw

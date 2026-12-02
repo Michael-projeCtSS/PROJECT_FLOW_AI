@@ -12,7 +12,7 @@ from pathlib import Path
 from test_web import PASSWORD, login, make_client
 from project_flow.web.demo_setup import prepare_demo
 
-CSS = (Path(__file__).resolve().parents[1] / 'project_flow' / 'web' / 'static' / 'app.css').read_text(encoding='utf-8')
+CSS = ''.join(p.read_text(encoding='utf-8') for p in sorted((Path(__file__).resolve().parents[1] / 'project_flow/web/static/css').glob('*.css')))
 LONG = 'projects/DEMO-C/' + 'bardzo-dluga-nazwa-katalogu-zrodla-' * 4 + 'lista.xlsx'
 
 

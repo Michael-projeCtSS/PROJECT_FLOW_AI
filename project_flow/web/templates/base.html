@@ -6,13 +6,8 @@
   <title>{% block title %}ProjectFlow{% endblock %} · ProjectFlow</title>
   <link rel="icon" href="/static/brand-mark.svg" type="image/svg+xml">
   <link rel="preload" href="/static/fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/static/app.css">
-  <link rel="stylesheet" href="/static/ui-refresh.css">
-  <link rel="stylesheet" href="/static/brand-02.css">
-  <link rel="stylesheet" href="/static/workspace-03.css">
-  <link rel="stylesheet" href="/static/workspace-09.css">
-  <link rel="stylesheet" href="/static/sprint-11.css">
-  <script src="/static/theme.js"></script>
+  {% for css in ('tokens', 'base', 'components', 'layout', 'views', 'visuals', 'utilities') %}<link rel="stylesheet" href="/static/css/{{ css }}.css?v={{ app_version }}">
+  {% endfor %}  <script src="/static/theme.js"></script>
 </head>
 <body>
 <a class="skip-link" href="#content">Przejdź do treści</a>
@@ -99,8 +94,8 @@
 <dialog id="confirm"><form method="dialog"><h2>Potwierdź</h2><p data-confirm-text></p>
   <div class="actions"><button class="btn" value="cancel">Anuluj</button><button class="btn btn-primary" value="ok">Potwierdź</button></div></form></dialog>
 {% endblock %}
-<script src="/static/app.js" defer></script>
-<script src="/static/workspace-03.js" defer></script>
+<script src="/static/app.js?v={{ app_version }}" defer></script>
+<script src="/static/views.js?v={{ app_version }}" defer></script>
 {% block scripts %}{% endblock %}
 </body>
 </html>

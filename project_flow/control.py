@@ -601,7 +601,7 @@ def migrate_registry(conn: sqlite3.Connection, root: Path) -> int:
 
 
 def audit_entries(conn: sqlite3.Connection, project_id: str = '', actor: str = '', action: str = '',
-                  since: str = '', until: str = '', limit: int = 500) -> list[dict]:
+                  since: str = '', until: str = '', limit: int = 500, offset: int = 0) -> list[dict]:
     sql, args = 'SELECT id, at, actor, action, project_id, target, old_json, new_json, result FROM audit_log WHERE 1 = 1', []
     for column, value in (('project_id', project_id), ('actor', actor), ('action', action)):
         if value:
@@ -613,7 +613,7 @@ def audit_entries(conn: sqlite3.Connection, project_id: str = '', actor: str = '
     if until:
         sql += ' AND at <= ?'
         args.append(until + 'T23:59:59Z' if len(until) == 10 else until)
-    rows = conn.execute(sql + ' ORDER BY id DESC LIMIT ?', (*args, limit)).fetchall()
+    rows = conn.execute(sql + ' ORDER BY id DESC LIMIT ? OFFSET ?', (*args, limit, offset)).fetchall()
     keys = ('id', 'at', 'actor', 'action', 'project_id', 'target', 'old', 'new', 'result')
     return [dict(zip(keys, r)) for r in rows]
 

@@ -92,6 +92,13 @@ def initials(name: object) -> str:
     return ''.join(w[0] for w in words[:2]).upper() or '—'
 
 
+def plural(n: int, one: str, few: str, many: str) -> str:
+    """Polish noun form after a number: 1 zadanie, 2–4 zadania, 5–21 zadań, 22 zadania."""
+    if n == 1:
+        return one
+    return few if n % 10 in (2, 3, 4) and n % 100 not in (12, 13, 14) else many
+
+
 def column(key: object) -> str:
     return COLUMNS.get(str(key), str(key))
 

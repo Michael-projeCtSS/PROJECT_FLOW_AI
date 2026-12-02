@@ -13,6 +13,8 @@
   <noscript><button class="btn" type="submit">Pokaż</button></noscript>
   {% if f.project or f.department or f.person %}<a class="btn btn-quiet" href="/stats">Wyczyść filtry</a>{% endif %}
 </form>
+{% if unavailable %}<div class="banner warn" role="alert" id="stats-sources">{{ icon('alert') }}<div><strong>Statystyki niepełne — {{ unavailable|length }} {{ plural(unavailable|length, 'projekt', 'projekty', 'projektów') }} bez aktualnych danych</strong><p>{% for s in unavailable %}{{ s.project }}: {{ {'STALE': 'dane nieaktualne', 'UNAVAILABLE': 'źródło niedostępne'}.get(s.status, 'źródło nie zostało wczytane') }} (ostatni poprawny odczyt: {{ s.last_valid_as_of or 'brak' }}){% if not loop.last %}; {% endif %}{% endfor %}. Zadania tych projektów nie są liczone — zero nie oznacza braku zaległości.</p></div></div>{% endif %}
+{% if model.closed %}<p class="faint ws-note">Bieżące wskaźniki obejmują projekty w realizacji i planowane. Pominięto {{ model.closed }} {{ plural(model.closed, 'projekt zamknięty lub wstrzymany', 'projekty zamknięte lub wstrzymane', 'projektów zamkniętych lub wstrzymanych') }} — wybierz taki projekt w filtrze, aby go pokazać.</p>{% endif %}
 <nav class="kpis" aria-label="Wskaźniki">
   {% for k in model.kpis %}<a class="kpi-tile {{ k.tone }}" href="/stats/records?{{ f.query(metric=k.key) }}"><span class="kpi-label">{{ k.label }}</span><strong>{{ k.value }}</strong><span class="kpi-note">{{ k.note }}</span></a>{% endfor %}
 </nav>

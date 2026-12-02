@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 
 from . import planning
+from .web.i18n import plural
 from .workspace import TEST_STATES, Workspace, test_state
 
 STATUSES = ('DONE', 'IN_PROGRESS', 'TODO', 'BLOCKED')
@@ -37,6 +38,12 @@ TIMELINESS_TONE = {'on_time': 'done', 'detected_late': 'risk', 'no_due': 'waitin
 
 def project_status(p) -> str:
     return p.meta.get('status') or ACTIVE  # a legacy registry entry without a control-database row is in operation
+
+
+def is_current(p, f) -> bool:
+    """Sprint 12 (S-02): current numbers (overdue, blocked, people, departments, decisions, deliveries, tests, overdue history)
+    cover projects in realisation and planned ones; a closed or suspended project only when it is chosen in the filter."""
+    return project_status(p) in OPEN_STATES or f.project == p.ws.project_id
 
 
 def timeliness_class(task: dict, detected: str | None, period_start: str) -> str | None:
@@ -103,15 +110,18 @@ def risk_reasons(p: ProjectData, f: Filters, today: date) -> list[str]:
     late = sum(_overdue(t, today) for t in tasks.values())
     blocked = sum(_blocked(p, tid, t) for tid, t in tasks.items())
     if late:
-        out.append(f'{late} zad. po terminie')
+        out.append(f"{late} {plural(late, 'zadanie', 'zadania', 'zadań')} po terminie")
     if blocked:
-        out.append(f'{blocked} zad. zablokowanych')
+        out.append(f"{blocked} {plural(blocked, 'zadanie zablokowane', 'zadania zablokowane', 'zadań zablokowanych')}")
     materials = [c for c in planning.candidates(p.ws) if c['kind'] == 'material']
     if materials and not (f.department or f.person):
-        out.append(f'{len(materials)} materiał(y) zagrożone')
-    tests = sum(1 for m in planning.milestones(p.ws) if m['kind'] == 'test' and m['tone'] == 'late')
+        n = len(materials)
+        out.append(f"{n} {plural(n, 'zagrożona dostawa', 'zagrożone dostawy', 'zagrożonych dostaw')}")
+    # Sprint 12 (S-03): also a failed test without a planned date (it is not on the time axis, so not among the milestones)
+    tests = sum(1 for rec in p.ws.of('Commissioning').values() if (state := test_state(rec.get('test_result'), p.ws.test_words)) == 'FAILED'
+                or (state != 'PASSED' and (rec.get('planned_date') or '9999') < today.isoformat()))
     if tests and not (f.department or f.person):
-        out.append(f'{tests} test(y) FAT/SAT po planowanym terminie lub niezaliczone')
+        out.append(f"{tests} {plural(tests, 'test', 'testy', 'testów')} FAT/SAT po planowanym terminie lub niezaliczone")
     return out
 
 
@@ -133,10 +143,14 @@ def build(projects: list[ProjectData], f: Filters, today: date) -> dict:
         total = sum(counts.values())
         progress.append({'project': pid, 'name': p.meta.get('name') or pid, 'counts': counts, 'total': total,
                          'share': round(100 * counts['DONE'] / total) if total else None})
+        current = is_current(p, f)
         for tid, t in tasks.items():
-            overdue += _overdue(t, today)
-            blocked += _blocked(p, tid, t)
+            if current:
+                overdue += _overdue(t, today)
+                blocked += _blocked(p, tid, t)
             if t.get('status') != 'DONE':
+                if not current:
+                    continue
                 person = people.setdefault(t.get('owner') or 'bez osoby odpowiedzialnej', {'source': 0, 'app': 0, 'overdue': 0})
                 person['source'] += 1
                 person['overdue'] += _overdue(t, today)
@@ -150,13 +164,14 @@ def build(projects: list[ProjectData], f: Filters, today: date) -> dict:
                 cls = timeliness_class(t, done_at, period_start.isoformat())
                 if cls:
                     timeliness[cls] += 1
-        for lt in _extra(p, f):
+        for lt in _extra(p, f) if current else ():
             if lt['status'] in ('OPEN', 'IN_PROGRESS'):
                 person = people.setdefault(lt.get('assignee_name') or lt['assignee'], {'source': 0, 'app': 0, 'overdue': 0})
                 person['app'] += 1
                 person['overdue'] += bool(lt.get('due_date') and lt['due_date'] < today.isoformat())
-        decisions += len(p.ws.cases) + sum(1 for c in p.ws.of('Change').values() if c.get('status') == 'PROPOSED')
-        if not (f.department or f.person):
+        if current:
+            decisions += len(p.ws.cases) + sum(1 for c in p.ws.of('Change').values() if c.get('status') == 'PROPOSED')
+        if current and not (f.department or f.person):
             mats = {s: 0 for s in MATERIAL}
             for m in p.ws.of('Material').values():
                 if m.get('status') in mats:
@@ -169,23 +184,25 @@ def build(projects: list[ProjectData], f: Filters, today: date) -> dict:
         reasons = risk_reasons(p, f, today)
         if reasons and project_status(p) in OPEN_STATES:
             risky.append({'project': pid, 'name': p.meta.get('name') or pid, 'reasons': reasons, 'status': project_status(p)})
+    closed = sum(not is_current(p, f) for p in projects)
+    scope = 'projekty w realizacji i planowane' if closed else 'z harmonogramu'
     kpis = [
         {'key': 'active', 'label': 'Projekty w realizacji', 'value': len(active), 'tone': 'neutral', 'note': f'status „w realizacji”, z {len(projects)} kierowanych'},
         {'key': 'planned', 'label': 'Projekty planowane', 'value': len(planned), 'tone': 'neutral', 'note': 'status „planowany” — przed realizacją'},
         {'key': 'at_risk', 'label': 'Projekty zagrożone', 'value': len(risky), 'tone': 'danger' if risky else 'ok', 'note': 'w realizacji lub planowane; reguła: termin, blokada, materiał, test'},
         {'key': 'done', 'label': 'Zadania zakończone', 'value': status['DONE'], 'tone': 'ok', 'note': f'{done_period} wykryte w ostatnich {f.period} dniach'},
-        {'key': 'overdue', 'label': 'Zadania po terminie', 'value': overdue, 'tone': 'danger' if overdue else 'ok', 'note': 'niezakończone, termin minął'},
-        {'key': 'blocked', 'label': 'Otwarte blokady', 'value': blocked, 'tone': 'danger' if blocked else 'ok', 'note': 'status lub gotowość: zablokowane'},
-        {'key': 'decisions', 'label': 'Oczekujące decyzje', 'value': decisions, 'tone': 'warn' if decisions else 'ok', 'note': 'sprawy do decyzji i proponowane zmiany'},
+        {'key': 'overdue', 'label': 'Zadania po terminie', 'value': overdue, 'tone': 'danger' if overdue else 'ok', 'note': f'niezakończone, termin minął ({scope})'},
+        {'key': 'blocked', 'label': 'Otwarte blokady', 'value': blocked, 'tone': 'danger' if blocked else 'ok', 'note': f'status lub gotowość: zablokowane ({scope})'},
+        {'key': 'decisions', 'label': 'Oczekujące decyzje', 'value': decisions, 'tone': 'warn' if decisions else 'ok', 'note': 'sprawy do decyzji i proponowane zmiany' + (' — bez filtra działu i osoby' if f.department or f.person else '')},
     ]
-    history = backlog_history(projects, period_start)
+    history = backlog_history([p for p in projects if is_current(p, f)], period_start)
     return {'kpis': kpis, 'progress': progress, 'status': status, 'status_total': sum(status.values()),
             'people': sorted(({'name': k, **v, 'open': v['source'] + v['app']} for k, v in people.items()), key=lambda r: (-r['open'], r['name']))[:15],
             'people_total': len(people),
             'departments': sorted(({'name': k, 'counts': v, 'open': sum(v.values())} for k, v in depts.items()), key=lambda r: (-r['open'], r['name'])),
             'timeliness': timeliness, 'timeliness_period': done_period, 'backlog': history['points'], 'backlog_reason': history['reason'],
             'backlog_note': history['note'],
-            'materials': materials, 'tests': tests, 'risky': risky, 'period': f.period}
+            'materials': materials, 'tests': tests, 'risky': risky, 'period': f.period, 'closed': closed}
 
 
 def backlog_history(projects: list[ProjectData], period_start: date) -> dict:
@@ -240,12 +257,18 @@ METRICS = {'active': 'Projekty w realizacji', 'planned': 'Projekty planowane', '
            'tests': 'Testy FAT/SAT', 'project': 'Zadania projektu'}
 
 
-def records(projects: list[ProjectData], f: Filters, metric: str, value: str, today: date) -> dict:
-    """The records behind one number of the statistics page (same filters, same rules)."""
+CURRENT_METRICS = ('overdue', 'blocked', 'person', 'department', 'decisions', 'materials', 'tests')
+
+
+def records(projects: list[ProjectData], f: Filters, metric: str, value: str, today: date, part: str = '') -> dict:
+    """The records behind one number of the statistics page (same filters, same rules). `part` is the segment of a row:
+    'source' / 'app' for a person, the readiness for a department."""
     period_start = (today - timedelta(days=f.period)).isoformat()
     rows: list[dict] = []
     kind = 'tasks'
     for p in projects:
+        if metric in CURRENT_METRICS and not is_current(p, f):
+            continue
         tasks = _tasks(p, f)
         if metric in ('active', 'planned', 'at_risk'):
             kind = 'projects'
@@ -265,7 +288,7 @@ def records(projects: list[ProjectData], f: Filters, metric: str, value: str, to
             kind = 'materials'
             rows += [{'project': p.ws.project_id, 'id': mid, 'title': m.get('description', ''), 'status': m.get('status', ''),
                       'due': m.get('eta', ''), 'department': m.get('department', ''), 'href': p.ws.href('materials')}
-                     for mid, m in sorted(p.ws.of('Material').items()) if not value or m.get('status') == value]
+                     for mid, m in sorted(p.ws.of('Material').items()) if (m.get('status') == value if value else m.get('status') in MATERIAL)]
         elif metric == 'tests':
             kind = 'tests'
             typ, _, state = value.partition(':')
@@ -280,18 +303,19 @@ def records(projects: list[ProjectData], f: Filters, metric: str, value: str, to
             for tid, t in sorted(tasks.items()):
                 done_at = p.completions.get(tid)
                 keep = {'done': t.get('status') == 'DONE', 'overdue': _overdue(t, today), 'blocked': _blocked(p, tid, t),
-                        'status': t.get('status') == value, 'person': t.get('status') != 'DONE' and (t.get('owner') or 'bez osoby odpowiedzialnej') == value,
-                        'department': t.get('status') != 'DONE' and (t.get('department') or 'bez działu') == value.partition(':')[0]
-                        and (not value.partition(':')[2] or _readiness(p, tid) == value.partition(':')[2]),
+                        'status': t.get('status') == value if value else t.get('status') in STATUSES,
+                        'person': t.get('status') != 'DONE' and part != 'app' and (t.get('owner') or 'bez osoby odpowiedzialnej') == value,
+                        'department': t.get('status') != 'DONE' and (t.get('department') or 'bez działu') == value
+                        and (_readiness(p, tid) == part if part else _readiness(p, tid) in READINESS),
                         'project': p.ws.project_id == value and (not f.project or f.project == value),
-                        'timeliness': timeliness_class(t, done_at, period_start) == value,
+                        'timeliness': (cls := timeliness_class(t, done_at, period_start)) is not None and (not value or cls == value),
                         }.get(metric, False)
                 if keep:
                     rows.append(_row(p, tid, t, today, done_at=done_at or ''))
-            if metric == 'person':
+            if metric == 'person' and part != 'source':
                 rows += [{'project': p.ws.project_id, 'id': lt['task_key'], 'title': lt['title'], 'department': lt['department'],
                           'owner': lt.get('assignee_name') or lt['assignee'], 'status': lt['status'], 'due': lt.get('due_date') or '',
                           'readiness': 'zadanie w aplikacji', 'href': p.ws.href(f"extra-tasks/{lt['task_key']}"), 'done_at': ''}
                          for lt in _extra(p, f) if lt['status'] in ('OPEN', 'IN_PROGRESS') and (lt.get('assignee_name') or lt['assignee']) == value]
-    return {'metric': metric, 'title': METRICS.get(metric, metric), 'value': value, 'kind': kind, 'rows': rows[:1000],
+    return {'metric': metric, 'title': METRICS.get(metric, metric), 'value': value, 'part': part, 'kind': kind, 'rows': rows[:1000],
             'truncated': len(rows) > 1000, 'count': len(rows)}

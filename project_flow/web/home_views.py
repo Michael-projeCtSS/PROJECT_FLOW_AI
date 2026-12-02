@@ -112,13 +112,8 @@ def stats_charts(model: dict, f: manager_stats.Filters) -> dict:
     """Chart geometry for the statistics page; every mark links to /stats/records with the same filters."""
     from . import charts
 
-    def link(metric, project=None, fmt='{key}'):
-        def href(value, key):
-            extra = {'metric': metric, 'value': fmt.format(value=value, key=key) if key else value}
-            if project is not None:
-                extra['project'] = project(value)
-            return '/stats/records?' + f.query(**extra)
-        return href
+    def link(metric):
+        return lambda value, key: '/stats/records?' + f.query(metric=metric, value=value, part=key)
     series = lambda keys, tones: [(k, LABELS.get(k, manager_stats.TEST_STATES.get(k, k)), tones[k]) for k in keys]
     status = series(manager_stats.STATUSES, manager_stats.STATUS_TONE)
     from .. import workspace as ws_module
@@ -128,11 +123,11 @@ def stats_charts(model: dict, f: manager_stats.Filters) -> dict:
                                  lambda value, key: '/stats/records?' + f.query(metric='status' if key else 'project', value=key or value, project=value)),
         'status': charts.hbars([('Wszystkie zadania', model['status'], '')], status, lambda value, key: '/stats/records?' + f.query(metric='status', value=key)),
         'people': charts.hbars([(r['name'], {'source': r['source'], 'app': r['app']}, r['name']) for r in model['people']],
-                               [('source', 'z harmonogramu', 'planned'), ('app', 'zadania w aplikacji', 'waiting')], link('person', fmt='{value}')),
+                               [('source', 'z harmonogramu', 'planned'), ('app', 'zadania w aplikacji', 'waiting')], link('person')),
         'departments': charts.hbars([(r['name'], r['counts'], r['name']) for r in model['departments']], series(manager_stats.READINESS, manager_stats.READINESS_TONE),
-                                    link('department', fmt='{value}:{key}')),
+                                    link('department')),
         'timeliness': charts.hbars([('Zakończone zadania', model['timeliness'], '')], series(manager_stats.TIMELINESS, manager_stats.TIMELINESS_TONE),
-                                   lambda value, key: '/stats/records?' + f.query(metric='timeliness', value=key or 'on_time')),
+                                   lambda value, key: '/stats/records?' + f.query(metric='timeliness', value=key)),
         'materials': charts.hbars([(r['project'], r['counts'], r['project']) for r in model['materials']], series(manager_stats.MATERIAL, manager_stats.MATERIAL_TONE),
                                   lambda value, key: '/stats/records?' + f.query(metric='materials', value=key, project=value)),
         'tests': charts.hbars([(k, v, k) for k, v in sorted(model['tests'].items())], tests,
@@ -319,22 +314,24 @@ def install(app, cfg, dbs, user_of, render, gate) -> None:
             inputs = stats_inputs(dconn, aconn, user, [f.project] if f.project else managed, f)
             today = reports.warsaw(cfg.clock()).date()
             model = manager_stats.build(inputs, f, today)
+            unavailable = [s for s in ({'project': p.ws.project_id, **data.source_of_ws(p.ws)} for p in inputs) if s['status'] != 'AVAILABLE']
             every = [t for p in inputs for t in p.ws.of('Task').values()]
             options = {'departments': sorted({t.get('department') for t in every if t.get('department')}),
                        'people': sorted({t.get('owner') for t in every if t.get('owner')} | {x['assignee_name'] for p in inputs for x in p.extra})}
         return render(request, 'stats.html', {'active': 'stats', 'model': model, 'f': f, 'managed': managed, 'options': options,
-                                              'charts': stats_charts(model, f), 'labels': LABELS,
+                                              'charts': stats_charts(model, f), 'labels': LABELS, 'unavailable': unavailable,
                                               'periods': manager_stats.PERIODS, 'today': today.isoformat()})
 
     @app.get('/stats/records')
-    def stats_records(request: Request, metric: str = '', value: str = '', project: str = '', department: str = '', person: str = '', period: str = '30'):
+    def stats_records(request: Request, metric: str = '', value: str = '', project: str = '', department: str = '', person: str = '', period: str = '30',
+                      part: str = ''):
         if metric not in manager_stats.METRICS:
             raise HTTPException(404)
         with gate, dbs() as (dconn, aconn):
             user = user_of(request, aconn)
             managed, f = stats_filters(user, project, department, person, period)
             inputs = stats_inputs(dconn, aconn, user, [f.project] if f.project else managed, f)
-            result = manager_stats.records(inputs, f, metric, value[:120], reports.warsaw(cfg.clock()).date())
+            result = manager_stats.records(inputs, f, metric, value[:120], reports.warsaw(cfg.clock()).date(), part[:20])
         return render(request, 'stats_records.html', {'active': 'stats', 'result': result, 'f': f, 'labels': LABELS})
 
     # --- help ---
@@ -350,10 +347,14 @@ def install(app, cfg, dbs, user_of, render, gate) -> None:
     @app.get('/help/{topic_id}')
     def help_topic(request: Request, topic_id: str):
         with dbs() as (_, aconn):
-            user_of(request, aconn)
+            user = user_of(request, aconn)
         topic = help_content.topic(topic_id)
         if topic is None:
             raise HTTPException(404)
+        # Sprint 12 (A-03): no button to a place the reader may not open (the text of the topic stays)
+        may = {'/admin': user['system_role'] == 'ADMIN', '/stats': PM in user['projects'].values()}
+        topic['links'] = [(label, href) for label, href in topic['links']
+                          if all(ok for prefix, ok in may.items() if href == prefix or href.startswith(prefix + '/'))]
         shot = topic['shot'] if topic['shot'] and (STATIC / 'help' / f"{topic['shot']}.jpg").exists() else None
         related = [t for t in help_content.topics(topic['section']) if t['id'] != topic_id]
         return render(request, 'help_topic.html', {'active': 'help', 'topic': topic, 'shot': shot, 'related': related})

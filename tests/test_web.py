@@ -212,7 +212,7 @@ def test_security_headers_and_static_boundaries(as_user):
     assert "script-src 'self'" in r.headers['content-security-policy'] and r.headers['x-frame-options'] == 'DENY'
     assert r.headers['x-content-type-options'] == 'nosniff' and r.headers['cache-control'] == 'no-store'
     assert '<script>' not in r.text  # no inline scripts (CSP)
-    assert client.get('/static/app.css').status_code == 200
+    assert client.get('/static/css/components.css').status_code == 200
     for url in ('/static/../demo.sqlite', '/static/%2e%2e/demo.sqlite', '/demo.sqlite', '/runtime/', '/private/x',
                 '/fixtures/registry.json', '/docs', '/openapi.json'):
         assert client.get(url).status_code == 404, url
@@ -407,8 +407,8 @@ def test_long_names_cycles_empty_data_and_xss_in_workspace_elements(tmp_path):  
 
 def test_workspace_styles_are_responsive():  # A09 (structural; visual check documented separately)
     from pathlib import Path
-    static = Path(__file__).resolve().parents[1] / 'project_flow/web/static'
-    for name in ('app.css', 'workspace-03.css', 'ui-refresh.css'):
+    static = Path(__file__).resolve().parents[1] / 'project_flow/web/static/css'
+    for name in ('components.css', 'layout.css', 'views.css', 'visuals.css'):
         assert '@media' in (static / name).read_text(encoding='utf-8'), name
 
 

@@ -61,4 +61,4 @@
 </div>
 {% if not pairs %}<div class="card">{{ empty('Nie masz przydzielonych projektów', 'Administrator przydziela role w projektach. Zadania bez projektu możesz dodawać już teraz.', 'folder') }}</div>{% endif %}
 {% endblock %}
-{% block scripts %}<script src="/static/sprint-11.js" defer></script>{% endblock %}
+{% block scripts %}<script src="/static/planning.js?v={{ app_version }}" defer></script>{% endblock %}

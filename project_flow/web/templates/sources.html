@@ -3,7 +3,7 @@
 {% block content %}
 {% call page_head('Źródła danych · ' ~ project.project_id, (('Administracja', '/admin'), ('Źródła danych', '/admin/sources'), (project.project_id, '')), 'Każde źródło jest wczytywane osobno: awaria jednego nie zatrzymuje pozostałych, a jego starsze dane nie są pokazywane jako aktualne.') %}
   <form method="post" action="/admin/projects/{{ project.project_id }}/refresh"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn btn-primary" type="submit">{{ icon('clock', 'i-sm') }}Odśwież źródła monitorowane</button></form>
-  <a class="btn" href="/p/{{ project.project_id }}/cards">Karty urządzeń</a>
+  {% if project.project_id in user.projects %}<a class="btn" href="/p/{{ project.project_id }}/cards">Karty urządzeń</a>{% endif %}
 {% endcall %}
 {% if message %}<div class="banner info" role="status">{{ icon('check') }}<div><strong>{{ message }}</strong></div></div>{% endif %}
 {% if error %}<div class="banner danger" role="alert">{{ icon('alert') }}<div><strong>{{ error }}</strong></div></div>{% endif %}

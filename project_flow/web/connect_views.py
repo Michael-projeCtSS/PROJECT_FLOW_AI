@@ -114,7 +114,7 @@ def install(app, cfg, dbs, user_of, render, read_form, one, admin_of) -> None:
         if fetch and not operator:  # PF-002: details may name sheets/columns of the file; the code says what happened
             fetch = {**fetch, 'detail': source_io.CODES.get(fetch.get('code') or '', '')}
         live = {'fetch': fetch, 'location_text': source_io.describe(aconn, src), 'roots': source_io.roots(aconn, active_only=True),
-                'codes': source_io.CODES, 'access': source_io.access(aconn, src)}
+                'codes': source_io.CODES, 'io_access': source_io.access(aconn, src)}  # not 'access': that is the project of the page (tabs)
         return render(request, 'source.html', {'active': 'admin-sources', 'project': project, 'src': {**row, **{k: src[k] for k in (
                                                    'location_kind', 'location', 'refresh_minutes', 'monitored')}}, 'checks': checks, **live,
                                                'departments': control.departments(aconn, active_only=True), 'operator': operator, **extra},
