@@ -30,20 +30,26 @@ from .. import reports
 from ..store import connect as connect_data
 from .. import approvals, automate, connect, control, scheduler
 from . import auth, data, demo_accounts
-from .i18n import column, dept_tone, initials, t, tone
+from .i18n import change_text, column, dept_tone, initials, t, tone
 
 HERE = Path(__file__).parent
 SESSION_COOKIE, LOGIN_COOKIE = 'pf_session', 'pf_login_csrf'
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; "
        "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'")
-# Sprint 09: the project menu follows the categories of the day's work; a view fed by a specific source type is shown
-# only when the project has such a source (no empty screens). Secondary views stay one click away under "Więcej".
-NAV = (('dashboard', 'Mój pulpit', 'home', ()), ('my-tasks', 'Moje zadania', 'check', ()), ('documents', 'Dokumentacja', 'file', ()),
-       ('materials', 'Materiały', 'package', ()), ('cards', 'Urządzenia i I/O', 'grid', ('Equipment', 'IO List')),
-       ('tests', 'FAT/SAT', 'shield', ('Commissioning',)), ('changes', 'Zmiany', 'flow', ()))
-MORE_NAV = (('project', 'Harmonogram projektu', 'calendar'), ('notifications', 'Centrum informacji', 'bell'),
-            ('flow', 'Przepływ informacji', 'flow'), ('reports', 'Raporty', 'chart'), ('history', 'Historia zmian', 'clock'),
-            ('reminders', 'Przypomnienia', 'clock'), ('data-sources', 'Źródła danych', 'database'))
+# Sprint 11: the main menu has the natural categories of the day (MAIN_NAV); everything about one project lives in the
+# project's tabs (NAV). A tab fed by a specific source type is shown only when the project has such a source (no empty
+# screens); secondary views stay one click away under "Więcej". Existing URLs are kept.
+MAIN_NAV = (('/home', 'Pulpit', 'home', 'home'), ('/projects', 'Projekty', 'folder', 'projects'), ('/tasks', 'Moje zadania', 'check', 'tasks'),
+            ('/info', 'Informacje', 'bell', 'info'))
+NAV = (('dashboard', 'Przegląd', 'home', ()), ('schedule', 'Harmonogram', 'calendar', ()), ('project', 'Zadania', 'check', ()),
+       ('documents', 'Dokumentacja', 'file', ()), ('materials', 'Materiały', 'package', ()),
+       ('cards', 'Urządzenia', 'grid', ('Equipment', 'IO List')), ('tests', 'FAT/SAT', 'shield', ('Commissioning',)),
+       ('changes', 'Zmiany', 'copy', ()), ('flow', 'Powiązania', 'flow', ()))
+MORE_NAV = (('my-tasks', 'Moje zadania w projekcie', 'check'), ('extra-tasks', 'Zadania dodatkowe', 'check'),
+            ('notifications', 'Centrum informacji', 'bell'), ('impact', 'Analiza wpływu', 'alert'), ('reports', 'Raporty', 'chart'),
+            ('history', 'Historia zmian', 'clock'), ('reminders', 'Przypomnienia', 'clock'), ('data-sources', 'Źródła danych', 'database'),
+            ('assistant', 'Asystent', 'message'))
+INFO_KEYS = ('info', 'notifications', 'approvals', 'mail')  # pages that belong to "Informacje" in the main menu
 ADMIN_NAV = (  # (group, ((href, label, icon, active key), ...))
     ('Organizacja', (('/admin/settings', 'Ustawienia organizacji', 'settings', 'admin-settings'), ('/admin/organization', 'Działy', 'grid', 'admin-org'),
                      ('/admin/dictionaries', 'Słowniki', 'copy', 'admin-dictionaries'), ('/admin/policies', 'Polityki dostępu', 'shield', 'admin-policies'))),
@@ -91,6 +97,7 @@ class WebConfig:
     control_token: str | None = None  # Sprint 10: launcher control channel (runtime.json); None = no shutdown endpoint
     instance: str = ''              # fingerprint of the installation identity, answered by /healthz
     demo_accounts: dict = field(default_factory=dict)  # isolated demo only: {username: password} of THIS session (login page panel)
+    install_dir: Path | None = None  # 0.3.0: installed program directory (None = detect from the runtime; source runs have none)
 
     def __post_init__(self):
         if not self.mode:
@@ -115,8 +122,10 @@ def polish_date(moment: datetime) -> str:
 def create_app(cfg: WebConfig) -> FastAPI:
     app = FastAPI(title='ProjectFlow AI', docs_url=None, redoc_url=None, openapi_url=None)
     templates = Jinja2Templates(directory=str(HERE / 'templates'))
-    templates.env.globals.update(t=t, project_nav=project_nav, more_nav=MORE_NAV, admin_nav=ADMIN_NAV, tone=tone, dept_tone=dept_tone,
-                                 initials=initials, column=column)
+    from .help_content import TIPS
+    templates.env.globals.update(t=t, project_nav=project_nav, more_nav=MORE_NAV, admin_nav=ADMIN_NAV, main_nav=MAIN_NAV, info_keys=INFO_KEYS,
+                                 tone=tone, dept_tone=dept_tone, initials=initials, column=column, help_tips=TIPS,
+                                 change_text=change_text)
     templates.env.filters['label'] = t
     templates.env.filters['col'] = lambda v: f'{column(v)} ({v})' if column(v) != v else str(v)  # field name + its label
     templates.env.filters['local'] = lambda v: reports.local_text(v) if v else ''  # UTC text -> Europe/Warsaw
@@ -168,6 +177,7 @@ def create_app(cfg: WebConfig) -> FastAPI:
         return templates.TemplateResponse(request, name, {**base, **ctx}, status_code=status)
 
     view_gate = threading.Lock()  # PF-008: see project_page
+    app.state.view_gate = view_gate
 
     def project_page(request: Request, pid: str, active: str, builder: Callable[..., dict]) -> HTMLResponse:
         # PF-008: one project view is computed at a time. The projection is CPU-bound Python and sqlite3 releases the GIL
@@ -229,7 +239,7 @@ def create_app(cfg: WebConfig) -> FastAPI:
         if request.url.path.startswith(('/api/', '/static/')) or exc.status_code not in (404, 405):
             return JSONResponse({'error': exc.detail}, status_code=exc.status_code)
         return render(request, 'error.html', {'title': 'Nie znaleziono strony',
-                                              'message': 'Ten adres nie istnieje w aplikacji ProjectFlow AI.'}, exc.status_code)
+                                              'message': 'Ten adres nie istnieje w aplikacji ProjectFlow.'}, exc.status_code)
 
     # --- authentication ---
 
@@ -318,9 +328,9 @@ def create_app(cfg: WebConfig) -> FastAPI:
     def home(request: Request):
         with dbs() as (_, aconn):
             user = user_of(request, aconn)
-        configured = [p['project_id'] for p in data.registry_projects(cfg.root) if p.get('workflow') and p['project_id'] in user['projects']]
-        first = (configured or list(user['projects']) or [None])[0]
-        target = f'/p/{quote(first)}/dashboard' if first else '/settings'
+        # Sprint 11: everyone starts on the Pulpit (all projects); a technical administrator without project roles goes to
+        # the administration area (project content stays isolated from them)
+        target = '/admin' if user['system_role'] == 'ADMIN' and not user['projects'] else '/home'
         return RedirectResponse(target, status_code=303)
 
     @app.get('/switch')
@@ -334,6 +344,7 @@ def create_app(cfg: WebConfig) -> FastAPI:
     def projects(request: Request):
         with dbs() as (dconn, aconn):
             user = user_of(request, aconn)
+            names = {p['project_id']: p['name'] for p in control.projects(aconn)}
             rows = []
             for entry in data.registry_projects(cfg.root):
                 pid = entry['project_id']
@@ -341,14 +352,14 @@ def create_app(cfg: WebConfig) -> FastAPI:
                     access = data.access_for(user, pid, cfg.root)
                     src, state = data.snapshot(dconn, access, cfg.clock())
                     tasks = data.of(state, 'Task') if state else {}
-                    rows.append({'project_id': pid, 'role': access.role, 'source': src, 'link': True,
+                    rows.append({'project_id': pid, 'role': access.role, 'source': src, 'link': True, 'name': names.get(pid, ''),
                                  'open': sum(1 for f in tasks.values() if f.get('status') != 'DONE') if state else None,
                                  'blocked': sum(1 for k, f in (state or {}).items() if k[0] == 'Readiness'
                                                 and f.get('readiness') == 'BLOCKED') if state else None,
                                  'workflow': bool(entry.get('workflow'))})
                 elif user['system_role'] == 'ADMIN':
                     fake = data.Access(user, pid, '', entry)
-                    rows.append({'project_id': pid, 'role': '', 'source': data.snapshot(dconn, fake, cfg.clock())[0],
+                    rows.append({'project_id': pid, 'role': '', 'source': data.snapshot(dconn, fake, cfg.clock())[0], 'name': names.get(pid, ''),
                                  'link': False, 'open': None, 'blocked': None, 'workflow': bool(entry.get('workflow'))})
         return render(request, 'projects.html', {'rows': rows, 'active': 'projects'})
 
@@ -398,13 +409,6 @@ def create_app(cfg: WebConfig) -> FastAPI:
     def flow_data(d, a):
         src, state = data.snapshot(d, a, cfg.clock())
         return src, (data.flow(state, a) if state else None)
-
-    @app.get('/p/{pid}/flow')
-    def flow(request: Request, pid: str):
-        def build(d, a):
-            src, graph = flow_data(d, a)
-            return {'source': src, 'graph': graph, 'graph_json': json.dumps(graph, ensure_ascii=False) if graph else ''}
-        return project_page(request, pid, 'flow', build)
 
     @app.get('/api/p/{pid}/flow')
     def flow_api(request: Request, pid: str):
@@ -467,7 +471,7 @@ def create_app(cfg: WebConfig) -> FastAPI:
     def search(request: Request, q: str = ''):
         with dbs() as (dconn, aconn):
             user = user_of(request, aconn)
-            results = data.search(dconn, cfg.root, user, q[:80], cfg.clock())
+            results = data.search(dconn, cfg.root, user, q[:80], cfg.clock(), aconn)
         return render(request, 'search.html', {'q': q[:80], 'results': results, 'active': 'search'})
 
     @app.get('/settings')
@@ -493,6 +497,10 @@ def create_app(cfg: WebConfig) -> FastAPI:
     install_org(app, cfg, dbs, user_of, render)
     from .workspace_views import install as install_workspace
     install_workspace(app, cfg, dbs, user_of, render, project_page)
+    from .home_views import install as install_home
+    install_home(app, cfg, dbs, user_of, render, view_gate)
+    from .planning_views import install as install_planning
+    install_planning(app, cfg, dbs, user_of, render, project_page, view_gate)
     # one source of truth: migrate registry.json once into the control database, then serve the engine from it
     try:
         conn = auth.connect(cfg.auth_db)

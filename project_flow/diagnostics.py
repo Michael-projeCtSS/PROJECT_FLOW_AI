@@ -60,7 +60,8 @@ def center(conn_ctl, conn_data, cfg, now: datetime, actor: dict) -> dict:
             'expected': ops.expected_versions(), 'checks': checks, 'sections': sections, 'attention': attention,
             'duty_mode': control.duty_mode(conn_ctl), 'pending_requests': pending, 'emergency': grants, 'to_review': to_review,
             'last_backup': backups[0] if backups else None, 'free_mb': disk.free // 1_000_000 if disk else None,
-            'python': platform.python_version(), 'sqlite': sqlite3.sqlite_version}
+            'python': platform.python_version(), 'sqlite': sqlite3.sqlite_version,
+            'upgrade': ops.upgrade_status(lay, getattr(cfg, 'install_dir', None) or ops.install_dir()) if lay else {'available': False, 'pending': False}}
 
 
 def package_content(conn_ctl, conn_data, cfg, now: datetime, actor: dict) -> dict:

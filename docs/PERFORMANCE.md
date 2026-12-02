@@ -64,3 +64,21 @@ Ten sam komputer (Windows 11, AMD Ryzen, 16 wątków), Python 3.12.10, SQLite 3.
 - **Powyżej zakresu SLA próg 500 ms jest przekraczany:** przy 5000 zadań w trakcie importów (p95 517 ms) oraz przy 8 użytkownikach i 5000 zadań (p95 769 ms).
 - Pilotaż (jeden projekt, ≤ 8 osób, harmonogram rzędu setek–2000 zadań) mieści się w zmierzonym zakresie.
 - Większe projekty albo więcej równoczesnych użytkowników wymagają nowego pomiaru na stanowisku pilotażowym. Ewentualnie trzeba zmienić model obliczeń: projekcja przyrostowa lub buforowana — osobny etap.
+
+## Sprint 11 — nowe strony (Harmonogram, Pulpit, Statystyki, Powiązania) — 2026-12-01
+
+`$env:PYTHONPATH='.'; .\.venv\Scripts\python.exe tools\bench_http.py --tasks 2000 --rounds 20 --users 4 --page <strona>` (nowa opcja `--page`), ten sam komputer co Sprint 10, bez innego obciążenia (regresja i budowa pakietu zakończone przed pomiarem). Mediana / p95 / maks. w ms.
+
+| Strona (≈2000 zadań) | 1 użytkownik | 4 użytkowników | podczas importów | podczas kopii |
+|---|---:|---:|---:|---:|
+| `/p/DEMO-C/schedule` | 47 / 61 / 67 | 131 / 149 / 156 | 162 / 223 / 276 | 66 / 78 / 84 |
+| `/home` | 35 / 45 / 46 | 138 / 156 / 161 | 181 / 277 / 284 | 47 / 53 / 66 |
+| `/stats` | 58 / 69 / 71 | 235 / 258 / 268 | 246 / 350 / 352 | 84 / 89 / 103 |
+| `/p/DEMO-C/flow` | 31 / 33 / 35 | 137 / 145 / 156 | 136 / 222 / 238 | 44 / 50 / 69 |
+| `/p/DEMO-C/dashboard` | 49 / 62 / 63 | 198 / 223 / 224 | 169 / 243 / 245 | 63 / 75 / 80 |
+
+Harmonogram przy ≈5000 zadań (`--tasks 5000 --rounds 10 --users 4 --page schedule`): 1 użytkownik 103 / 124 / 124, 4 użytkowników 307 / 329 / 343, podczas importów 392 / 530 / 530, podczas kopii 141 / 147 / 147.
+
+**Wnioski:** przy ~2000 zadań i 4 użytkownikach wszystkie nowe strony mieszczą się w progu pilotażowym p95 < 500 ms (najwolniej Statystyki w trakcie importów). Przegląd projektu (pulpit) bez regresji względem Sprintu 10 (p95 223 ms vs 218 ms). Przy ~5000 zadań harmonogram w trakcie importów przekracza próg (p95 530 ms) — zgodnie ze Sprintem 10 nie deklarujemy pojemności powyżej ~2000 zadań / 4 użytkowników.
+
+**Przeglądarka (Chrome headless, 1366×768, 5008 zadań):** strona harmonogramu gotowa po ~160 ms (`loadEventEnd`), w DOM 31 wierszy i 517 elementów (wirtualizacja — rysowane tylko widoczne wiersze), przewinięcie 40 klatek w 0,66 s (~16 ms/klatkę), bez błędów JavaScript.

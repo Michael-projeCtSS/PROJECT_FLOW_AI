@@ -1,16 +1,18 @@
-# Instalacja — ProjectFlow AI v0.2.0-beta.1
+# Instalacja — ProjectFlow v0.3.0-beta.1
+
+Nazwa widoczna w aplikacji: **ProjectFlow**. Nazwy techniczne bez zmian (zgodność istniejących instalacji): pakiet `ProjectFlowAI-Setup-x64.exe`, skrót i katalog programu **ProjectFlow AI**, dane `%LOCALAPPDATA%\ProjectFlowAI`.
 
 Stanowisko z Windows 10/11 x64, aplikacja działa lokalnie (nasłuch tylko na 127.0.0.1). Wymagania sprzętowe i sieciowe opisuje [IT_REQUIREMENTS.md](IT_REQUIREMENTS.md), tryby wdrożenia (DEMO / LOCAL / COMPANY) — [DEPLOYMENT_ARCHITECTURE.md](DEPLOYMENT_ARCHITECTURE.md).
 
 ## 1. Instalator Windows (zalecane)
 
-`ProjectFlowAI-Setup-x64.exe` (~36 MB) zawiera własne środowisko uruchomieniowe. **Nie wymaga Pythona, Gita ani uprawnień administratora Windows.** Instaluje dla bieżącego użytkownika.
+`ProjectFlowAI-Setup-x64.exe` (~38 MB) zawiera własne środowisko uruchomieniowe. **Nie wymaga Pythona, Gita ani uprawnień administratora Windows.** Instaluje dla bieżącego użytkownika.
 
 1. **Sprawdź sumę SHA-256** z [RELEASE_MANIFEST.md](../RELEASE_MANIFEST.md) (albo `SHA256SUMS.txt` obok pakietu):
    ```powershell
    Get-FileHash .\ProjectFlowAI-Setup-x64.exe -Algorithm SHA256
    ```
-2. Uruchom pakiet. **Pakiet nie jest podpisany cyfrowo** (Beta 1 nie ma certyfikatu firmy; nie używamy certyfikatu fikcyjnego). Windows SmartScreen może pokazać „System Windows ochronił ten komputer” → „Więcej informacji” → „Uruchom mimo to”. Zrób to **tylko** po zgodności sumy SHA-256. Przed pilotażem IT może podpisać pakiet certyfikatem firmy ([IT_INTEGRATIONS.md](IT_INTEGRATIONS.md), decyzja w raporcie Sprintu 10).
+2. Uruchom pakiet. **Pakiet nie jest podpisany cyfrowo** (wersje beta nie mają certyfikatu firmy; nie używamy certyfikatu fikcyjnego). Windows SmartScreen może pokazać „System Windows ochronił ten komputer” → „Więcej informacji” → „Uruchom mimo to”. Zrób to **tylko** po zgodności sumy SHA-256. Przed pilotażem IT może podpisać pakiet certyfikatem firmy ([IT_INTEGRATIONS.md](IT_INTEGRATIONS.md), decyzja w raporcie Sprintu 10).
 3. Wybierz katalog programu (domyślnie `%LOCALAPPDATA%\Programs\ProjectFlow AI`; ścieżki ze spacjami i polskimi znakami są obsługiwane, maks. ~94 znaki z powodu limitu ścieżek Windows) i skróty (pulpit, menu Start).
 4. **Dane są oddzielone od programu**: domyślnie `%LOCALAPPDATA%\ProjectFlowAI` (`data/`, `projects/`, `backups/`, `logs/`, `config.json`). Katalog danych wewnątrz katalogu programu jest odrzucany.
 
@@ -46,7 +48,7 @@ Dalsza konfiguracja (działy, kopie, pierwszy projekt, tryb ENFORCED): [ADMIN_GU
 
 ## 3. Aktualizacja i wycofanie
 
-[UPGRADE.md](UPGRADE.md): nowy instalator na ten sam katalog. Kolejność: zgodność, integralność, zatrzymanie, kopia PRE_UPGRADE, zamiana, migracja, gotowość. Wycofanie przez `Maintenance.exe /rollback`.
+[UPGRADE.md](UPGRADE.md): nowy instalator na ten sam katalog. Kolejność: zgodność, integralność, zatrzymanie, kopia PRE_UPGRADE, zamiana, migracja, gotowość. **Potem decyzja administratora** w Centrum diagnostyki: zatwierdzenie albo wycofanie (do decyzji poprzednia wersja jest zachowana). Wycofanie także przez `Maintenance.exe /rollback`.
 
 ## 4. Odinstalowanie
 
@@ -58,10 +60,10 @@ Ustawienia Windows → Aplikacje → **ProjectFlow AI** → Odinstaluj (albo `Ma
 ## 5. Uruchomienie z kodu źródłowego (programiści)
 
 ```powershell
-git clone https://github.com/Michael-projeCtSS/PROJECT_FLOW_AI.git pf-beta1
+git clone https://github.com/Michael-projeCtSS/PROJECT_FLOW_AI.git pf-beta
 ```
 ```powershell
-cd pf-beta1; git checkout release/v0.2.0-beta.1
+cd pf-beta; git checkout release/v0.3.0-beta.1
 ```
 ```powershell
 py -3.12 -m venv .venv

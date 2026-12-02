@@ -95,7 +95,7 @@ def test_all_views_render_for_assigned_users(as_user, username):
     client = as_user(username)
     for view in VIEWS:
         r = client.get(f'/p/DEMO-C/{view}')
-        assert r.status_code == 200 and 'ProjectFlow AI' in r.text, (username, view)
+        assert r.status_code == 200 and '· ProjectFlow</title>' in r.text, (username, view)  # Sprint 11: visible name ProjectFlow
     for url in ('/projects', '/settings', '/approvals', '/search?q=C-AU'):
         assert client.get(url).status_code == 200, url
     # Sprint 07: the Mail Center is a real (synthetic) correspondence view, open only to project managers
@@ -309,7 +309,8 @@ def test_corrupted_registry_before_migration_fails_closed_and_later_edits_are_ig
     (ws['root'] / 'registry.json').write_text(BROKEN_REGISTRIES[4], encoding='utf-8')
     client = make_client(ws)  # first start: migration of the broken registry fails
     login(client, 'kierownik')
-    for url in ('/projects', '/p/DEMO-C/dashboard', '/search?q=C-', '/'):
+    assert client.get('/').headers['location'] == '/home'  # Sprint 11: the Pulpit (all projects) fails closed below
+    for url in ('/projects', '/p/DEMO-C/dashboard', '/search?q=C-', '/home', '/tasks', '/info', '/stats'):
         r = client.get(url)
         assert r.status_code == 503 and 'Konfiguracja projektów jest uszkodzona' in r.text and 'Brak projektów' not in r.text, url
     assert client.get('/api/p/DEMO-C/flow').status_code == 503
@@ -378,7 +379,7 @@ def test_workspace_kanban_dates_document_filter_and_zoom(as_user):  # A09
     assert 'Bez terminu' in dates and '2026-11-27' in dates
     docs = pm.get('/p/DEMO-C/documents').text
     assert all(marker in docs for marker in ('data-pf-doc-text', 'data-pf-doc-status', 'data-pf-doc-empty', 'data-pf-doc='))
-    assert 'data-pf-zoom' in pm.get('/p/DEMO-C/flow').text
+    assert 'data-map-zoom' in pm.get('/p/DEMO-C/flow').text  # Sprint 11: relation map with zoom and pan
 
 
 def test_long_names_cycles_empty_data_and_xss_in_workspace_elements(tmp_path):  # A09
@@ -413,8 +414,9 @@ def test_workspace_styles_are_responsive():  # A09 (structural; visual check doc
 
 def test_user_facing_names_are_polish_and_dependencies_readable(as_user):  # A10
     page = as_user('kierownik').get('/p/DEMO-C/flow').text
-    assert 'Przepływ informacji' in page and 'Information Flow' not in page
-    assert 'Centrum korespondencji' in page and 'Zatwierdzenia' in page and 'Mail Center' not in page and '>Approvals<' not in page
+    assert 'Powiązania' in page and 'Information Flow' not in page  # Sprint 11: tab name
+    info = as_user('kierownik').get('/info').text  # Sprint 11: approvals and correspondence live under "Informacje"
+    assert 'Korespondencja' in info and 'Zatwierdzenia' in info and 'Mail Center' not in info + page and '>Approvals<' not in info + page
     api = as_user('kierownik').get('/api/p/DEMO-C/flow').json()
     dep_items = [i for e in api['edges'] if e['kind'] == 'dependency' for i in e['items']]
     assert dep_items and all(i['from_title'] and i['to_title'] for i in dep_items)

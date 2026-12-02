@@ -37,7 +37,7 @@ Zasady techniczne (format, weryfikacja, blokada katalogu) opisuje [OPERATIONS.md
 
 ### Instalacja z instalatora Windows
 
-Po aktualizacji poprzednia wersja programu zostaje w `ProjectFlow AI.prev` do pierwszego udanego startu nowej. Wycofanie: `Maintenance.exe /rollback` w katalogu programu (szczegóły i kolejność kroków: [UPGRADE.md](UPGRADE.md)). Poprzedni program najpierw sprawdza kopię PRE_UPGRADE, potem zamienia katalogi i odtwarza dane sprzed aktualizacji. Bez kopii albo przy błędzie kopii nic nie jest zmieniane.
+Po aktualizacji poprzednia wersja programu zostaje w `ProjectFlow AI.prev` **do decyzji administratora** w Centrum diagnostyki (od 0.3.0-beta.1; wcześniej — do pierwszego udanego startu). Wycofanie z Centrum diagnostyki zapisuje bieżące dane w kopii PRE_ROLLBACK i odtwarza PRE_UPGRADE bieżącym programem przed zamianą katalogów ([UPGRADE.md](UPGRADE.md)). Wycofanie: `Maintenance.exe /rollback` w katalogu programu (szczegóły i kolejność kroków: [UPGRADE.md](UPGRADE.md)). Poprzedni program najpierw sprawdza kopię PRE_UPGRADE, potem zamienia katalogi i odtwarza dane sprzed aktualizacji. Bez kopii albo przy błędzie kopii nic nie jest zmieniane.
 
 ### Instalacja z kodu źródłowego
 

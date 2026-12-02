@@ -21,7 +21,7 @@ from .web import auth
 
 STATUSES = ('PLANNED', 'ACTIVE', 'ON_HOLD', 'COMPLETED', 'ARCHIVED')
 SOURCE_TYPES = ('Tasks', 'Documents', 'Materials', 'Dependencies', 'Handoffs', 'Changes', 'Equipment', 'IO List',
-                'Commissioning')
+                'Commissioning', 'Schedule')
 DEFAULT_DEPARTMENTS = (('Kierownictwo projektu', 'PROJECT_MANAGER'), ('Elektryka', 'ELECTRICAL_ENGINEERING'),
                        ('Automatyka', 'AUTOMATION_ENGINEERING'), ('AKPiA', 'INSTRUMENTATION_ENGINEERING'),
                        ('Zaopatrzenie', 'PURCHASING'), ('Magazyn', 'WAREHOUSE'), ('Montaż', 'ASSEMBLY'),

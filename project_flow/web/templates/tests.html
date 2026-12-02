@@ -4,7 +4,7 @@
 {% set p = '/p/' ~ access.project_id %}{% set s = view.summary %}
 <header class="ws-head"><div><h1>Testy FAT/SAT <span class="ws-sub">· {{ access.project_id }}</span></h1>
   <p class="faint">Lista testów ze źródła rozruchu (tylko do odczytu — wynik zmienia się w pliku źródłowym). Testy urządzeń z Twoich kart pokazane w zakresie pól współdzielonych.</p></div>
-  <div class="actions"><a class="btn" href="{{ p }}/assistant?q=Kt%C3%B3re%20testy%20FAT%2FSAT%20s%C4%85%20jeszcze%20otwarte%3F">{{ icon('spark', 'i-sm') }}Zapytaj o otwarte testy</a></div></header>
+  <div class="actions"><a class="btn" href="{{ p }}/assistant?q=Kt%C3%B3re%20testy%20FAT%2FSAT%20s%C4%85%20jeszcze%20otwarte%3F">{{ icon('message', 'i-sm') }}Zapytaj o otwarte testy</a></div></header>
 {{ source_banner(source) }}
 {% if view.all %}
 <div class="ws-summary" aria-label="Podsumowanie gotowości">

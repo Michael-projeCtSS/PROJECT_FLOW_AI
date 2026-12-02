@@ -33,3 +33,9 @@ Historia: `local_task_events` — tylko dopisywanie (`CREATED`, `UPDATED` pole/b
 ## Testy (`tests/test_extra_tasks.py`)
 
 Szybkie utworzenie, nadany klucz, brak wpływu na model i pliki, ACL widoczności i edycji, odwołanie tylko do widocznego rekordu, kontrola wersji, historia tylko do dopisywania, CSRF, integracja z pulpitem, raportem i asystentem.
+
+## Sprint 11 — szybkie zadanie i zadania bez projektu
+
+- Formularz na Pulpicie i w „Moich zadaniach”: nazwa, projekt albo **bez projektu**, osoba, opcjonalny termin; priorytet, opis i odwołanie do rekordu — pod „Więcej ustawień”.
+- Zadanie bez projektu: ta sama tabela `local_tasks` z zarezerwowanym kodem projektu `''` (kody projektów mają ≥ 2 znaki), widoczne i edytowalne tylko przez autora i osobę odpowiedzialną, bez odwołań do rekordów projektu; przypisanie — sobie lub osobie, której autor może przydzielać zadania w swoim projekcie (`local_tasks.colleagues`).
+- „Moje zadania” (`/tasks`): zadania przypisane do użytkownika lub przez niego utworzone, tylko w projektach, w których nadal ma rolę (`local_tasks.assigned_everywhere`).

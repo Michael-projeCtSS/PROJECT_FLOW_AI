@@ -8,6 +8,7 @@
 {% endcall %}
 {% if message %}<div class="banner info" role="status">{{ icon('check') }}<div><p>{{ message }}</p></div></div>{% endif %}
 {% if error %}<div class="banner danger" role="alert">{{ icon('alert') }}<div><p>{{ error }}</p></div></div>{% endif %}
+{% if upgrade and (upgrade.pending or upgrade.request) %}<div class="banner warn" role="status">{{ icon('shield') }}<div><strong>{{ 'Wycofanie aktualizacji w toku' if upgrade.request else 'Aktualizacja ' ~ upgrade.current ~ ' czeka na Twoją decyzję' }}</strong><p>Zatwierdź albo wycofaj ją w <a href="/admin/diagnostics#upgrade">Centrum diagnostyki</a>. Do decyzji poprzednia wersja programu i kopia danych są zachowane.</p></div></div>{% endif %}
 {% if pending_requests or emergency or to_review %}<section class="card ws-section" id="admin-attention" aria-label="Wymaga uwagi administratora">
   <div class="card-head"><h2>{{ icon('alert') }}Wymaga uwagi administratora</h2></div>
   <ul class="list ws-list">

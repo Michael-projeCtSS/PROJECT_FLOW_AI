@@ -72,11 +72,16 @@ def test_each_role_has_its_own_panels_and_every_item_leads_somewhere(plant, user
 def test_menu_has_no_dead_links_and_admin_section_only_for_admins(plant, user):
     page = get(plant, user, f'/p/{PID}/dashboard')
     sidebar = page.split('<aside class="sidebar"', 1)[1].split('</aside>', 1)[0]
-    links = re.findall(r'<a href="(/[^"]+)"', sidebar)
-    for label in ('Mój pulpit', 'Projekty', 'Moje zadania', 'Dokumentacja', 'Materiały', 'Urządzenia i I/O', 'FAT/SAT', 'Zmiany', 'Zatwierdzenia', 'Asystent'):
+    tabs = page.split('<nav class="ptabs"', 1)[1].split('</nav>', 1)[0]
+    links = re.findall(r'<a (?:class="[^"]*" )?href="(/[^"]+)"', sidebar) + re.findall(r'href="(/p/[^"]+)"', tabs)
+    for label in ('Pulpit', 'Projekty', 'Moje zadania', 'Informacje', 'Pomoc'):  # Sprint 11: the main menu
         assert f'<span class="label">{label}</span>' in sidebar, (user, label)
+    assert ('<span class="label">Statystyki</span>' in sidebar) == (user == 'uat-kierownik')
+    assert len(re.findall(r'<span class="label">', sidebar)) <= 8  # a few natural categories (+ the current project, collapse)
+    for label in ('Przegląd', 'Harmonogram', 'Zadania', 'Dokumentacja', 'Materiały', 'Urządzenia', 'FAT/SAT', 'Zmiany', 'Powiązania', 'Więcej'):
+        assert f'>{label}' in tabs, (user, label)
     assert 'Administracja' not in sidebar and '/admin/users' not in sidebar
-    assert ('Korespondencja' in sidebar) == (user == 'uat-kierownik')
+    assert ('/mail-center' in get(plant, user, '/info')) == (user == 'uat-kierownik')
     assert 'class="skip-link" href="#content"' in page
     for href in links:
         assert plant['users'][user].get(href).status_code == 200, (user, href)

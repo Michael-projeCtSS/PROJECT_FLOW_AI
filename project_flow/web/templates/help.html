@@ -1,0 +1,27 @@
+{% extends 'base.html' %}{% from '_ui.html' import icon, empty %}
+{% block title %}Pomoc{% endblock %}
+{% block content %}
+<header class="page-title">
+  <div><h1>Pomoc</h1><p class="faint">Krótkie odpowiedzi na konkretne pytania. Działa bez internetu.</p></div>
+  <button class="btn btn-quiet" type="button" data-intro-restart>Pokaż ponownie wprowadzenie</button>
+</header>
+<form class="help-search" method="get" action="/help" role="search">
+  <label class="sr-only" for="help-q">Szukaj w pomocy</label>
+  <input class="input" id="help-q" name="q" value="{{ q }}" placeholder="np. harmonogram, zablokowane, kopia zapasowa" autocomplete="off">
+  <button class="btn btn-primary" type="submit">{{ icon('search', 'i-sm') }}Szukaj</button>
+</form>
+{% if found is not none %}
+<section class="card u-mt16"><div class="card-head"><h2>Wyniki dla „{{ q }}”</h2><span class="faint">{{ found|length }}</span></div>
+  {% if found %}<ul class="list">{% for t in found %}<li><div class="grow"><div class="title"><a href="/help/{{ t.id }}">{{ t.title }}</a> <span class="faint">· {{ t.section_label }}</span></div><div class="sub">{{ t.summary }}</div></div></li>{% endfor %}</ul>
+  {% else %}{{ empty('Nic nie znaleziono', 'Spróbuj innego słowa, np. „termin”, „materiał”, „uprawnienia”.', 'search') }}{% endif %}
+</section>
+{% endif %}
+<div class="help-grid u-mt16">
+  {% for key, label in sections %}
+  <section class="card"><div class="card-head"><h2>{{ label }}</h2></div>
+    <ul class="help-list">{% for t in topics if t.section == key %}<li><a href="/help/{{ t.id }}">{{ t.title }}</a><span>{{ t.summary }}</span></li>{% endfor %}</ul>
+  </section>
+  {% endfor %}
+</div>
+{% endblock %}
+{% block scripts %}<script src="/static/sprint-11.js" defer></script>{% endblock %}

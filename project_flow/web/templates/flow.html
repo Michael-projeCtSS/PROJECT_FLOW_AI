@@ -1,65 +1,40 @@
-{% extends 'base.html' %}{% from '_ui.html' import icon, empty, source_banner, page_head, badge %}
-{% block title %}Przepływ informacji{% endblock %}
+{% extends 'base.html' %}{% from '_ui.html' import icon, empty, source_banner, help_tip, badge %}
+{% block title %}Powiązania {{ access.project_id }}{% endblock %}
 {% block content %}
-{{ page_head('Przepływ informacji', ((access.project_id, '/p/' ~ access.project_id ~ '/dashboard'), ('Przepływ informacji', '')),
-             'Rzeczywiste zależności i przekazania między działami z bieżącego snapshotu projektu. Kliknij dział lub połączenie, aby zobaczyć szczegóły.') }}
+{% set p = '/p/' ~ access.project_id ~ '/flow' %}
+<header class="page-title">
+  <div><h1>Powiązania {{ help_tip('map') }}</h1><p class="faint">Rzeczywiste zależności i przekazania z danych projektu — w Twoim zakresie uprawnień. Najpierw działy, szczegóły po wyborze obszaru.</p></div>
+</header>
 {{ source_banner(source) }}
-{% if not graph %}
-<div class="card">{{ empty('Brak aktualnych danych do diagramu', 'Diagram powstaje wyłącznie z danych backendu — po wczytaniu arkusza.', 'flow') }}</div>
+<nav class="subtabs" aria-label="Widok mapy">
+  <a href="{{ p }}" {% if view == 'departments' %}aria-current="page"{% endif %}>Działy</a>
+  <a href="{{ p }}?view=tasks{{ '&focus=' ~ focus|urlencode if view == 'tasks' and focus }}" {% if view == 'tasks' %}aria-current="page"{% endif %}>Zadania</a>
+  <a href="{{ p }}?view=documents" {% if view == 'documents' %}aria-current="page"{% endif %}>Dokumentacja i urządzenia</a>
+  <a href="{{ p }}?view=impact{{ '&focus=' ~ focus|urlencode if view == 'impact' and focus }}" {% if view == 'impact' %}aria-current="page"{% endif %}>Wpływ opóźnienia</a>
+</nav>
+{% if not model %}
+<div class="card">{{ empty('Brak aktualnych danych do mapy', 'Mapa powstaje wyłącznie z danych projektu — po wczytaniu arkusza.', 'flow') }}</div>
 {% else %}
-<div class="flow-layout">
-  <section class="card">
-    <div class="toolbar">
-      <div class="chips" role="group" aria-label="Status połączeń">
-        <button class="chip" type="button" data-flow-status="all" aria-pressed="true">Wszystkie</button>
-        <button class="chip" type="button" data-flow-status="open" aria-pressed="false">Otwarte</button>
-        <button class="chip" type="button" data-flow-status="BLOCKED" aria-pressed="false">Zablokowane</button>
-        <button class="chip" type="button" data-flow-status="READY" aria-pressed="false">Do potwierdzenia</button>
-        <button class="chip" type="button" data-flow-status="REJECTED" aria-pressed="false">Odrzucone</button>
-      </div>
-      <div class="u-ml-auto chips" role="group" aria-label="Rodzaj połączeń">
-        <button class="chip" type="button" data-flow-kind="all" aria-pressed="true">Wszystko</button>
-        <button class="chip" type="button" data-flow-kind="handoff" aria-pressed="false">Przekazania</button>
-        <button class="chip" type="button" data-flow-kind="dependency" aria-pressed="false">Zależności</button>
-      </div>
-    </div>
-    <div class="pf-flow-toolbar" role="group" aria-label="Skala diagramu">
-      <button type="button" class="btn" data-pf-zoom="out" aria-label="Oddal diagram">−</button><button type="button" class="btn" data-pf-zoom="in" aria-label="Przybliż diagram">+</button><button type="button" class="btn" data-pf-zoom="fit">Dopasuj</button><button type="button" class="btn" data-pf-zoom="reset">100%</button><span class="pf-subtle" data-pf-zoom-label aria-live="polite">Dopasowanie</span>
-    </div>
-    <div class="card-body">
-      <div class="flow-canvas" id="flow-canvas"><div class="u-h420 skeleton" aria-label="Ładowanie diagramu"></div></div>
-      <div class="u-mt12 flow-legend">
-        <span><i class="c-ok legend-line"></i>potwierdzone / spełnione</span>
-        <span><i class="c-info legend-line"></i>do potwierdzenia</span>
-        <span><i class="c-warn legend-line"></i>oczekuje</span>
-        <span><i class="c-danger legend-line"></i>zablokowane / odrzucone</span>
-        <span><i class="legend-line dep"></i>zależność zadań (przerywana)</span>
-      </div>
-    </div>
+<form class="filters u-mb16" method="get" action="{{ p }}"><input type="hidden" name="view" value="{{ view }}">
+  {% if view == 'tasks' %}<label>Dział <select class="input" name="focus" data-autosubmit><option value="">wybierz dział…</option>{% for d in departments %}<option value="{{ d }}" {% if d == focus %}selected{% endif %}>{{ d }}</option>{% endfor %}</select></label>
+  {% elif view == 'documents' %}<label>Dokument lub urządzenie <select class="input" name="focus" data-autosubmit><option value="">wszystkie (do {{ 120 }} elementów)</option>{% for d in documents %}<option value="{{ d }}" {% if d == focus %}selected{% endif %}>{{ d }}</option>{% endfor %}</select></label>
+  {% elif view == 'impact' %}<label>Problem <select class="input" name="focus" data-autosubmit><option value="">wybierz problem…</option>{% for c in problems %}<option value="{{ c.kind }}:{{ c.key }}" {% if c.kind ~ ':' ~ c.key == focus %}selected{% endif %}>{{ c.label }} — {{ c.why }}</option>{% endfor %}</select></label>
+    {% if focus %}<a class="btn btn-sm" href="/p/{{ access.project_id }}/impact?kind={{ focus.split(':')[0]|urlencode }}&key={{ focus.split(':', 1)[1]|urlencode }}">Szczegóły analizy →</a>{% endif %}{% endif %}
+  <noscript><button class="btn" type="submit">Pokaż</button></noscript>
+  <span class="map-tools" role="group" aria-label="Widok mapy"><button class="btn btn-sm" type="button" data-map-zoom="out" aria-label="Oddal">−</button><button class="btn btn-sm" type="button" data-map-zoom="in" aria-label="Przybliż">+</button><button class="btn btn-sm" type="button" data-map-zoom="fit">Dopasuj</button>
+    <label class="check"><input type="checkbox" data-map-blocked> Tylko blokady</label></span>
+</form>
+{% if model.hint %}<p class="map-hint faint">{{ model.hint }}</p>{% endif %}
+<div class="map-layout">
+  <section class="card map-card"><div class="map" data-map data-project="{{ access.project_id }}" data-view="{{ view }}" tabindex="0" aria-label="Mapa powiązań — przeciągnij, aby przesunąć; kółko myszy przybliża">{% if model.nodes %}<div class="u-h420 skeleton" aria-label="Ładowanie mapy"></div>{% else %}{{ empty('Nic do pokazania', model.hint or 'Brak powiązań w Twoim zakresie.', 'flow') }}{% endif %}</div>
+    <ul class="ch-legend"><li><span class="ch-swatch tone-done"></span>spełnione / potwierdzone</li><li><span class="ch-swatch tone-planned"></span>w toku / do potwierdzenia</li><li><span class="ch-swatch tone-risk"></span>oczekuje / zagrożone</li><li><span class="ch-swatch tone-late"></span>zablokowane / odrzucone / po terminie</li><li><span class="lg-dash"></span>zależność zadań</li></ul>
   </section>
-  <aside class="u-start grid">
-    <section class="card">
-      <div class="card-head"><h2 id="flow-detail-title">Szczegóły</h2></div>
-      <p class="card-body faint" id="flow-detail-hint">Wybierz dział lub połączenie na diagramie.</p>
-      <ul class="list" id="flow-detail-list"></ul>
-    </section>
-    <section class="card">
-      <div class="card-head"><h2>{{ icon('arrow') }}{{ 'Otwarte przekazania' if graph.coordinator else 'Na kogo czekamy' }}</h2><span class="faint">{{ graph.waits_on|length }}</span></div>
-      {% if graph.waits_on %}<ul class="list">{% for e in graph.waits_on %}<li><span class="attention-mark {{ tone(e.status) }}"></span><div class="grow"><div class="title">{{ e.source ~ ' → ' ~ e.target if graph.coordinator else e.source }}</div><div class="sub">{{ 'Przekazanie' if e.kind == 'handoff' else 'Zależności' }} · {{ e.label }}</div></div>{{ badge(e.status, 'handoff') }}</li>{% endfor %}</ul>
-      {% else %}{{ empty('Nie czekasz na inne działy') }}{% endif %}
-    </section>
-    <section class="card">
-      <div class="card-head"><h2>{{ icon('user') }}{{ 'Oczekujące zależności' if graph.coordinator else 'Kto czeka na nas' }}</h2><span class="faint">{{ graph.waited_by|length }}</span></div>
-      {% if graph.waited_by %}<ul class="list">{% for e in graph.waited_by %}<li><span class="attention-mark {{ tone(e.status) }}"></span><div class="grow"><div class="title">{{ e.source ~ ' → ' ~ e.target if graph.coordinator else e.target }}</div><div class="sub">{{ 'Przekazanie' if e.kind == 'handoff' else 'Zależności' }} · {{ e.label }}</div></div>{{ badge(e.status, 'handoff') }}</li>{% endfor %}</ul>
-      {% else %}{{ empty('Nikt nie czeka na Twój dział') }}{% endif %}
-    </section>
-  </aside>
+  <aside class="card map-detail" aria-live="polite"><div class="card-head"><h2 data-map-title>Szczegóły</h2></div><p class="card-body faint" data-map-hint>Wybierz element mapy.</p><dl data-map-body></dl><p class="detail-links" data-map-links></p></aside>
 </div>
-<section class="u-mt16 card">
-  <div class="card-head"><h2>{{ icon('handoff') }}Połączenia (widok tabelaryczny)</h2></div>
-  <div class="table-wrap"><table class="table"><thead><tr><th>Od</th><th>Do</th><th>Rodzaj</th><th>Opis</th><th>Status</th></tr></thead>
-    <tbody>{% for e in graph.edges %}<tr><td>{{ e.source }}</td><td>{{ e.target }}</td><td>{{ 'Przekazanie' if e.kind == 'handoff' else 'Zależności zadań' }}</td><td>{{ e.label }}</td><td>{{ badge(e.status, 'handoff') }}</td></tr>{% endfor %}</tbody></table></div>
-</section>
-<script type="application/json" id="flow-data">{{ graph|tojson }}</script>
+<details class="card u-mt16"><summary class="card-head"><h2>Połączenia (widok tabelaryczny) <span class="faint">{{ model.edges|length }}</span></h2></summary>
+  <div class="table-wrap"><table class="table"><thead><tr><th>Od</th><th>Do</th><th>Rodzaj</th><th>Opis</th></tr></thead>
+    <tbody>{% for e in model.edges %}<tr><td>{{ e.s.split(':', 1)[-1] }}</td><td>{{ e.t.split(':', 1)[-1] }}</td><td>{{ {'handoff': 'Przekazanie', 'dependency': 'Zależność zadań', 'io': 'Sygnały I/O', 'impact': 'Wpływ (wniosek systemu)'}.get(e.kind, e.kind) }}</td><td>{{ e.label }}</td></tr>{% endfor %}</tbody></table></div></details>
+<script type="application/json" id="map-data">{{ model|tojson }}</script>
 {% endif %}
 {% endblock %}
+{% block scripts %}<script src="/static/sprint-11.js" defer></script>{% endblock %}

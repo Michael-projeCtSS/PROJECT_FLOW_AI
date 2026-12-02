@@ -16,6 +16,7 @@ Dwie bazy SQLite w katalogu danych: **dane** (`data/data.sqlite`, `project_flow/
 |---|---|---|---|
 | dane | v11 | audit hardening | kolejność obserwacji odczytów (PF-004) |
 | dane | v12 | Sprint 09 | zadania dodatkowe (`local_tasks`, historia tylko do dopisywania) |
+| dane | v13 | Sprint 11 | rodzaj rekordu `TaskPlan` (daty planu z źródła typu Harmonogram): przebudowa listy rodzajów w `entities`, historia skopiowana bez zmian, wyzwalacze append-only odtworzone (`tests/test_sprint11_web.py::test_migration_v13_…`) |
 | kontrola | v18–v19 | audit hardening | operatorzy danych (PF-002), zaufany serwer pocztowy (PF-003) |
 | kontrola | v20–v21 | Alpha 2 final | rozdział obowiązków (wydawca poświadczeń, tryb, wnioski o dostęp), kolejność statusów źródeł |
 | kontrola | v22 | Sprint 09 | znaczniki przeglądu, szkice kreatora projektu, dostęp awaryjny z wygaśnięciem |

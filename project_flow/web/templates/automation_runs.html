@@ -6,5 +6,5 @@
 <div class="card">{% if runs %}<div class="table-wrap"><table class="table"><thead><tr><th>Czas (UTC)</th><th>Projekt</th><th>Reguła</th><th>Zdarzenie</th><th>Akcja</th><th>Odbiorca</th><th>Wynik</th><th>Szczegóły</th></tr></thead>
   <tbody>{% for r in runs %}<tr><td>{{ r.at }}</td><td>{{ r.project_id }}</td><td>{{ r.rule_key }} v{{ r.version }}</td><td><code>{{ r.event_type }}</code> <span class="faint">#{{ r.change_event_id }}</span></td><td>{{ r.action }}</td><td>{{ r.recipient }}</td>
     <td><span class="badge {{ 'ok' if r.outcome == 'CREATED' else 'danger' if r.outcome == 'FAILED' else 'warn' }}">{{ r.outcome }}</span></td><td class="faint">{{ r.target }} {{ r.detail }}</td></tr>{% endfor %}</tbody></table></div>
-{% else %}{{ empty('Brak wykonań', 'Reguła działa dopiero po aktywacji zatwierdzonej przez kierownika projektu i wyłączeniu kill switcha.', 'spark') }}{% endif %}</div>
+{% else %}{{ empty('Brak wykonań', 'Reguła działa dopiero po aktywacji zatwierdzonej przez kierownika projektu i wyłączeniu kill switcha.', 'message') }}{% endif %}</div>
 {% endblock %}

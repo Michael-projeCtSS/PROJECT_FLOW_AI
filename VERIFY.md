@@ -1,5 +1,44 @@
 # Raport weryfikacyjny
 
+## 2026-12-02 — Ręczne potwierdzenie aktualizacji, 0.3.0-beta.1 (`2fad326`, draft PR #37)
+
+| Obszar | Test | Wynik |
+|---|---|---|
+| Potwierdzenie, wycofanie, odłożenie; zgodność wersji i schematów; uprawnienia i audyt | `tests/test_upgrade_confirmation.py` | PASS (15) |
+| Wycofanie zlecone w Centrum diagnostyki na zbudowanym pakiecie | pierwszy przebieg: odpowiedź po ok. 26 s (Windows wstrzymywał pierwsze uruchomienie świeżo zainstalowanego `Maintenance.exe`; przyczyny po stronie Windows nie ustalono) — naprawione `a22ae7a`: narzędzie startuje w osobnym wątku, nieudany start anuluje zlecenie i jest opisany w panelu | PASS po poprawce |
+| Regresja | Windows `python -X warn_default_encoding -m pytest -q` @ `2fad326` | **827 passed, 24 skipped** |
+| Przeglądarka | `PF_BROWSER_TESTS=1 tests/test_browser_smoke.py` @ `a22ae7a` | **3 passed** |
+| Pakiet końcowy | `dist\ProjectFlowAI-Setup-x64.exe` z `a22ae7a`, SHA-256 `eca8178ba8a6ff061d3edf9bc662e15a96a2c6120123116ec62d047b666aa775`: `test_windows_installer` (→ 9.9.9-upgrade-test) i pełny scenariusz `test_windows_upgrade_previous` (0.2.0-beta.1 → 0.3.0-beta.1) | **15 passed** (35 min); w tym samym przebiegu test okna launchera: 1 failed (wada testu) |
+| Okno launchera | `PF_INSTALLER_GUI=1`, ten sam pakiet, test poprawiony w `2fad326` (plik ustawień, który launcher rzeczywiście czyta) | **1 passed** (6 min, uruchomiony osobno) |
+| CI | uruchamiane przy wypchnięciu tego commita (kod identyczny z `2fad326`); w chwili zapisu bez wyniku — stan na PR #36 i #37. Poprzednie drzewo kandydata `d0c0b5b` (bez ręcznego potwierdzenia aktualizacji): zielone, runy 46737654208, 46737694248, 46737649924, 46737658039 | w toku |
+
+## 2026-12-01 — Kandydat 0.3.0-beta.1 (`release/v0.3.0-beta.1` @ `d0c0b5b`, draft PR #37)
+
+| Obszar | Test | Wynik |
+|---|---|---|
+| Poprawki po przeglądzie A–C | `tests/test_manager_stats.py` (terminowość, historia, realizowane/planowane), `tests/test_planning.py` (wariant CPM: ścieżki równoległe, przerwa, wymuszony start i konflikt, kamień milowy, zadanie niezależne, niekompletne dane) | PASS (6 + 18) |
+| Regresja | Windows `python -X warn_default_encoding -m pytest -q` @ `d0c0b5b` | **812 passed, 23 skipped** |
+| Przeglądarka | `PF_BROWSER_TESTS=1 tests/test_browser_smoke.py` | **3 passed** |
+| Pakiet końcowy | `dist\ProjectFlowAI-Setup-x64.exe` z `d0c0b5b`, SHA-256 `16ef7c8d0d8d2c0d8648a20b95a53edefa300eeee2cee60ca91b2ba38383a0a6`: `test_windows_installer` (→ 9.9.9-upgrade-test) + `test_windows_upgrade_previous` (0.2.0-beta.1 z `f571494` → 0.3.0-beta.1: wycofanie przed startem, migracja v12 → v13, odmowa późnego wycofania, kopia PRE_UPGRADE v12 zweryfikowana, odmowa Beta 1 na v13) | **15 passed** (29 min) |
+| CI | GitHub Actions dla `d0c0b5b` — runy 46737654208 (`push`, release), 46737694248 (`pull_request`, PR #37), 46737649924 i 46737658039 (`feature/sprint-11`): **wszystkie zielone**. Linux: 811 passed / 24 skipped + przeglądarka 3 passed; Windows: 812 passed / 23 skipped + test pakietu zbudowanego w CI 14 passed (pakiet CI ma własną sumę; test aktualizacji z 0.2.0-beta.1 wymaga pakietu poprzedniego wydania — wykonany lokalnie) | **zielone** |
+
+## 2026-12-01 — Sprint 11: Professional Simplicity & Project Planning (`feature/sprint-11`)
+
+| Obszar | Test | Wynik |
+|---|---|---|
+| Punkt startowy | CI PR #34/#35 (runy 46677108463, 46677119390): Linux zielony, Windows — 6/14 kroków testu pakietu | naprawione `f0fbcc6` (konsola cp1252 w `ops`, `-X utf8` w instalatorze, porównanie ścieżki) + test regresji z wymuszonym cp1252 |
+| Silnik planowania | `tests/test_planning.py` | PASS (12) |
+| Widoki Sprintu 11 (ACL, szybkie zadania, statystyki = rekordy, Gantt, mapa, wpływ, pomoc, wyszukiwarka, źródło Harmonogram, migracja v13) | `tests/test_sprint11_web.py` | PASS (21) |
+| Ścieżki użytkownika (symulowane) | `tests/test_usability_paths.py` — wszystkie ≤ 3 kliknięć | PASS (3) |
+| Przeglądarka rzeczywista | `PF_BROWSER_TESTS=1` — nowe strony, 2 role, laptop/telefon, jasny/ciemny; logowanie kont obu demonstracji | PASS (3) |
+| Wydajność | `tools/bench_http.py --page` (2000 zadań × 4 użytkowników) | wszystkie nowe strony p95 < 500 ms (max 350 ms); 5000 zadań: harmonogram podczas importów p95 530 ms — `docs/PERFORMANCE.md` |
+| DEMO-F | `test_demo_f`, `test_management_demo`; `docs/examples/DEMO-F.md` (15 kroków) | PASS, odtwarzalne |
+| Regresja (pośrednia) | Windows `python -X warn_default_encoding -m pytest -q` | 796 passed, 1 failed (etykieta `IOPoint` — poprawiona), 22 skipped |
+| Regresja końcowa | Windows `python -X warn_default_encoding -m pytest -q` @ `1c60419` | **800 passed, 22 skipped**, 0 failed |
+| Zbudowany pakiet | `test_windows_installer` (`PF_INSTALLER_TESTS=1`, pakiet bieżący + 9.9.9-upgrade-test) | **14 passed** (19 min) |
+| Zbudowany pakiet (końcowy, `28ecdce`) | ten sam test; SHA-256 `e6515baefeba4525f51c525d199bdb14b62232f89d6507054718e986c26e99bb` | **14 passed** (19 min) |
+| CI | GitHub Actions run 46711933967 (`push`, `e83e121`): Linux (testy + przeglądarka), Windows (testy + budowa instalatora + test pakietu) | **zielone** — Linux 799/23 + 3, Windows 800/22 + 14 |
+
 ## 2026-12-01 — Sprint 10: Deployment, Configuration & Pilot Readiness (`feature/sprint-10`, kandydat `release/v0.2.0-beta.1`)
 
 | Obszar | Test | Wynik |

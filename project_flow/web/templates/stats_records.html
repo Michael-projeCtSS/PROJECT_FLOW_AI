@@ -1,0 +1,28 @@
+{% extends 'base.html' %}{% from '_ui.html' import icon, empty, badge %}
+{% block title %}{{ result.title }}{% endblock %}
+{% block content %}
+<header class="page-title">
+  <div><nav class="crumbs" aria-label="Ścieżka"><a href="/stats?{{ f.query() }}">Statystyki</a><span aria-hidden="true">/</span><span>{{ result.title }}</span></nav>
+    <h1>{{ result.title }}{% if result.value %} · {{ labels.get(result.value, result.value)|label }}{% endif %} <span class="faint">{{ result.count }}</span></h1>
+    <p class="faint">Rekordy, z których policzono wskaźnik — te same filtry{% if f.project %}: projekt {{ f.project }}{% endif %}{% if f.department %}, dział {{ f.department }}{% endif %}{% if f.person %}, osoba {{ f.person }}{% endif %}, okres {{ f.period }} dni.</p></div>
+  <a class="btn" href="/stats?{{ f.query() }}">Wróć do statystyk</a>
+</header>
+<section class="card">
+{% if result.rows %}
+<div class="table-wrap"><table class="table">
+  {% if result.kind == 'projects' %}
+  <thead><tr><th>Projekt</th><th>Status</th><th>Powody zagrożenia</th></tr></thead>
+  <tbody>{% for r in result.rows %}<tr><td><a href="{{ r.href }}"><strong>{{ r.project }}</strong></a> <span class="faint">{{ r.name }}</span></td><td>{{ {'ACTIVE': 'w realizacji', 'PLANNED': 'planowany', 'ON_HOLD': 'wstrzymany', 'COMPLETED': 'zakończony', 'ARCHIVED': 'zarchiwizowany'}.get(r.status, r.status) }}</td><td>{{ r.reasons|join(' · ') or '—' }}</td></tr>{% endfor %}</tbody>
+  {% elif result.kind == 'decisions' %}
+  <thead><tr><th>Sprawa</th><th>Projekt</th><th>Rodzaj</th></tr></thead>
+  <tbody>{% for r in result.rows %}<tr><td><a href="{{ r.href }}"><strong>{{ r.id }}</strong></a> · {{ r.title }}</td><td>{{ r.project }}</td><td>{{ r.type }}</td></tr>{% endfor %}</tbody>
+  {% else %}
+  <thead><tr><th>Rekord</th><th>Projekt</th><th>Dział</th>{% if result.kind == 'tasks' %}<th>Osoba</th>{% endif %}<th>Status</th><th>Termin</th>{% if result.metric in ('done', 'timeliness') %}<th>Data wykrycia zakończenia (nie data wykonania)</th>{% endif %}</tr></thead>
+  <tbody>{% for r in result.rows %}<tr><td><div class="cell-title"><a href="{{ r.href }}"><strong>{{ r.title }}</strong></a><span>{{ r.id }}</span></div></td><td>{{ r.project }}</td><td>{{ r.department }}</td>
+    {% if result.kind == 'tasks' %}<td>{{ r.owner or '—' }}</td>{% endif %}<td>{{ badge(r.status) }}</td><td>{{ r.due or '—' }}</td>{% if result.metric in ('done', 'timeliness') %}<td>{{ r.done_at or 'brak wykrycia (zakończone przed pierwszym importem)' }}</td>{% endif %}</tr>{% endfor %}</tbody>
+  {% endif %}
+</table></div>
+{% if result.truncated %}<p class="faint q-pad">Pokazano 1000 pierwszych rekordów — zawęź filtry.</p>{% endif %}
+{% else %}{{ empty('Brak rekordów', 'Wskaźnik ma wartość 0 dla wybranych filtrów.') }}{% endif %}
+</section>
+{% endblock %}

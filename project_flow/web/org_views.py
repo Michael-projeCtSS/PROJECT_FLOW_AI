@@ -193,6 +193,44 @@ def install(app, cfg, dbs, user_of, render) -> None:
             view = diagnostics.center(aconn, dconn, cfg, cfg.clock(), actor)
         return render(request, 'admin_diagnostics.html', {'active': 'admin-diagnostics', 'view': view})
 
+    @app.post('/admin/diagnostics/upgrade')
+    def diagnostics_upgrade(request: Request, body: bytes = Depends(forms.body_of)):
+        """0.3.0: the administrator's decision about an installed upgrade — confirm, roll back, or decide later."""
+        from .. import diagnostics, ops
+        with dbs() as (dconn, aconn):
+            actor = admin_of(request, aconn)
+            form = forms.parse_form(body, actor, cfg.max_body)
+            action = (form.get('action') or [''])[0]
+            lay = ops.Layout(cfg.home) if cfg.home else None
+            install = cfg.install_dir or ops.install_dir()
+            message, error = '', ''
+            try:
+                if lay is None:
+                    raise ops.OpsError('Aktualizacje dotyczą instalacji LOCAL z instalatora.')
+                if action == 'confirm':
+                    entry = ops.confirm_upgrade(lay, install, actor['username'])
+                    control.audit(aconn, actor, 'UPGRADE_CONFIRMED', target=entry['version'], new={'previous': entry['previous']})
+                    message = (f"Aktualizacja do {entry['version']} zatwierdzona. Poprzednia wersja programu została usunięta; "
+                               'kopie PRE_UPGRADE pozostają w katalogu kopii.')
+                elif action == 'rollback':
+                    if (form.get('acknowledge') or [''])[0] != '1':
+                        raise ops.OpsError('Zaznacz, że rozumiesz skutki wycofania (utrata zmian wprowadzonych po aktualizacji).')
+                    req = ops.request_rollback(lay, install, actor['username'])
+                    control.audit(aconn, actor, 'UPGRADE_ROLLBACK_REQUESTED', target=req['from'], new={'to': req['to'], 'pre_upgrade': req['pre_upgrade']})
+                    message = (f"Wycofanie do {req['to']} rozpoczęte. Launcher zamknie się sam, aplikacja zostanie zatrzymana, bieżące dane trafią do "
+                               f"kopii PRE_ROLLBACK, a dane sprzed aktualizacji zostaną przywrócone. Za 1–2 minuty uruchom ProjectFlow AI ponownie. "
+                               f"Dziennik: {req['log']}")
+                elif action == 'later':
+                    message = 'Decyzję odłożono — aktualizacja pozostaje do zatwierdzenia lub wycofania w tym miejscu.'
+                else:
+                    raise ops.OpsError('Nieznana operacja.')
+            except ops.OpsError as exc:
+                error = str(exc)
+                control.audit(aconn, actor, 'UPGRADE_DECISION_REFUSED', target=action[:20], new={'reason': error[:300]}, result='DENIED')
+            view = diagnostics.center(aconn, dconn, cfg, cfg.clock(), actor)
+        return render(request, 'admin_diagnostics.html', {'active': 'admin-diagnostics', 'view': view, 'upgrade_message': message,
+                                                          'upgrade_error': error}, 400 if error else 200)
+
     @app.get('/admin/diagnostics/package')
     def diagnostics_preview(request: Request):
         """The exact content of the package, shown BEFORE anything is exported."""

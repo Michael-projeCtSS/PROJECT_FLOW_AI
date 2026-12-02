@@ -165,7 +165,7 @@ class _Ctx:
 
 def _event_department(ev: dict, ctx: _Ctx) -> str:
     kind, key = ev['entity_kind'], ev['entity_key']
-    if kind in ('Task', 'Readiness'):
+    if kind in ('Task', 'Readiness', 'TaskPlan'):
         return ctx.state.get(('Task', key), {}).get('department') or UNKNOWN
     if kind in ('Handoff', 'HandoffState'):
         return ctx.state.get((kind, key), {}).get('from_department') or UNKNOWN

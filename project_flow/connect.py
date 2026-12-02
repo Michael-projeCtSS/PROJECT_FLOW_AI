@@ -23,13 +23,15 @@ from .store import (begin_observation, is_consolidated, raw_state_at, record_con
 from .workflow import derive
 
 KIND_BY_TYPE = {'Documents': 'Document', 'Materials': 'Material', 'Dependencies': 'Dependency', 'Handoffs': 'Handoff',
-                'Changes': 'Change', 'Equipment': 'Equipment', 'IO List': 'IOPoint', 'Commissioning': 'Commissioning'}
+                'Changes': 'Change', 'Equipment': 'Equipment', 'IO List': 'IOPoint', 'Commissioning': 'Commissioning',
+                'Schedule': 'TaskPlan'}  # Sprint 11: an existing Excel schedule (plan dates of the project's tasks)
 REQUIRED_FIELDS = {'Document': ('title', 'revision', 'status'), 'Material': ('description', 'status'),
                    'Dependency': ('task_id', 'depends_on_task_id'),
                    'Handoff': ('source_task_id', 'from_department', 'to_department')}
 ENUMS = {('Document', 'status'): ('DRAFT', 'APPROVED'), ('Material', 'status'): ('REQUESTED', 'ORDERED', 'DELIVERED', 'SHORTAGE'),
          ('Change', 'status'): ('PROPOSED', 'APPROVED', 'REJECTED', 'IMPLEMENTED')}
 FIELD_TYPES = ('text', 'number', 'date', 'bool')
+PLAN_ORDER = {'TaskPlan': (('planned_start', 'planned_finish'), ('actual_start', 'actual_finish'))}  # Sprint 11: end never before start
 FIELD_NAME = re.compile(r'[a-z][a-z0-9_]{0,39}')
 TRUE, FALSE = {'1', 'true', 'tak', 'yes', 'y', 't', 'x', 'prawda'}, {'0', 'false', 'nie', 'no', 'n', 'f', 'fałsz'}
 MAX_DATA_ROWS, MAX_HEADER_ROW, PREVIEW_ROWS = 10000, 50, 20
@@ -80,11 +82,13 @@ FIELDS_BY_KIND = {
     'Change': ('change_id', 'title', 'status', 'device', 'affected_task_ids', 'department', 'owner', 'updated_at'),
     'Dependency': ('task_id', 'depends_on_task_id'),
     'Handoff': ('handoff_id', 'source_task_id', 'from_department', 'to_department', 'doc_id', 'revision', 'due_date'),
+    'TaskPlan': ('task_id', 'title', 'planned_start', 'planned_finish', 'actual_start', 'actual_finish', 'milestone', 'owner', 'updated_at'),
 }
 KEY_FIELD = {'Document': 'doc_id', 'Material': 'material_id', 'Equipment': 'tag', 'IOPoint': 'io_tag', 'Commissioning': 'test_id',
-             'Change': 'change_id', 'Handoff': 'handoff_id', 'Dependency': 'task_id'}
+             'Change': 'change_id', 'Handoff': 'handoff_id', 'Dependency': 'task_id', 'TaskPlan': 'task_id'}
 FIELD_TYPE = {'eta': 'date', 'due_date': 'date', 'planned_date': 'date', 'executed_date': 'date', 'approved_at': 'date', 'updated_at': 'date',
-              'quantity': 'number', 'channel': 'number'}
+              'quantity': 'number', 'channel': 'number', 'planned_start': 'date', 'planned_finish': 'date', 'actual_start': 'date',
+              'actual_finish': 'date', 'milestone': 'bool'}
 # per kind: the same header can mean different fields ("Nazwa" = title of a document, name of a device, description of
 # a material); kind-specific synonyms win over the shared SYNONYMS
 KIND_SYNONYMS = {
@@ -107,6 +111,15 @@ KIND_SYNONYMS = {
     'Document': {'title': ('tytuł', 'tytul', 'nazwa', 'title', 'name', 'description', 'opis'),
                  'status': ('status', 'status dokumentu', 'stan', 'document status')},
     'Handoff': {'handoff_id': ('id', 'nr przekazania', 'handoff', 'handoff id'), 'due_date': ('termin', 'due date', 'deadline')},
+    'TaskPlan': {'task_id': ('zadanie', 'nr zadania', 'id zadania', 'kod zadania', 'task', 'task id', 'task no', 'wbs', 'id'),
+                 'title': ('nazwa', 'nazwa zadania', 'opis', 'opis zadania', 'title', 'name', 'task name'),
+                 'planned_start': ('start', 'początek', 'poczatek', 'rozpoczęcie', 'rozpoczecie', 'data rozpoczęcia', 'data rozpoczecia',
+                                   'planowany start', 'start planowany', 'planowane rozpoczęcie', 'planned start', 'start date', 'begin'),
+                 'planned_finish': ('koniec', 'zakończenie', 'zakonczenie', 'data zakończenia', 'data zakonczenia', 'planowany koniec',
+                                    'koniec planowany', 'planowane zakończenie', 'finish', 'end', 'planned finish', 'finish date', 'end date'),
+                 'actual_start': ('start rzeczywisty', 'rzeczywisty start', 'rozpoczęto', 'actual start'),
+                 'actual_finish': ('koniec rzeczywisty', 'rzeczywisty koniec', 'zakończono', 'actual finish', 'actual end'),
+                 'milestone': ('kamień milowy', 'kamien milowy', 'milestone', 'km')},
 }
 COMMON_EXTRA = {'owner': ('osoba odpowiedzialna', 'odpowiedzialny', 'owner', 'responsible', 'właściciel', 'wlasciciel'),
                 'status': ('status', 'stan', 'state'), 'updated_at': ('aktualizacja', 'data aktualizacji', 'updated', 'last update', 'zmodyfikowano'),
@@ -433,6 +446,9 @@ def parse(raw: bytes, config: dict, owner_department: str = '') -> tuple[list[tu
             problems.append('brak identyfikatora biznesowego')
         elif key in seen:
             problems.append(f'duplikat identyfikatora {key} (pierwszy w wierszu {seen[key]})')
+        for first, last in PLAN_ORDER.get(config['kind'], ()):
+            if fields.get(first) and fields.get(last) and fields[last] < fields[first]:
+                problems.append(f'{last}: data {fields[last]} wcześniejsza niż {first} {fields[first]}')
         for (kind, field), allowed in ENUMS.items():
             if kind == config['kind'] and fields.get(field) and fields[field] not in allowed:
                 problems.append(f'{field}: wartość „{fields[field]}” spoza dozwolonych ({", ".join(allowed)}) — dodaj regułę normalizacji')

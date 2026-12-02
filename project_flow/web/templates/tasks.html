@@ -1,0 +1,38 @@
+{% extends 'base.html' %}{% from '_ui.html' import icon, empty, badge, dept, quick_task, help_tip %}
+{% block title %}Moje zadania{% endblock %}
+{% block content %}
+<header class="page-title">
+  <div><h1>Moje zadania</h1><p class="faint">Zadania Twoich działów ze wszystkich projektów oraz zadania dodatkowe przypisane do Ciebie lub utworzone przez Ciebie.</p></div>
+  <form class="filters" method="get" action="/tasks">
+    <label class="sr-only" for="f-project">Projekt</label><select class="input" id="f-project" name="project" data-autosubmit><option value="">Wszystkie projekty</option>{% for pid in projects %}<option value="{{ pid }}" {% if pid == project %}selected{% endif %}>{{ pid }}</option>{% endfor %}</select>
+    <label class="sr-only" for="f-show">Zakres</label><select class="input" id="f-show" name="show" data-autosubmit><option value="">Otwarte</option><option value="all" {% if show == 'all' %}selected{% endif %}>Wszystkie (z zakończonymi)</option></select>
+    <noscript><button class="btn" type="submit">Pokaż</button></noscript>
+  </form>
+</header>
+{{ quick_task(csrf, quick_projects, quick_people, user.username, next, error, created, project) }}
+<section class="card u-mt16" aria-labelledby="t1">
+  <div class="card-head"><h2 id="t1">Zadania z harmonogramów projektów <span class="faint">{{ rows|length }}</span></h2>{{ help_tip('due') }}</div>
+  {% if rows %}<div class="table-wrap"><table class="table">
+    <thead><tr><th>Zadanie</th>{% if not project %}<th>Projekt</th>{% endif %}<th>Status</th><th>Termin</th><th>Czeka na {{ help_tip('blocked') }}</th><th class="sr-only">Akcje</th></tr></thead>
+    <tbody>{% for r in rows %}<tr>
+      <td><div class="cell-title"><a href="{{ r.href }}"><strong>{{ r.title }}</strong></a><span>{{ r.task_id }} · {{ r.department }}{% if r.needs_confirmation %} · <span class="badge warn plain">dane sprzed {{ r.business_age_days }} d. — potwierdź</span>{% endif %}</span></div></td>
+      {% if not project %}<td><a href="/p/{{ r.project }}/dashboard">{{ r.project }}</a></td>{% endif %}
+      <td>{{ badge(r.status) }} {% if r.status != 'DONE' %}{{ badge(r.readiness, 'readiness') }}{% endif %}</td>
+      <td>{% if r.due_date %}<span class="badge plain {{ tone(r.date_class) if r.status != 'DONE' else 'neutral' }}">{{ r.due_date }}</span>{% else %}<span class="faint">brak terminu</span>{% endif %}</td>
+      <td class="faint cell-why">{{ r.why or '—' }}</td>
+      <td>{% if r.status != 'DONE' %}<a class="wi-action" href="{{ r.impact }}">Wpływ</a>{% endif %}</td>
+    </tr>{% endfor %}</tbody></table></div>
+  {% else %}{{ empty('Brak zadań w harmonogramach', 'Twoje działy nie mają otwartych zadań w wybranym zakresie.') }}{% endif %}
+</section>
+<section class="card u-mt16" aria-labelledby="t2">
+  <div class="card-head"><h2 id="t2">Zadania dodatkowe <span class="faint">{{ app_tasks|length }}</span></h2><span class="faint">zadania w aplikacji — nie trafiają do plików Excel</span></div>
+  {% if app_tasks %}<div class="table-wrap"><table class="table">
+    <thead><tr><th>Zadanie</th><th>Projekt</th><th>Osoba</th><th>Termin</th><th>Status</th></tr></thead>
+    <tbody>{% for t in app_tasks %}{% set href = ('/p/' ~ t.project_id ~ '/extra-tasks/' ~ t.task_key) if t.project_id else ('/tasks/' ~ t.task_key) %}<tr>
+      <td><div class="cell-title"><a href="{{ href }}"><strong>{{ t.title }}</strong></a><span>{{ t.task_key }}{% if t.priority == 'HIGH' %} · priorytet wysoki{% endif %}</span></div></td>
+      <td>{{ t.project_id or 'bez projektu' }}</td><td>{{ 'Ja' if t.assignee == user.username else t.assignee }}</td>
+      <td>{% if t.due_date %}<span class="badge plain {{ 'danger' if t.due_date < today and t.status in ('OPEN', 'IN_PROGRESS') else 'neutral' }}">{{ t.due_date }}</span>{% else %}<span class="faint">bez terminu</span>{% endif %}</td>
+      <td>{{ badge(t.status) }}</td></tr>{% endfor %}</tbody></table></div>
+  {% else %}{{ empty('Brak zadań dodatkowych', 'Dodaj zadanie formularzem powyżej — wystarczy nazwa.') }}{% endif %}
+</section>
+{% endblock %}

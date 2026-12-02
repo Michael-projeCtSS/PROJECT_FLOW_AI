@@ -68,9 +68,9 @@ def visible_record(state: dict, kind: str, key: str, e: dict, scope: Scope, task
     if scope.role is None:
         return False
     depts = scope.departments
-    if kind in ('Task', 'Readiness', 'Dependency', 'Material', 'Change') and tasks is None:
+    if kind in ('Task', 'Readiness', 'TaskPlan', 'Dependency', 'Material', 'Change') and tasks is None:
         tasks = visible_tasks(state, scope)
-    if kind in ('Task', 'Readiness'):
+    if kind in ('Task', 'Readiness', 'TaskPlan'):  # Sprint 11: plan dates of a task are visible exactly with the task
         return key in tasks
     if kind == 'Document':
         return e.get('department') in depts or any(h.get('doc_id') == key and h.get('to_department') in depts

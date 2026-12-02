@@ -1,4 +1,4 @@
-# Instrukcja administratora — ProjectFlow AI Beta 1
+# Instrukcja administratora — ProjectFlow 0.3.0-beta.1
 
 ## Pierwsze uruchomienie (LOCAL)
 
@@ -26,7 +26,7 @@
 | Ustawienia organizacji | dni robocze, próg aktualności biznesowej, szablon i status nowego projektu, przypomnienia, kopie, logo (PNG) |
 | Słowniki | firmowe nazwy kolumn, statusy, wyniki FAT/SAT, skróty działów: wersja robocza → kontrola sprzeczności → podgląd wpływu → aktywacja; przywracanie wcześniejszej wersji |
 | Polityki dostępu | pola współdzielone kart urządzeń (tylko odczyt), dostęp awaryjny (8 h / maks. 24 h), rejestr i przeglądy |
-| Źródła danych | dodanie źródła, import (tryb prosty z propozycją mapowania albo zaawansowany), relacje kart urządzeń |
+| Źródła danych | dodanie źródła, import (tryb prosty z propozycją mapowania albo zaawansowany), relacje kart urządzeń; **opcjonalnie** typ „Harmonogram” (istniejący harmonogram Excel: kod zadania, start, koniec, kamień milowy) — paski i ścieżka krytyczna na wykresie Gantta; bez niego Gantt działa na terminach zadań |
 | Operacje i kopie | kopia na żądanie, lista kopii; odtwarzanie: [BACKUP_RESTORE_ROLLBACK.md](BACKUP_RESTORE_ROLLBACK.md) |
 
 ## Dostęp awaryjny (break-glass)
@@ -34,5 +34,8 @@
 Tylko z konsoli systemu, z uzasadnieniem: `runtime\python.exe -I -m project_flow.ops emergency-access --home <dane> --username <login> --project <kod> --role PROJECT_MANAGER --reason "<uzasadnienie>" --hours 8` (z katalogu programu). Wygasa automatycznie (maks. 24 h). Po wygaśnięciu inny administrator zapisuje przegląd na pulpicie administratora.
 
 ## Aktualizacja, wycofanie, odinstalowanie
+
+**Od 0.3.0-beta.1 aktualizację zatwierdza administrator.** Po instalacji nowej wersji i pierwszym uruchomieniu pulpit administratora pokazuje „Aktualizacja … czeka na Twoją decyzję”. W **Centrum diagnostyki** wybierz „Zatwierdź aktualizację”, „Wycofaj aktualizację” (z ostrzeżeniem o utracie zmian po aktualizacji; bieżące dane trafiają do kopii PRE_ROLLBACK) albo „Zdecyduj później”. Do decyzji poprzednia wersja i kopia PRE_UPGRADE są zachowane, a kolejna aktualizacja jest wstrzymana. Szczegóły: [UPGRADE.md](UPGRADE.md).
+
 
 [UPGRADE.md](UPGRADE.md) · [INSTALL.md](INSTALL.md) (odinstalowanie zachowuje dane) · [MIGRATIONS.md](MIGRATIONS.md).

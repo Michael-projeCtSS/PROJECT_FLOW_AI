@@ -1,15 +1,16 @@
 {% extends 'base.html' %}{% from '_ui.html' import icon, badge, dept, empty, source_banner, panel %}
-{% block title %}Mój pulpit{% endblock %}
+{% block title %}Przegląd {{ access.project_id }}{% endblock %}
 {% block content %}
 {% set p = '/p/' ~ access.project_id %}
 <header class="ws-head">
   <div>
-    <h1>Mój pulpit <span class="ws-sub">· {{ access.role|label }} · {{ access.project_id }}</span></h1>
+    <h1>Przegląd projektu <span class="ws-sub">· {{ access.role|label }}</span></h1>
     <p class="faint">{{ today_text }} · {{ user.display_name }}</p>
   </div>
   <div class="actions">
     {% if view.available %}<a class="btn" href="{{ p }}/reports">{{ icon('chart', 'i-sm') }}Raport</a>{% endif %}
-    <a class="btn" href="{{ p }}/assistant">{{ icon('spark', 'i-sm') }}Zapytaj asystenta</a>
+    <a class="btn" href="{{ p }}/schedule">{{ icon('calendar', 'i-sm') }}Harmonogram</a>
+    <a class="btn btn-quiet" href="{{ p }}/assistant">{{ icon('message', 'i-sm') }}Asystent</a>
   </div>
 </header>
 {{ source_banner(view.source) }}
@@ -50,6 +51,4 @@
     {% endfor %}</div>{% else %}{{ empty('Brak zadań w tym zakresie') }}{% endif %}
 </details>
 {% endif %}
-<section class="card ws-section" aria-label="Asystent projektu"><div class="card-head"><h2>{{ icon('spark') }}Asystent projektu</h2><a class="faint" href="{{ p }}/assistant">Otwórz rozmowę →</a></div>
-  <div class="card-body chips">{% for q in (('Co mam dzisiaj do zrobienia?', 'Co blokuje montaż?', 'Jakich materiałów brakuje?', 'Przygotuj podsumowanie tygodnia dla kierownika.') if access.is_pm else ('Co mam dzisiaj do zrobienia?', 'Na jakie dokumenty czekam?', 'Które testy FAT/SAT są jeszcze otwarte?')) %}<form method="post" action="{{ p }}/assistant"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="question" value="{{ q }}"><button class="chip" type="submit">{{ q }}</button></form>{% endfor %}<span class="faint">Odpowiedzi z dowodami i źródłami; lokalny asystent regułowy działa bez modelu płatnego.</span></div></section>
 {% endblock %}

@@ -1,7 +1,7 @@
 """PF-008: HTTP latency of the dashboard on a real Uvicorn server — alone, with 4 concurrent users, during imports and
 during backups. Synthetic DEMO workspace with an enlarged schedule; nothing leaves 127.0.0.1.
 
-    python tools/bench_http.py [--tasks 2000] [--rounds 20] [--users 4] [--markdown docs/PERFORMANCE-results.md]
+    python tools/bench_http.py [--tasks 2000] [--rounds 20] [--users 4] [--page dashboard|schedule|flow|home|stats] [--markdown ...]
 
 Runs against whatever `project_flow` is importable (use PYTHONPATH to compare two trees). Prints a Markdown table.
 """
@@ -70,6 +70,8 @@ def main(argv=None) -> int:
     p.add_argument('--rounds', type=int, default=20)
     p.add_argument('--users', type=int, default=4, help='Sprint 10: concurrent users (sessions of the four role accounts, cycled)')
     p.add_argument('--markdown', type=Path)
+    p.add_argument('--page', default='dashboard', choices=('dashboard', 'schedule', 'flow', 'home', 'stats'),
+                   help='Sprint 11: the measured page (Gantt, relation map, Pulpit, statistics)')
     args = p.parse_args(argv)
     base_dir = Path(tempfile.mkdtemp(prefix='pf-bench-'))
     ws = prepare_demo(base_dir, password=PASSWORD)
@@ -84,7 +86,8 @@ def main(argv=None) -> int:
     threading.Thread(target=server.run, daemon=True).start()
     while not server.started:
         time.sleep(0.05)
-    url, base = f'/p/{demo.PROJECT}/dashboard', f'http://127.0.0.1:{port}'
+    url = {'home': '/home', 'stats': '/stats'}.get(args.page, f'/p/{demo.PROJECT}/{args.page}')
+    base = f'http://127.0.0.1:{port}'
     results = {}
     pm = login(base, 'kierownik')
     timed(pm, url)  # warm-up
@@ -104,7 +107,7 @@ def main(argv=None) -> int:
         for t in threads:
             t.join()
         return out
-    names = ('kierownik', 'automatyk', 'zakupy', 'monter')
+    names = ('kierownik',) if args.page == 'stats' else ('kierownik', 'automatyk', 'zakupy', 'monter')  # statistics: coordinators only
     users = [login(base, names[i % len(names)]) for i in range(args.users)]
     results[f'{args.users} użytkowników równolegle'] = wave(users, max(5, args.rounds // 2))
 
@@ -135,7 +138,7 @@ def main(argv=None) -> int:
         stop.set()
         worker.join()
     server.should_exit = True
-    lines = [f'Pulpit `/p/{demo.PROJECT}/dashboard`, {args.tasks + 8} zadań, Uvicorn 127.0.0.1, Python {sys.version.split()[0]}.',
+    lines = [f'Strona `{url}`, {args.tasks + 8} zadań, Uvicorn 127.0.0.1, Python {sys.version.split()[0]}.',
              '', '| Scenariusz | mediana / p95 / maks. [ms] | próbki |', '|---|---:|---:|']
     lines += [f'| {k} | {summary(v)} | {len(v)} |' for k, v in results.items()]
     text = '\n'.join(lines) + '\n'
