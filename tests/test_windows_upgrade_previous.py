@@ -166,21 +166,39 @@ def test_upgrade_from_previous_release_migrates_rolls_back_and_refuses_the_older
 NEXT = Path(os.environ['PF_INSTALLER_NEXT']) if os.environ.get('PF_INSTALLER_NEXT') else None
 
 
+@pytest.fixture
+def launcher_settings():
+    """The launcher reads its settings with GetFolderPath, which ignores a changed APPDATA, so the file can only be the
+    current user's. An existing one is never touched (the test is skipped); the temporary one is removed."""
+    path = Path(os.environ['APPDATA']) / 'ProjectFlowAI' / 'launcher.ini'
+    if path.exists():
+        pytest.skip(f'launcher settings exist ({path}) — not touched by tests')
+    created_dir = not path.parent.exists()
+    path.parent.mkdir(exist_ok=True)
+    try:
+        yield path
+    finally:
+        path.unlink(missing_ok=True)
+        if created_dir:
+            path.parent.rmdir()
+
+
 @pytest.mark.skipif(os.environ.get('PF_INSTALLER_GUI') != '1' or NEXT is None,
                     reason='windowed launcher on the desktop: PF_INSTALLER_GUI=1 and PF_INSTALLER_NEXT (an upgrade package)')
-def test_windowed_launcher_closes_on_a_request_and_resumes_an_interrupted_rollback(env, tmp_path):
-    """After the scenario above (the current version installed and confirmed): an upgrade to the test package is pending;
-    the windowed launcher (its own settings file, so no questions) closes by itself when a rollback is requested and,
+def test_windowed_launcher_closes_on_a_request_and_resumes_an_interrupted_rollback(env, launcher_settings):
+    """The current version installed (by the scenario above, confirmed, or here): an upgrade to the test package is pending;
+    the windowed launcher (settings file of the fixture, so no questions) closes by itself when a rollback is requested and,
     started again with the request still pending, starts the maintenance tool and closes — the rollback finishes."""
     import subprocess
     from test_windows_installer import clean_env
+    if not (env['target'] / 'release.json').exists():  # run alone
+        upgrade_and_start(env, 'gui-install.log')
+        launcher(env, '--stop')
     before = version_of(env)
     assert install(env, NEXT, log='gui-upgrade.log').returncode == 0
     assert version_of(env) != before and (env['target'].parent / 'ProjectFlow AI.prev').exists()
-    appdata = tmp_path / 'appdata'
-    (appdata / 'ProjectFlowAI').mkdir(parents=True)
-    (appdata / 'ProjectFlowAI' / 'launcher.ini').write_text(f'DataDir={env["data"]}' + chr(10), encoding='utf-8')
-    gui_env = {**clean_env(), 'APPDATA': str(appdata)}
+    launcher_settings.write_text(f'DataDir={env["data"]}' + chr(10), encoding='utf-8')
+    gui_env = clean_env()
     request = env['data'] / 'upgrade_rollback.request'
     proc = subprocess.Popen([str(env['target'] / 'ProjectFlow AI.exe')], env=gui_env)
     try:
