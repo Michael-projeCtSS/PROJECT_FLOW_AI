@@ -1,0 +1,47 @@
+{% extends 'base.html' %}{% from '_ui.html' import icon, empty, source_banner, help_tip %}
+{% block title %}Harmonogram {{ access.project_id }}{% endblock %}
+{% block content %}
+<header class="page-title">
+  <div><h1>Harmonogram {{ help_tip('gantt') }}</h1>
+    <p class="faint">Automatycznie z terminów, zależności, testów, przekazań i dostaw. Tylko do odczytu — plan zmienia się w źródłowym Excelu.</p></div>
+</header>
+{{ source_banner(source) }}
+{% if not model %}
+<div class="card">{{ empty('Brak aktualnych danych projektu', 'Harmonogram powstanie po poprawnym wczytaniu arkusza zadań.', 'calendar') }}</div>
+{% else %}
+{% if not model.has_plan %}<p class="gantt-optional faint">{{ icon('info', 'i-sm') }} Harmonogram z terminów zadań, testów, przekazań i dostaw — zadania są punktami w dniu terminu (bez wymyślania dat rozpoczęcia). Opcjonalnie administrator może podłączyć istniejący harmonogram Excel (źródło „Harmonogram”): pojawią się paski od startu do końca i ścieżka krytyczna.</p>{% endif %}
+{% if model.cycles %}<div class="banner danger" role="alert">{{ icon('alert') }}<div><strong>Błąd danych: cykl zależności</strong><p>Zadania {{ model.cycles|join(', ') }} zależą od siebie nawzajem. Popraw rejestr zależności w źródle.</p></div></div>{% endif %}
+{% if model.critical.conflicts %}<div class="banner warn" role="alert">{{ icon('alert') }}<div><strong>Konflikt dat w planie: {{ model.critical.conflicts|length }}</strong><p>{% for c in model.critical.conflicts[:5] %}{{ c.task }}: planowany start {{ c.planned_start }}, a poprzednik {{ c.after }} kończy się później (najwcześniej {{ c.ready }}). {% endfor %}Ścieżkę obliczono z przesuniętym startem; plan w źródle nie jest zmieniany.</p></div></div>{% endif %}
+{% if model.errors %}<div class="banner warn" role="alert">{{ icon('alert') }}<div><strong>Niespójne daty w {{ model.errors|length }} {{ 'zadaniu' if model.errors|length == 1 else 'zadaniach' }}</strong><p>{% for e in model.errors[:5] %}{{ e.id }}: {{ e.text }} {% endfor %}</p></div></div>{% endif %}
+<section class="card gantt-card" data-gantt data-project="{{ access.project_id }}">
+  <div class="gantt-toolbar" role="toolbar" aria-label="Widok harmonogramu">
+    <div class="seg" role="group" aria-label="Skala"><button class="btn btn-sm" type="button" data-scale="day">Dni</button><button class="btn btn-sm" type="button" data-scale="week">Tygodnie</button><button class="btn btn-sm" type="button" data-scale="month">Miesiące</button><button class="btn btn-sm" type="button" data-scale="fit">Dopasuj</button></div>
+    <button class="btn btn-sm" type="button" data-today>Dzisiaj</button>
+    <label class="sr-only" for="g-owner">Osoba</label><select class="input input-sm" id="g-owner" data-filter-owner><option value="">Każda osoba</option>{% for o in model.owners %}<option value="{{ o }}">{{ o }}</option>{% endfor %}</select>
+    <label class="sr-only" for="g-tone">Status</label><select class="input input-sm" id="g-tone" data-filter-tone><option value="">Każdy status</option>{% for k, v in tones.items() %}<option value="{{ k }}">{{ v }} ({{ model.counts[k] }})</option>{% endfor %}</select>
+    <label class="sr-only" for="g-text">Szukaj</label><input class="input input-sm" id="g-text" type="search" placeholder="Szukaj zadania…" data-filter-text>
+    <label class="check"><input type="checkbox" data-show-links checked> Zależności</label>
+    <label class="check" title="{{ model.critical.reason }}"><input type="checkbox" data-show-critical {% if not model.critical.available %}disabled{% endif %}> Ścieżka krytyczna {{ help_tip('critical') }}</label>
+    <button class="btn btn-sm btn-quiet" type="button" data-collapse-all>Zwiń grupy</button><button class="btn btn-sm btn-quiet" type="button" data-expand-all>Rozwiń</button>
+  </div>
+  <div class="gantt-info">
+  <ul class="ch-legend" aria-label="Legenda">
+    {% for k, v in tones.items() %}<li><span class="ch-swatch tone-{{ k }}" aria-hidden="true"></span>{{ v }}</li>{% endfor %}
+    <li><span class="lg-point" aria-hidden="true"></span>sam termin</li><li><span class="lg-diamond" aria-hidden="true"></span>kamień milowy</li>
+    <li><span class="lg-actual" aria-hidden="true"></span>daty rzeczywiste</li><li><span class="lg-today" aria-hidden="true"></span>dzisiaj ({{ model.today }})</li>
+  </ul>
+  <p class="gantt-meta faint">{{ model.rows|length }} pozycji · {{ model.bars }} z datami planu · {{ model.milestones|length }} kamieni milowych · {{ model.links|length }} zależności{% if model.undated %} · {{ model.undated }} bez dat{% endif %} · {{ 'Ścieżka krytyczna: ' ~ model.critical.tasks|length ~ ' zad., ' ~ model.critical.days ~ ' dni' if model.critical.available else model.critical.reason }}</p>
+  </div>
+  <div class="gantt" data-gantt-root><div class="u-h420 skeleton" aria-label="Ładowanie harmonogramu"></div></div>
+  <noscript><p class="q-pad">Wykres wymaga JavaScript. Lista zadań z terminami: zakładka „Zadania”.</p></noscript>
+  <details class="cpm-info"><summary>Jak liczona jest ścieżka krytyczna</summary><p>{{ model.critical.variant }}</p>
+    <ul>{% for l in model.critical.limits %}<li>{{ l }}</li>{% endfor %}</ul>
+    {% if model.critical.outside %}<p>Zadania bez zależności kończące się po końcu sieci (poza ścieżką): {{ model.critical.outside|join(', ') }}.</p>{% endif %}</details>
+</section>
+<aside class="card gantt-detail" id="gantt-detail" hidden aria-live="polite"><div class="card-head"><h2 data-detail-title>Szczegóły</h2><button class="icon-btn" type="button" data-detail-close aria-label="Zamknij szczegóły">{{ icon('x') }}</button></div><dl data-detail-body></dl><p class="detail-links" data-detail-links></p></aside>
+<details class="card u-mt16 gantt-undated" {% if not model.undated %}hidden{% endif %}><summary class="card-head"><h2>Zadania bez dat <span class="faint">{{ model.undated }}</span></h2></summary>
+  <ul class="list">{% for r in model.rows if r.k == 'none' %}<li><div class="grow"><div class="title">{{ r.id }} · {{ r.t }}</div><div class="sub">{{ r.g }} · {{ r.o or 'bez osoby' }} · {{ r.s|label }}</div></div></li>{% endfor %}</ul></details>
+<script type="application/json" id="schedule-data">{{ model|tojson }}</script>
+{% endif %}
+{% endblock %}
+{% block scripts %}<script src="/static/sprint-11.js" defer></script>{% endblock %}

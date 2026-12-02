@@ -13,8 +13,19 @@ concurrency:
 
 jobs:
   pytest:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # PF-011: the same tree is verified on Linux and Windows (the pilot runs on Windows); the reproducibility diffs of
+    # the example reports run on Linux only (identical content, platform line endings differ in the working tree)
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    # GitHub Windows runners are ~8x slower on this SQLite-heavy suite (57% after 13 min); Linux finishes in ~4 min
+    # Sprint 10: + two installer builds and the built-package installation test on Windows (~10 min)
+    timeout-minutes: ${{ matrix.os == 'windows-latest' && 75 || 15 }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
         with:
@@ -22,11 +33,85 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Runtime versions
+        run: python -c "import sys, sqlite3; print(sys.version); print('sqlite', sqlite3.sqlite_version)"
       - name: Install locked dependencies (hash-checked)
         run: python -m pip install --disable-pip-version-check --require-hashes -r requirements.lock.txt
       - name: pip check
         run: python -m pip check
-      - name: pytest
+      - name: pytest (EncodingWarning enforced via pytest.ini)
+        env:
+          PYTHONWARNDEFAULTENCODING: "1"
         run: python -m pytest -q
-      - name: Offline demo (no network, no send)
+      - name: Offline demo on Windows (no network, no send)
+        if: runner.os == 'Windows'
         run: python -m project_flow --root fixtures --mail fixtures/mail/status_en.json --as-of 2026-11-28
+      - if: runner.os == 'Windows'
+        name: Sprint 10 build the Windows installer and an upgrade test package (unsigned, not a release)
+        env:
+          PYTHONIOENCODING: utf-8
+        run: |
+          python tools/build_windows.py
+          python tools/build_windows.py --out dist-next --work build/windows-next --version 9.9.9-upgrade-test
+          cat dist/SHA256SUMS.txt
+      - if: runner.os == 'Windows'
+        name: Sprint 10 install, start, upgrade, roll back and uninstall the BUILT package (not the source tree)
+        env:
+          PF_INSTALLER_TESTS: '1'
+        run: PF_INSTALLER_NEXT="$(cygpath -w dist-next/ProjectFlowAI-Setup-x64.exe)" python -m pytest -v -p no:cacheprovider -rs tests/test_windows_installer.py
+      - if: runner.os == 'Windows' && always()
+        name: Sprint 10 build evidence (manifest and checksum only, no installer)
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-build-manifest
+          path: |
+            dist/build-manifest.json
+            dist/SHA256SUMS.txt
+          retention-days: 14
+          if-no-files-found: ignore
+      - name: Offline demo (no network, no send)
+        if: runner.os == 'Linux'
+        run: python -m project_flow --root fixtures --mail fixtures/mail/status_en.json --as-of 2026-11-28
+      - if: runner.os == 'Linux'
+        name: Persistent demo (temporary SQLite, run twice)
+        run: |
+          python -m project_flow --root fixtures --mail fixtures/mail/status_en.json --as-of 2026-11-28 --db "$RUNNER_TEMP/ci.sqlite" --now 2026-11-28T12:00:00Z
+          python -m project_flow --root fixtures --mail fixtures/mail/status_en.json --as-of 2026-11-28 --db "$RUNNER_TEMP/ci.sqlite" --now 2026-11-28T12:00:00Z | grep '"already_processed": true'
+      - if: runner.os == 'Linux'
+        name: P02 workflow demo (synthetic DEMO-C, 10 steps, no sending)
+        run: python -m project_flow.demo --workdir "$RUNNER_TEMP/demo" > "$RUNNER_TEMP/demo.json" && grep -c '"step"' "$RUNNER_TEMP/demo.json"
+      - if: runner.os == 'Linux'
+        name: P03 example reports are reproducible
+        run: |
+          python -m project_flow.demo --workdir "$RUNNER_TEMP/demo3" --reports-dir docs/examples > /dev/null
+          git diff --exit-code -- docs/examples
+      - if: runner.os == 'Linux'
+        name: Sprint 05 DEMO-D multi-source scenario (16 steps) is reproducible
+        run: |
+          python -m project_flow.demo_d --report docs/examples/DEMO-D-scenariusz.md
+          git diff --exit-code -- docs/examples/DEMO-D-scenariusz.md
+      - if: runner.os == 'Linux'
+        name: Sprint 06/07 DEMO-D end-to-end scenario (16 steps, nothing sent) is reproducible
+        run: |
+          python -m project_flow.demo_e2e --report docs/examples/DEMO-D-end-to-end.md
+          git diff --exit-code -- docs/examples/DEMO-D-end-to-end.md
+      - if: runner.os == 'Linux'
+        name: Sprint 07 scheduler demo (10 steps, restart without duplicates) is reproducible
+        run: |
+          python -m project_flow.demo_scheduler --report docs/examples/DEMO-D-harmonogram.md
+          git diff --exit-code -- docs/examples/DEMO-D-harmonogram.md
+      - if: runner.os == 'Linux'
+        name: Sprint 08 DEMO-E pilot (LOCAL, in-process simulators, negative scenarios) is reproducible
+        run: |
+          python -m project_flow.demo_e --report docs/examples/DEMO-E-pilot.md
+          git diff --exit-code -- docs/examples/DEMO-E-pilot.md
+      - if: runner.os == 'Linux'
+        name: Sprint 09 DEMO-F engineering scenario (web forms, synthetic data) is reproducible
+        run: |
+          python -m project_flow.demo_f --report docs/examples/DEMO-F.md
+          git diff --exit-code -- docs/examples/DEMO-F.md
+      - if: runner.os == 'Linux'
+        name: Sprint 09 real-browser smoke (system Chrome over DevTools protocol, no new dependency)
+        env:
+          PF_BROWSER_TESTS: '1'
+        run: python -m pytest -q -p no:cacheprovider tests/test_browser_smoke.py

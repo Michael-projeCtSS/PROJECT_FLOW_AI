@@ -1,0 +1,24 @@
+{% extends 'base.html' %}{% from '_ui.html' import icon, empty, page_head %}
+{% block title %}Wnioski o dostęp{% endblock %}
+{% block content %}
+{{ page_head('Wnioski o dostęp', (('Administracja', '/admin'), ('Wnioski o dostęp', '')), 'Uprzywilejowane zmiany zatwierdza drugi, niezależny administrator.') }}
+{% if message %}<div class="banner ok" role="status">{{ icon('check') }}<div>{{ message }}</div></div>{% endif %}
+{% if error %}<div class="banner danger" role="alert">{{ icon('alert') }}<div>{{ error }}</div></div>{% endif %}
+{% if temporary %}<div class="banner warn" role="status">{{ icon('lock') }}<div><strong>Hasło tymczasowe (jednorazowo, tylko dla Ciebie): <code>{{ temporary }}</code></strong><p>Przekaż je osobiście właścicielowi konta. Wnioskodawca go nie zna; użytkownik zmieni je przy pierwszym logowaniu.</p></div></div>{% endif %}
+<section class="card" id="duty-mode">
+  <div class="card-head"><h2>{{ icon('lock') }}Rozdział obowiązków</h2><span class="badge {{ 'ok' if mode == 'ENFORCED' else 'warn' }}">{{ 'wymuszony' if mode == 'ENFORCED' else 'nieaktywny (BOOTSTRAP)' }}</span></div>
+  <div class="card-body">{% if mode == 'ENFORCED' %}<p>Role w projektach, operatorzy danych, MAIL_TRIAGE, AI_EXTERNAL, rola i nowe konta administratora, reset hasła i reaktywacja kont uprzywilejowanych wymagają zatwierdzenia przez drugiego administratora niezależnego od wnioskodawcy.</p>
+  {% else %}<p>Instalacja nie ma dwóch niezależnych administratorów, więc jedna osoba może nadawać dostęp do danych projektowych. Każda taka zmiana jest oznaczona w audycie (BOOTSTRAP). Aby włączyć rozdział obowiązków, dodaj drugiego administratora z konsoli serwera: <code>python -m project_flow.web --add-user LOGIN --admin --home KATALOG</code>.</p>{% endif %}
+  <p class="faint">Granica: administrator systemu operacyjnego z dostępem do plików SQLite jest poza kontrolą aplikacji. Dostęp awaryjny nadaje się wyłącznie z konsoli: <code>python -m project_flow.ops emergency-access</code> (wymagane uzasadnienie, wpis w audycie).</p></div>
+</section>
+<section class="card span-2">
+  <div class="card-head"><h2>{{ icon('check') }}Oczekujące wnioski</h2><span class="faint">{{ pending|length }}</span></div>
+  {% if pending %}<div class="table-wrap"><table class="table"><thead><tr><th>Nr</th><th>Rodzaj</th><th>Konto i zakres</th><th>Wnioskodawca</th><th>Wystawca hasła konta</th><th></th></tr></thead><tbody>
+  {% for r in pending %}<tr id="request-{{ r.id }}"><td>{{ r.id }}</td><td>{{ r.kind }}{% if r.expired %} <span class="badge danger plain">wygasł</span>{% endif %}</td>
+    <td>{{ r.target.username if r.target else r.payload.get('username', '') }}{% if r.project_id %} · {{ r.project_id }}{% endif %}{% for k, v in r.payload.items() if k not in ('username', 'display_name', 'department_id') %} · {{ k }}: {{ v }}{% endfor %}{% if r.target and r.target.must_change_password %} · <span class="badge warn plain">hasło tymczasowe nieużyte</span>{% endif %}</td>
+    <td>{{ r.requested_by }}<br><span class="faint">{{ r.requested_at }}</span></td><td>{{ r.target.credential_issuer if r.target else '—' }}</td>
+    <td class="u-right"><form method="post" action="/admin/access-requests/{{ r.id }}" class="actions"><input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="btn btn-primary" name="action" value="approve" type="submit">Zatwierdź</button><button class="btn" name="action" value="reject" type="submit">Odrzuć</button></form></td></tr>{% endfor %}
+  </tbody></table></div>{% else %}{{ empty('Brak oczekujących wniosków') }}{% endif %}
+</section>
+{% endblock %}

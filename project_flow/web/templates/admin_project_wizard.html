@@ -1,0 +1,63 @@
+{% extends 'base.html' %}{% from '_ui.html' import icon, badge %}
+{% block title %}Nowy projekt{% endblock %}
+{% block content %}
+<header class="ws-head"><div><h1>Nowy projekt</h1>
+  <p class="faint">{% if step %}Krok {{ step }} z {{ steps|length }}: {{ steps[step - 1] }}{% if draft_id %} · szkic zapisywany przy każdym kroku{% endif %}{% else %}Wybierz szablon startowy albo wznów zapisany szkic. Szablon tylko wypełnia pola — wszystko możesz zmienić.{% endif %}</p></div>
+  <div class="actions"><a class="btn" href="/admin/projects/new">Formularz zaawansowany</a></div></header>
+{% if step %}<ol class="ws-steps" aria-label="Kroki kreatora">{% for name in steps %}<li {% if loop.index == step %}aria-current="step"{% endif %} class="{{ 'done' if loop.index < step }}">{{ loop.index }}. {{ name }}</li>{% endfor %}</ol>{% endif %}
+{% if error %}<div class="banner danger" role="alert">{{ icon('alert') }}<div><p>{{ error }}</p></div></div>{% endif %}
+{% if message %}<div class="banner info" role="status">{{ icon('check') }}<div><p>{{ message }}</p></div></div>{% endif %}
+{% if not step %}
+<div class="ws-grid">
+  {% for key, tpl in templates.items() %}<a class="card ws-panel ws-template" href="/admin/projects/wizard?template={{ key }}"><div class="card-head"><h2>{{ icon('folder') }}{{ tpl.name }}</h2></div>
+    <p class="ws-empty">{{ tpl.hint }}{% if tpl.departments|length > 1 %}<br>Działy: {{ tpl.departments|join(', ') }}.{% endif %}</p></a>{% endfor %}
+</div>
+{% if drafts %}<section class="card ws-section"><div class="card-head"><h2>{{ icon('clock') }}Zapisane szkice</h2></div>
+  <ul class="list ws-list">{% for d in drafts %}<li><div class="grow"><div class="title"><a href="/admin/projects/wizard?draft={{ d.id }}">{{ d.label }}</a></div><div class="sub">{{ d.template }} · krok: {{ d.step_name }} · {{ d.updated_at|local }}</div></div></li>{% endfor %}</ul></section>{% endif %}
+{% else %}
+<form class="card ws-wizard" method="post" action="/admin/projects/wizard">
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="step" value="{{ step }}"><input type="hidden" name="template" value="{{ values.template }}">
+  {% if draft_id %}<input type="hidden" name="draft_id" value="{{ draft_id }}">{% endif %}
+  <div class="card-body form-stack">
+  {% if step == 1 %}
+    <p class="ws-note">Szablon: <strong>{{ templates[values.template].name }}</strong> — {{ templates[values.template].hint }}</p>
+    <label>Kod projektu<input class="input" name="project_id" value="{{ values.project_id }}" required pattern="[A-Z0-9][A-Z0-9-]{1,31}" placeholder="np. ZK-L4" autocomplete="off"></label>
+    <label>Nazwa projektu<input class="input" name="name" value="{{ values.name }}" required minlength="2" maxlength="120"></label>
+  {% elif step == 2 %}
+    <label>Klient (opcjonalnie)<input class="input" name="customer" value="{{ values.customer }}" maxlength="120"></label>
+    <label>Opis (opcjonalnie)<textarea class="input" name="description" rows="3" maxlength="2000">{{ values.description }}</textarea></label>
+    <div class="ws-row"><label>Planowany start<input class="input" type="date" name="planned_start" value="{{ values.planned_start }}"></label>
+      <label>Planowany koniec<input class="input" type="date" name="planned_end" value="{{ values.planned_end }}"></label></div>
+  {% elif step == 3 %}
+    <label>Kierownik projektu<select class="input" name="manager_user_id"><option value="">— później —</option>{% for u in users %}{% if u.id != user.id %}<option value="{{ u.id }}" {% if values.manager_user_id == u.id|string %}selected{% endif %}>{{ u.display_name }} ({{ u.username }})</option>{% endif %}{% endfor %}</select></label>
+    <p class="ws-note">Uczestnicy (opcjonalnie). {% if mode == 'ENFORCED' %}Tryb rozdziału obowiązków: każda rola stanie się wnioskiem dla drugiego administratora.{% else %}Rolę projektową nadaje administrator; nie możesz nadać jej sobie.{% endif %}</p>
+    {% for i in range(8) %}{% set p = values.participants[i] if values.participants and i < values.participants|length else {} %}
+    <div class="ws-row"><select class="input" name="p_user__{{ i }}" aria-label="Uczestnik {{ i + 1 }}"><option value="">—</option>{% for u in users %}{% if u.id != user.id %}<option value="{{ u.id }}" {% if p.user_id == u.id|string %}selected{% endif %}>{{ u.display_name }}</option>{% endif %}{% endfor %}</select>
+      <select class="input" name="p_role__{{ i }}" aria-label="Rola uczestnika {{ i + 1 }}"><option value="">—</option>{% for r in roles %}<option value="{{ r }}" {% if p.role == r %}selected{% endif %}>{{ r|label }}</option>{% endfor %}</select></div>{% endfor %}
+  {% elif step == 4 %}
+    <fieldset><legend>Działy zaangażowane w projekt</legend>{% for d in departments %}<label class="ws-check"><input type="checkbox" name="departments" value="{{ d.id }}" {% if d.id in chosen %}checked{% endif %}> {{ d.name }} <span class="faint">({{ d.role|label }})</span></label>{% endfor %}</fieldset>
+    {% if missing %}<p class="ws-note">Szablon przewiduje działy, których nie ma w organizacji: {{ missing|join(', ') }} — można je dodać w <a href="/admin/organization">Działach</a>.</p>{% endif %}
+  {% elif step == 5 %}
+    <label>Harmonogram projektu (plik .xlsx w katalogu projects/)<input class="input" name="source_path" value="{{ values.source_path }}" required></label>
+    <p class="ws-note">Plik nie musi jeszcze istnieć — projekt pokaże „Nie wczytano”, dopóki go nie będzie. Aplikacja tylko czyta plik.
+      {% if templates[values.template].sources %}Po utworzeniu podłącz także: {% for s in templates[values.template].sources %}{{ source_labels[s] }}{% if not loop.last %}, {% endif %}{% endfor %} (Źródła danych → kreator importu, tryb prosty).{% endif %}</p>
+  {% elif step == 6 %}
+    <dl class="ws-kv">
+      <dt>Szablon</dt><dd>{{ templates[values.template].name }}</dd><dt>Kod i nazwa</dt><dd>{{ values.project_id }} · {{ values.name }}</dd>
+      <dt>Klient</dt><dd>{{ values.customer or '—' }}</dd><dt>Termin</dt><dd>{{ values.planned_start or '—' }} → {{ values.planned_end or '—' }}</dd>
+      <dt>Kierownik</dt><dd>{{ user_names.get(values.manager_user_id|string, '— później —') }}</dd>
+      <dt>Uczestnicy</dt><dd>{% for p in values.participants %}{{ user_names.get(p.user_id|string, p.user_id) }} ({{ p.role|label }}){% if not loop.last %}, {% endif %}{% else %}—{% endfor %}</dd>
+      <dt>Działy</dt><dd>{{ dept_names|join(', ') or '—' }}</dd><dt>Harmonogram</dt><dd><code>{{ values.source_path }}</code></dd>
+    </dl>
+    <p class="ws-note">Utworzenie korzysta z tych samych zasad co formularz zaawansowany (rozdział obowiązków, wnioski o dostęp, audyt).</p>
+  {% endif %}
+  </div>
+  <div class="card-foot ws-foot">
+    <span>{% if step > 1 %}<button class="btn" type="submit" name="action" value="back" formnovalidate>Wstecz</button>{% endif %}
+      <button class="btn" type="submit" name="action" value="save" formnovalidate>Zapisz szkic</button>
+      {% if draft_id %}<button class="btn" type="submit" name="action" value="discard" formnovalidate>Odrzuć szkic</button>{% endif %}</span>
+    {% if step < steps|length %}<button class="btn btn-primary" type="submit" name="action" value="next">Dalej</button>{% else %}<button class="btn btn-primary" type="submit" name="action" value="create">Utwórz projekt</button>{% endif %}
+  </div>
+</form>
+{% endif %}
+{% endblock %}

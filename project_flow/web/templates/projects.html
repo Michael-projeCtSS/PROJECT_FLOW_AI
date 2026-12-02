@@ -1,0 +1,28 @@
+{% extends 'base.html' %}{% from '_ui.html' import icon, badge, empty, page_head %}
+{% block title %}Projekty{% endblock %}
+{% block content %}
+<header class="page-title">
+  <div><h1>Projekty</h1><p class="faint">{{ 'Stan źródeł danych zarejestrowanych projektów. Treść projektu widzą tylko osoby z rolą w projekcie.' if user.system_role == 'ADMIN' and not user.projects else 'Projekty, w których masz rolę. Kliknij kod projektu, aby przejść do jego przeglądu.' }}</p></div>
+  {% if user.system_role == 'ADMIN' %}<a class="btn btn-quiet" href="/admin/projects">{{ icon('settings', 'i-sm') }}Zarządzaj projektami</a>{% endif %}
+</header>
+<div class="card" id="pf-sources" data-table>
+  <div class="toolbar">
+    <input class="input grow" type="search" data-filter="text" placeholder="Filtruj projekty…" aria-label="Filtruj projekty">
+    <select class="input" data-filter="source" aria-label="Stan źródła"><option value="">Każdy stan źródła</option>{% for s in ('AVAILABLE', 'STALE', 'UNAVAILABLE', 'NOT_INGESTED') %}<option value="{{ s }}">{{ s|label }}</option>{% endfor %}</select>
+  </div>
+  <div class="table-wrap"><table class="table">
+    <thead><tr><th data-sort>Projekt</th><th data-sort>Twoja rola</th><th data-sort>Źródło danych</th><th data-sort>Otwarte zadania</th><th data-sort>Blokady</th><th></th></tr></thead>
+    <tbody>{% for r in rows %}
+      <tr data-source="{{ r.source.status }}">
+        <td><div class="cell-title">{% if r.link %}<a href="/p/{{ r.project_id }}/dashboard"><strong>{{ r.project_id }}</strong></a>{% else %}<strong>{{ r.project_id }}</strong>{% endif %}<span>{{ r.name or ('przepływ informacji skonfigurowany' if r.workflow else 'bez konfiguracji przepływu informacji') }}</span></div></td>
+        <td>{{ r.role|label if r.role else '—' }}</td>
+        <td>{{ badge(r.source.status) }}<div class="faint">walidacja: {{ r.source.last_valid_as_of or 'brak' }}</div></td>
+        <td data-value="{{ r.open if r.open is not none else -1 }}">{{ r.open if r.open is not none else '—' }}</td>
+        <td data-value="{{ r.blocked if r.blocked is not none else -1 }}">{% if r.blocked %}<span class="badge danger">{{ r.blocked }}</span>{% else %}{{ r.blocked if r.blocked is not none else '—' }}{% endif %}</td>
+        <td class="u-right">{% if r.link %}<a class="btn btn-sm" href="/p/{{ r.project_id }}/dashboard">Przegląd</a> <a class="btn btn-sm" href="/p/{{ r.project_id }}/schedule">Harmonogram</a>{% else %}<span class="faint" data-tip="Administrator widzi stan źródeł, ale nie dane biznesowe projektu">{{ icon('lock', 'i-sm') }} bez dostępu do danych</span>{% endif %}</td>
+      </tr>{% endfor %}
+    </tbody></table>
+    <div data-empty {% if rows %}hidden{% endif %}>{{ empty('Brak projektów', 'Poproś administratora o przypisanie do projektu.', 'grid') }}</div>
+  </div>
+</div>
+{% endblock %}

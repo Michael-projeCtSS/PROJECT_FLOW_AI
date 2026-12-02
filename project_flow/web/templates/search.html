@@ -1,0 +1,17 @@
+{% extends 'base.html' %}{% from '_ui.html' import icon, empty, page_head %}
+{% block title %}Wyszukiwanie{% endblock %}
+{% block content %}
+{{ page_head('Wyszukiwanie', (('Wyszukiwanie', ''),), 'Zadania i dokumenty z projektów, do których masz dostęp.') }}
+<form class="u-rounded u-mb16 card toolbar" action="/search" role="search">
+  <input class="input grow" name="q" value="{{ q }}" placeholder="Wpisz co najmniej 2 znaki, np. ID zadania lub nazwę dokumentu" aria-label="Szukaj" autofocus>
+  <button class="btn btn-primary" type="submit">{{ icon('search', 'i-sm') }}Szukaj</button>
+</form>
+<section class="card">
+  {% if results %}
+  <ul class="list">{% for r in results %}
+    <li><span class="badge info plain">{{ r.kind }}</span><div class="grow"><a class="title" href="{{ r.href }}">{{ r.id }} · {{ r.title }}</a><div class="sub">{{ r.project_id }} · {{ r.meta }}</div></div></li>{% endfor %}
+  </ul>
+  {% elif q|length >= 2 %}{{ empty('Brak wyników', 'Spróbuj innej frazy. Wyniki obejmują tylko dane dostępne dla Twojej roli.', 'search') }}
+  {% else %}{{ empty('Zacznij wpisywać', 'Szukaj po ID zadania, nazwie lub numerze dokumentu.', 'search') }}{% endif %}
+</section>
+{% endblock %}

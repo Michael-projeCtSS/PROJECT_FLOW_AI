@@ -1,0 +1,37 @@
+{% extends 'base.html' %}{% from '_ui.html' import icon, badge %}
+{% block title %}{{ task.task_key }}{% endblock %}
+{% block content %}
+{% set task_url = task_url if task_url is defined else '/p/' ~ access.project_id ~ '/extra-tasks/' ~ task.task_key %}{% set list_url = list_url if list_url is defined else '/p/' ~ access.project_id ~ '/extra-tasks' %}
+<header class="ws-head"><div><h1>{{ task.task_key }} · {{ task.title }}</h1>
+  <p class="faint"><span class="badge info plain">zadanie w aplikacji</span> {% if personal is defined %}<span class="badge neutral plain">bez projektu</span> {% endif %}utworzone przez {{ task.created_by }} {{ task.created_at|local }} · nie jest rekordem pliku źródłowego</p></div>
+  <div class="actions"><a class="btn" href="{{ list_url }}">{{ 'Moje zadania' if personal is defined else 'Wszystkie zadania dodatkowe' }}</a></div></header>
+{% if error %}<div class="banner danger" role="alert">{{ icon('alert') }}<div><p>{{ error }}</p></div></div>{% endif %}
+<div class="ws-grid">
+<section class="card"><div class="card-head"><h2>{{ icon('check') }}Szczegóły</h2>{{ badge(task.status) }}</div>
+  <div class="card-body">
+  {% if task.can_edit %}
+  <form method="post" action="{{ task_url }}" class="form-grid">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="update"><input type="hidden" name="version" value="{{ task.version }}">
+    <label>Tytuł<input class="input" name="title" value="{{ task.title }}" required minlength="3" maxlength="200"></label>
+    <label>Opis<textarea class="input" name="description" rows="3" maxlength="4000">{{ task.description }}</textarea></label>
+    <label>Osoba odpowiedzialna<select class="input" name="assignee">{% for m in members %}<option value="{{ m.username }}" {% if m.username == task.assignee %}selected{% endif %}>{{ m.display_name }}{% if m.role %} · {{ m.role|label }}{% endif %}</option>{% endfor %}{% if task.assignee not in members|map(attribute='username')|list %}<option value="{{ task.assignee }}" selected>{{ task.assignee }}</option>{% endif %}</select></label>
+    <label>Termin<input class="input" type="date" name="due_date" value="{{ task.due_date or '' }}"></label>
+    <label>Priorytet<select class="input" name="priority">{% for k, v in (('HIGH', 'Wysoki'), ('NORMAL', 'Normalny'), ('LOW', 'Niski')) %}<option value="{{ k }}" {% if task.priority == k %}selected{% endif %}>{{ v }}</option>{% endfor %}</select></label>
+    <label>Status<select class="input" name="status">{% for k in ('OPEN', 'IN_PROGRESS', 'DONE', 'CANCELLED') %}<option value="{{ k }}" {% if task.status == k %}selected{% endif %}>{{ k|label }}</option>{% endfor %}</select></label>
+    <div class="actions"><button class="btn btn-primary" type="submit">Zapisz zmiany</button></div>
+  </form>
+  {% else %}
+  <dl class="ws-kv"><dt>Osoba</dt><dd>{{ task.assignee }} ({{ task.department }})</dd><dt>Termin</dt><dd>{{ task.due_date or 'bez terminu' }}</dd>
+    <dt>Priorytet</dt><dd>{{ {'HIGH': 'wysoki', 'NORMAL': 'normalny', 'LOW': 'niski'}[task.priority] }}</dd><dt>Opis</dt><dd>{{ task.description or '—' }}</dd></dl>
+  <p class="ws-note">Zmienia osoba odpowiedzialna, autor lub kierownik projektu.</p>
+  {% endif %}
+  {% if task.related %}<p class="ws-note">Dotyczy rekordu: <strong>{{ task.related }}</strong> (odwołanie podane przez autora).</p>{% endif %}
+  </div></section>
+<section class="card"><div class="card-head"><h2>{{ icon('clock') }}Historia i komentarze</h2></div>
+  <form class="ws-filters" method="post" action="{{ task_url }}"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="comment">
+    <input class="input grow" name="comment" required maxlength="2000" placeholder="Dodaj komentarz…" aria-label="Komentarz"><button class="btn" type="submit">Dodaj</button></form>
+  <ol class="timeline">{% for e in task.history|reverse %}<li><div class="title">{{ {'CREATED': 'Utworzono zadanie', 'UPDATED': 'Zmiana: ' ~ (e.field or ''), 'COMMENT': 'Komentarz'}[e.action] }}</div>
+    <div class="faint">{% if e.action == 'UPDATED' %}{{ e.old|label or '—' }} → {{ e.new|label or '—' }}{% elif e.comment %}{{ e.comment }}{% endif %}</div><div class="when">{{ e.actor }} · {{ e.at|local }}</div></li>{% endfor %}</ol>
+</section>
+</div>
+{% endblock %}

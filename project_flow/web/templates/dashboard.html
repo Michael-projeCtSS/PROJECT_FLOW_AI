@@ -1,0 +1,54 @@
+{% extends 'base.html' %}{% from '_ui.html' import icon, badge, dept, empty, source_banner, panel %}
+{% block title %}Przegląd {{ access.project_id }}{% endblock %}
+{% block content %}
+{% set p = '/p/' ~ access.project_id %}
+<header class="ws-head">
+  <div>
+    <h1>Przegląd projektu <span class="ws-sub">· {{ access.role|label }}</span></h1>
+    <p class="faint">{{ today_text }} · {{ user.display_name }}</p>
+  </div>
+  <div class="actions">
+    {% if view.available %}<a class="btn" href="{{ p }}/reports">{{ icon('chart', 'i-sm') }}Raport</a>{% endif %}
+    <a class="btn" href="{{ p }}/schedule">{{ icon('calendar', 'i-sm') }}Harmonogram</a>
+    <a class="btn btn-quiet" href="{{ p }}/assistant">{{ icon('message', 'i-sm') }}Asystent</a>
+  </div>
+</header>
+{{ source_banner(view.source) }}
+{% if not view.available %}
+<div class="card">{{ empty('Brak aktualnych danych projektu', 'Pulpit pokaże zadania, terminy i przekazania po poprawnym wczytaniu arkusza projektu.', 'database') }}</div>
+{% else %}
+<nav class="ws-counters" aria-label="Podsumowanie">
+  {% set ids = view.panels|map(attribute='id')|list %}
+  {% set target = {'overdue': 'attention', 'blocked': ('attention' if access.is_pm else 'blocked'), 'handoffs': ('attention' if access.is_pm else 'incoming'),
+                   'materials': 'materials_risk', 'decisions': 'decisions'} %}
+  {% set fallback = {'overdue': p ~ '/project', 'blocked': p ~ '/my-tasks', 'handoffs': p ~ '/documents', 'materials': p ~ '/materials',
+                     'decisions': '/approvals', 'tasks': p ~ '/my-tasks', 'startable': p ~ '/my-tasks'} %}
+  {% for label, value, tone_name, anchor in view.kpis %}
+  <a class="ws-counter {{ tone_name if value else 'quiet' }}" href="{{ ('#panel-' ~ target[anchor]) if target.get(anchor) in ids else fallback.get(anchor, p ~ '/my-tasks') }}"><strong>{{ value }}</strong><span>{{ label }}</span></a>
+  {% endfor %}
+</nav>
+<div class="ws-grid">
+  {% for pn in view.panels %}{{ panel(pn, csrf, p) }}{% endfor %}
+</div>
+{% if view.materials is defined %}
+<section class="card ws-section" id="materials">
+  <div class="card-head"><h2>{{ icon('package') }}Materiały i wpływ na realizację</h2><a class="faint" href="{{ p }}/materials">Wszystkie materiały →</a></div>
+  <div class="table-wrap"><table class="table">
+    <thead><tr><th>Materiał</th><th>Dział</th><th>Status</th><th>ETA</th><th>Zadanie</th><th>Wpływ</th></tr></thead>
+    <tbody>{% for m in view.materials %}
+      <tr><td><div class="cell-title"><strong>{{ m.description }}</strong><span>{{ m.material_id }}</span></div></td><td>{{ dept(m.department, True) }}</td>
+        <td>{{ badge(m.status) }}</td><td>{{ m.eta or 'brak' }}</td><td class="faint">{% if m.task_id %}{{ m.task_id }} · {{ m.task_title }} (termin {{ m.task_due or 'brak' }}){% else %}—{% endif %}</td>
+        <td>{% if m.reasons %}{% for r in m.reasons %}<span class="badge danger plain">{{ {'SHORTAGE': 'Brak materiału', 'ETA_PASSED': 'ETA minęła', 'ETA_AFTER_TASK_DUE': 'ETA po terminie zadania', 'ETA_UNKNOWN': 'Brak ETA'}[r] }}</span> {% endfor %}{% else %}<span class="faint">bez wpływu</span>{% endif %}</td></tr>{% endfor %}
+    </tbody></table></div>
+  {% if not view.materials %}{{ empty('Brak materiałów w źródłach projektu', '', 'package') }}{% endif %}
+</section>
+{% endif %}
+<details class="card ws-section ws-progress">
+  <summary class="card-head"><h2>{{ icon('chart') }}Stan zadań i gotowość</h2><span class="faint">{{ view.task_total }} zadań · {{ 'projekt' if access.is_pm else 'Twój dział' }}</span></summary>
+  {% if view.task_total %}<div class="pf-analytics">
+    {% for title, counts, keys in [('Status realizacji', view.task_counts, [('TODO','info'),('IN_PROGRESS','warn'),('BLOCKED','danger'),('DONE','ok')]),('Gotowość do pracy',view.readiness_counts,[('READY','ok'),('WAITING','warn'),('AT_RISK','danger'),('BLOCKED','danger'),('DONE','info'),('UNKNOWN','info')])] %}
+    <div><h3>{{ title }}</h3>{% for key, color in keys %}<div class="pf-meter-row"><span>{{ key|label }}</span><strong>{{ counts[key] }}</strong><progress class="{{ color }}" value="{{ counts[key] }}" max="{{ view.task_total }}" aria-label="{{ title }}: {{ key|label }}"></progress></div>{% endfor %}</div>
+    {% endfor %}</div>{% else %}{{ empty('Brak zadań w tym zakresie') }}{% endif %}
+</details>
+{% endif %}
+{% endblock %}

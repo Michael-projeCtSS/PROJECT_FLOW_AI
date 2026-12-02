@@ -1,0 +1,164 @@
+{# Shared UI components (macros). All values are autoescaped. #}
+{% macro icon(name, cls='') -%}
+<svg class="i {{ cls }}" aria-hidden="true"><use href="/static/icons.svg#{{ name }}"></use></svg>
+{%- endmacro %}
+
+{% macro badge(value, context='') -%}
+<span class="badge {{ tone(value, context) }}">{{ 'Do potwierdzenia' if context == 'handoff' and value == 'READY' else value|label }}</span>
+{%- endmacro %}
+
+{% macro dept(name, small=False) -%}
+<span class="dept"><span class="avatar {{ 'sm' if small }} tone-{{ dept_tone(name) }}" aria-hidden="true">{{ initials(name) }}</span>{{ name }}</span>
+{%- endmacro %}
+
+{% macro kpi(label, value, tone_name, href='', note='', icon_name='info') -%}
+{% if href %}<a class="card kpi" href="{{ href }}">{% else %}<div class="card kpi">{% endif %}
+  <span class="refresh-kpi-top"><span class="refresh-kpi-icon {{ tone_name }}">{{ icon(icon_name) }}</span><span class="tone-dot {{ tone_name }}"></span></span>
+  <span class="kpi-label">{{ label }}</span>
+  <span class="kpi-value">{{ value }}</span>
+  {% if note %}<span class="kpi-note">{{ note }} {{ icon('arrow', 'i-sm') }}</span>{% endif %}
+{% if href %}</a>{% else %}</div>{% endif %}
+{%- endmacro %}
+
+{% macro empty(title, text='', icon_name='check') -%}
+<div class="empty">{% if icon_name == 'check' %}<img class="pf-empty-brand" src="/static/quiet-state.svg" alt="" width="76" height="58">{% else %}{{ icon(icon_name) }}{% endif %}<strong>{{ title }}</strong>{% if text %}<span>{{ text }}</span>{% endif %}</div>
+{%- endmacro %}
+
+{% macro source_banner(source) -%}
+{% if source and source.status != 'AVAILABLE' %}
+<div class="banner {{ 'warn' if source.status == 'STALE' else 'danger' }}" role="alert">
+  {{ icon('alert') }}
+  <div>
+    {% if source.status == 'UNAVAILABLE' %}<strong>Źródło danych niedostępne</strong>
+    <p>Ostatni odczyt arkusza nie powiódł się{% if source.error_code %} ({{ source.error_code }}){% endif %}. Starsze dane nie są pokazywane jako aktualne. Ostatnia poprawna walidacja: {{ source.last_valid_as_of or 'brak' }}.</p>
+    {% elif source.status == 'STALE' %}<strong>Dane źródłowe nieaktualne</strong>
+    <p>Arkusz nie został zwalidowany na dzisiejszą datę (ostatnio: {{ source.last_valid_as_of }}). Wczytaj go ponownie, aby zobaczyć bieżący stan.</p>
+    {% else %}<strong>Źródło nie zostało jeszcze wczytane</strong><p>Brak danych projektu do wyświetlenia.</p>{% endif %}
+  </div>
+</div>
+{% endif %}
+{% if source and source.status == 'AVAILABLE' and source.business_state %}{% set undated = (source.extra or [])|selectattr('usable')|selectattr('business_state', 'equalto', 'NO_BUSINESS_DATE')|list %}
+<div class="faint ws-freshness" id="source-freshness">Ostatni poprawny odczyt pliku: {{ source.last_checked_utc|local or 'brak' }} (aktualność techniczna) · dane zaktualizowane przez właściciela: {% if source.business_updated_at %}{{ source.business_updated_at }} (wiek: {{ source.business_age_days }} d.){% else %}brak daty w arkuszu{% endif %} (aktualność biznesowa){% if source.business_state == 'OLD' %} <span class="badge warn plain">starsze niż {{ source.business_max_age_days }} dni — potwierdź u właściciela danych</span>{% endif %}{% if undated %} · bez daty aktualizacji biznesowej (stan potwierdzaj u właściciela): <details class="ws-inline"><summary>{{ undated|length }} {{ 'źródło' if undated|length == 1 else 'źródła' if undated|length < 5 else 'źródeł' }}</summary>{% for u in undated %}<span title="{{ u.source_id }}">{{ u.name or u.source_id }}</span>{% if not loop.last %}, {% endif %}{% endfor %}</details>{% endif %}</div>
+{% endif %}
+{%- endmacro %}
+
+{% macro page_head(title, crumbs=(), subtitle='') -%}
+<div class="page-head">
+  <div>
+    {% if crumbs %}<nav class="crumbs" aria-label="Ścieżka">{% for label, href in crumbs %}{% if href %}<a href="{{ href }}">{{ label }}</a>{% else %}<span>{{ label }}</span>{% endif %}{% if not loop.last %}<span aria-hidden="true">/</span>{% endif %}{% endfor %}</nav>{% endif %}
+    <h1>{{ title }}</h1>
+    {% if subtitle %}<p>{{ subtitle }}</p>{% endif %}
+  </div>
+  <div class="actions">{{ caller() if caller }}</div>
+</div>
+{%- endmacro %}
+
+{% macro task_table(rows, departments, show_filters=True) -%}
+<div class="card" data-table>
+  {% if show_filters %}
+  <div class="toolbar">
+    <input class="input grow" type="search" data-filter="text" placeholder="Filtruj po nazwie lub ID…" aria-label="Filtruj zadania">
+    <select class="input" data-filter="department" aria-label="Dział"><option value="">Wszystkie działy</option>{% for d in departments %}<option value="{{ d }}">{{ d }}</option>{% endfor %}</select>
+    <select class="input" data-filter="status" aria-label="Status"><option value="">Każdy status</option>{% for s in ('TODO', 'IN_PROGRESS', 'BLOCKED', 'DONE') %}<option value="{{ s }}">{{ s|label }}</option>{% endfor %}</select>
+    <span class="faint"><span data-count>{{ rows|length }}</span> zadań</span>
+  </div>
+  {% endif %}
+  <div class="table-wrap">
+    <table class="table">
+      <thead><tr><th data-sort>Zadanie</th><th data-sort>Dział</th><th data-sort>Status</th><th data-sort>Gotowość</th><th data-sort>Termin</th><th class="hide-sm">Czeka na</th></tr></thead>
+      <tbody>
+      {% for r in rows %}
+        <tr id="task-{{ r.task_id }}" data-department="{{ r.department }}" data-status="{{ r.status }}" data-detail-title="{{ r.task_id }} · {{ r.title }}"
+            data-detail='{{ {"Zadanie": r.task_id, "Nazwa": r.title, "Dział": r.department, "Odpowiedzialny": r.owner, "Status": t(r.status), "Gotowość": t(r.readiness), "Termin": r.due_date or "brak", "Klasa terminu": t(r.date_class), "Czeka na": r.waiting_on, "Aktualizacja przez właściciela": r.updated_at or "brak"}|tojson }}'>
+          <td><div class="cell-title"><strong>{{ r.title }}</strong><span>{{ r.task_id }}{% if r.needs_confirmation %} · <span class="badge warn plain">dane sprzed {{ r.business_age_days }} d. — potwierdź u właściciela</span>{% endif %}</span></div></td>
+          <td>{{ dept(r.department, True) }}</td>
+          <td data-value="{{ r.status }}">{{ badge(r.status) }}</td>
+          <td data-value="{{ r.readiness }}">{{ badge(r.readiness, 'readiness') }}</td>
+          <td data-value="{{ r.due_date or '9999' }}">{% if r.due_date %}<span class="badge plain {{ tone(r.date_class) if r.status != 'DONE' else 'neutral' }}">{{ r.due_date }}</span>{% else %}<span class="faint">brak terminu</span>{% endif %}</td>
+          <td class="hide-sm faint">{{ r.waiting_on or '—' }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    <div data-empty {% if rows %}hidden{% endif %}>{{ empty('Brak zadań dla wybranych filtrów', 'Zmień filtr albo wyczyść wyszukiwanie.', 'search') }}</div>
+  </div>
+</div>
+{%- endmacro %}
+
+{% macro panel(pn, csrf='', base='') -%}
+<section class="card ws-panel" id="panel-{{ pn.id }}" aria-labelledby="ph-{{ pn.id }}">
+  <div class="card-head"><h2 id="ph-{{ pn.id }}">{{ icon(pn.icon) }}{{ pn.title }}</h2>
+    <span class="faint">{% if pn.summary %}{{ pn.summary }}{% elif pn['items'] %}{{ pn['items']|length }}{% endif %}</span></div>
+  {% if pn['items'] %}
+  <ul class="list ws-list">{% for it in pn['items'] %}
+    <li><span class="attention-mark {{ it.tone }}"></span><div class="grow">
+      <div class="title">{% if it.href %}<a href="{{ it.href }}">{{ it.title }}</a>{% else %}{{ it.title }}{% endif %}</div>
+      <div class="sub">{{ it.sub }}</div>
+      {% if it.rule %}<div class="ws-origin" title="{{ it.rule }}"><span class="badge info plain">wniosek systemu</span> {{ it.rule|replace('wniosek systemu: ', '') }}</div>
+      {% elif it.origin %}<div class="ws-origin">źródło: {{ it.origin }}</div>{% endif %}
+    </div></li>{% endfor %}
+  </ul>
+  {% else %}<p class="ws-empty">{{ pn.empty }}</p>{% endif %}
+  {% if pn.more or pn.mark_seen %}<div class="card-foot ws-foot">
+    {% if pn.mark_seen and csrf %}<form method="post" action="{{ base }}/seen"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="next" value="{{ base }}/dashboard"><button class="btn btn-sm" type="submit">Oznacz jako przejrzane</button></form>{% endif %}
+    {% if pn.more %}<a class="faint" href="{{ pn.more }}">{{ pn.more_label }} →</a>{% endif %}
+  </div>{% endif %}
+</section>
+{%- endmacro %}
+
+{% macro extra_tasks(tasks, members, access, csrf, me, back='extra-tasks', error='') -%}
+{% set p = '/p/' ~ access.project_id %}
+<section class="card ws-section" id="extra-tasks" aria-labelledby="extra-head">
+  <div class="card-head"><h2 id="extra-head">{{ icon('check') }}Zadania dodatkowe</h2><span class="faint">tworzone w aplikacji — poza harmonogramem i plikami źródłowymi</span></div>
+  <form class="ws-filters" method="post" action="{{ p }}/extra-tasks" aria-label="Szybkie dodanie zadania">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="next" value="{{ back }}">
+    <input class="input grow" name="title" required minlength="3" maxlength="200" placeholder="Nowe zadanie, np. kontakt z dostawcą…" aria-label="Tytuł zadania">
+    <select class="input" name="assignee" aria-label="Osoba odpowiedzialna">{% for m in members %}<option value="{{ m.username }}" {% if m.username == me %}selected{% endif %}>{{ m.display_name }} · {{ m.role|label }}</option>{% endfor %}</select>
+    <input class="input" type="date" name="due_date" aria-label="Termin (opcjonalnie)">
+    <select class="input" name="priority" aria-label="Priorytet"><option value="NORMAL">Normalny</option><option value="HIGH">Wysoki</option><option value="LOW">Niski</option></select>
+    <button class="btn btn-primary" type="submit">Dodaj</button>
+  </form>
+  {% if error %}<div class="banner danger" role="alert">{{ icon('alert') }}<div><p>{{ error }}</p></div></div>{% endif %}
+  {% if tasks %}<ul class="list ws-list">{% for tk in tasks %}
+    <li id="lt-{{ tk.task_key }}"><span class="attention-mark {{ 'danger' if tk.priority == 'HIGH' else 'info' }}"></span><div class="grow">
+      <div class="title"><a href="{{ p }}/extra-tasks/{{ tk.task_key }}">{{ tk.task_key }} · {{ tk.title }}</a></div>
+      <div class="sub">{{ tk.assignee }} ({{ tk.department }}) · {{ ('termin ' ~ tk.due_date) if tk.due_date else 'bez terminu' }} · {{ tk.status|label }}{% if tk.related %} · dotyczy {{ tk.related }}{% endif %}</div>
+      <div class="ws-origin"><span class="badge info plain">zadanie w aplikacji</span> utworzone przez {{ tk.created_by }}</div></div></li>{% endfor %}
+  </ul>{% else %}<p class="ws-empty">Brak otwartych zadań dodatkowych w Twoim zakresie.</p>{% endif %}
+  <div class="card-foot ws-foot"><a class="faint" href="{{ p }}/extra-tasks">Wszystkie zadania dodatkowe, także zakończone →</a></div>
+</section>
+{%- endmacro %}
+
+{% macro ask(pid, questions, csrf, label='Zapytaj asystenta') -%}
+<div class="ws-ask chips" aria-label="{{ label }}"><span class="faint">{{ icon('message', 'i-sm') }} {{ label }}:</span>{% for q in questions %}<form method="post" action="/p/{{ pid }}/assistant"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="question" value="{{ q }}"><button class="chip" type="submit">{{ q }}</button></form>{% endfor %}</div>
+{%- endmacro %}
+
+{# Sprint 11: discreet contextual help — a short answer on demand (no JavaScript), link to the full topic #}
+{% macro help_tip(key) -%}
+{% set tip = help_tips[key] %}<details class="help-tip"><summary aria-label="Pomoc: {{ tip[0] }}" title="{{ tip[0] }}">?</summary><div class="help-pop" role="note"><strong>{{ tip[0] }}</strong><p>{{ tip[1] }}</p><a href="/help/{{ tip[2] }}">Więcej w pomocy →</a></div></details>
+{%- endmacro %}
+
+{# Sprint 11: one line of a work list (Pulpit, Moje zadania) #}
+{% macro work_item(it, show_project=True) -%}
+<li class="wi"><span class="attention-mark {{ it.tone }}"></span><div class="grow"><a class="wi-title" href="{{ it.href }}">{{ it.title }}</a><div class="wi-sub">{% if show_project and it.project %}<span class="wi-project">{{ it.project }}</span> · {% endif %}{{ it.sub }}</div></div>{% if it.why %}<span class="badge {{ it.tone }} plain">{{ it.why }}</span>{% endif %}{% if it.impact %}<a class="wi-action" href="{{ it.impact }}" title="Pokaż, kogo dotknie opóźnienie">Wpływ</a>{% endif %}</li>
+{%- endmacro %}
+
+{# Sprint 11: quick additional task — name, project or none, person, optional due date; details folded #}
+{% macro quick_task(csrf, projects, people, me, next, error='', created='', selected='') -%}
+<form class="quick-task" id="quick-task" method="post" action="/tasks/new" aria-label="Szybkie zadanie dodatkowe">
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="next" value="{{ next }}">
+  <div class="qt-row">
+    <label class="qt-title"><span class="sr-only">Nazwa zadania</span><input class="input" name="title" required minlength="3" maxlength="200" placeholder="Nowe zadanie, np. „Sprawdzić adresy Profinet”"></label>
+    <label><span class="sr-only">Projekt</span><select class="input" name="project">{% for pid, name in projects %}<option value="{{ pid }}" {% if pid == selected %}selected{% endif %}>{{ pid }}</option>{% endfor %}<option value="" {% if not projects %}selected{% endif %}>bez projektu</option></select></label>
+    <label><span class="sr-only">Osoba odpowiedzialna</span><select class="input" name="assignee">{% for m in people %}<option value="{{ m.username }}" {% if m.username == me %}selected{% endif %}>{{ 'Ja' if m.username == me else m.display_name }}</option>{% endfor %}</select></label>
+    <label><span class="sr-only">Termin (opcjonalnie)</span><input class="input" type="date" name="due_date" title="Termin (opcjonalnie)"></label>
+    <button class="btn btn-primary" type="submit">{{ icon('plus', 'i-sm') }}Dodaj</button>
+  </div>
+  <details class="qt-more"><summary>Więcej ustawień</summary>
+    <div class="qt-row"><label>Priorytet <select class="input" name="priority"><option value="NORMAL">normalny</option><option value="HIGH">wysoki</option><option value="LOW">niski</option></select></label>
+      <label class="grow">Opis <input class="input" name="description" maxlength="4000" placeholder="opcjonalnie"></label>
+      <label>Dotyczy rekordu <input class="input" name="related" maxlength="60" placeholder="np. P1-AU-01"></label></div>
+  </details>
+  {% if error %}<p class="qt-msg danger" role="alert">{{ error }}</p>{% elif created %}<p class="qt-msg ok" role="status">Dodano zadanie {{ created }} (zadanie w aplikacji, nie w pliku Excel).</p>{% endif %}
+</form>
+{%- endmacro %}

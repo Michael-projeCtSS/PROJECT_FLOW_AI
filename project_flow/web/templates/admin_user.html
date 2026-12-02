@@ -1,0 +1,51 @@
+{% extends 'base.html' %}{% from '_ui.html' import icon, badge, empty, page_head %}
+{% block title %}{{ account.display_name }}{% endblock %}
+{% block content %}
+{{ page_head(account.display_name, (('Administracja', '/admin'), ('Użytkownicy', '/admin/users'), (account.username, '')), 'Zmiany uprawnień obowiązują od razu, także w otwartych sesjach. Konta nie są usuwane — historia działań pozostaje.') }}
+{% if message %}<div class="banner info" role="status">{{ icon('check') }}<div><strong>{{ message }}</strong></div></div>{% endif %}
+{% if temporary %}<div class="banner warn" role="status">{{ icon('lock') }}<div><strong>Nowe hasło tymczasowe (jednorazowo): <code>{{ temporary }}</code></strong><p>Wszystkie sesje konta zostały zakończone. Zmiana hasła będzie wymagana przy logowaniu.</p></div></div>{% endif %}
+{% if error %}<div class="banner danger" role="alert">{{ icon('alert') }}<div><strong>{{ error }}</strong></div></div>{% endif %}
+<div class="grid grid-2">
+  <section class="card">
+    <div class="card-head"><h2>{{ icon('user') }}Dane konta</h2>{{ badge('AVAILABLE' if account.active else 'UNAVAILABLE') }}</div>
+    <form class="card-body grid" method="post" action="/admin/users/{{ account.id }}">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="update">
+      <div class="field"><label for="e-name">Nazwa wyświetlana</label><input class="input" id="e-name" name="display_name" value="{{ account.display_name }}" required maxlength="80"></div>
+      <div class="field"><label for="e-dept">Dział</label><select class="input" id="e-dept" name="department_id"><option value="">— brak —</option>{% for d in departments %}<option value="{{ d.id }}" {% if d.id == account.department_id %}selected{% endif %}>{{ d.name }}</option>{% endfor %}</select></div>
+      <div class="field"><label for="e-role">Rola systemowa</label><select class="input" id="e-role" name="system_role"><option value="USER" {% if account.system_role == 'USER' %}selected{% endif %}>Użytkownik</option><option value="ADMIN" {% if account.system_role == 'ADMIN' %}selected{% endif %}>Administrator</option></select></div>
+      <div><button class="btn btn-primary" type="submit">Zapisz</button></div>
+    </form>
+  </section>
+  <section class="card">
+    <div class="card-head"><h2>{{ icon('lock') }}Bezpieczeństwo</h2><span class="faint">aktywne sesje: {{ account.sessions }}</span></div>
+    <div class="card-body grid">
+      {% for action, label, question in [('activate' if not account.active else 'deactivate', 'Aktywuj konto' if not account.active else 'Dezaktywuj konto', 'Zmienić stan konta ' ~ account.username ~ '?'), ('reset', 'Resetuj hasło (tymczasowe)', 'Zresetować hasło i zakończyć sesje ' ~ account.username ~ '?'), ('sessions', 'Zakończ wszystkie sesje', 'Zakończyć sesje ' ~ account.username ~ '?'), ('triage_off' if triage else 'triage_on', 'Odbierz MAIL_TRIAGE (triage poczty)' if triage else 'Nadaj MAIL_TRIAGE (triage nieprzypisanej poczty)', 'Zmienić uprawnienie MAIL_TRIAGE dla ' ~ account.username ~ '?'), ('ai_external_off' if ai_external else 'ai_external_on', 'Odbierz AI_EXTERNAL (dane do zewnętrznych modeli)' if ai_external else 'Nadaj AI_EXTERNAL (przekazywanie danych zewnętrznym dostawcom AI)', 'Zmienić uprawnienie AI_EXTERNAL dla ' ~ account.username ~ '?')] %}
+      <form method="post" action="/admin/users/{{ account.id }}" data-confirm="{{ question }}"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="{{ action }}"><button class="btn" type="submit">{{ label }}</button></form>
+      {% endfor %}
+    </div>
+  </section>
+  <section class="card span-2">
+    <div class="card-head"><h2>{{ icon('folder') }}Dostęp do projektów</h2></div>
+    {% if account.projects %}<div class="table-wrap"><table class="table"><thead><tr><th>Projekt</th><th>Rola</th><th></th></tr></thead>
+      <tbody>{% for pid, role in account.projects.items() %}<tr><td>{{ pid }}</td><td>{{ role|label }}</td><td class="u-right"><form method="post" action="/admin/users/{{ account.id }}" data-confirm="Odebrać dostęp do {{ pid }}?"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="revoke"><input type="hidden" name="project_id" value="{{ pid }}"><button class="btn" type="submit">Odbierz dostęp</button></form></td></tr>{% endfor %}</tbody></table></div>
+    {% else %}{{ empty('Brak przypisań do projektów') }}{% endif %}
+    <form class="card-foot actions" method="post" action="/admin/users/{{ account.id }}">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="grant">
+      <label class="sr-only" for="g-project">Projekt</label><select class="input" id="g-project" name="project_id" required>{% for p in projects %}<option value="{{ p.project_id }}">{{ p.project_id }} · {{ p.name }}</option>{% endfor %}</select>
+      <label class="sr-only" for="g-role">Rola</label><select class="input" id="g-role" name="role">{% for r in roles %}<option value="{{ r }}">{{ r|label }}</option>{% endfor %}</select>
+      <button class="btn btn-primary" type="submit">Nadaj dostęp</button>
+    </form>
+  </section>
+  {% if account.system_role == 'ADMIN' %}<section class="card span-2" id="data-operator">
+    <div class="card-head"><h2>{{ icon('file') }}Operator danych źródeł</h2></div>
+    <p class="faint">Tylko wyznaczony operator widzi treść arkuszy w kreatorze importu i zatwierdza import danego projektu. Wyznacza go inny administrator — nie można wyznaczyć własnego konta.</p>
+    {% if operator_of %}<ul class="list">{% for pid in operator_of %}<li><div class="grow"><div class="title">{{ pid }}</div></div><form method="post" action="/admin/users/{{ account.id }}" data-confirm="Odwołać operatora danych projektu {{ pid }}?"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="operator_off"><input type="hidden" name="project_id" value="{{ pid }}"><button class="btn" type="submit">Odwołaj</button></form></li>{% endfor %}</ul>
+    {% else %}{{ empty('Konto nie jest operatorem danych żadnego projektu') }}{% endif %}
+    <form class="card-foot actions" method="post" action="/admin/users/{{ account.id }}">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="operator_on">
+      <label class="sr-only" for="o-project">Projekt</label><select class="input" id="o-project" name="project_id" required>{% for p in projects %}<option value="{{ p.project_id }}">{{ p.project_id }} · {{ p.name }}</option>{% endfor %}</select>
+      <button class="btn btn-primary" type="submit">Wyznacz operatora danych</button>
+    </form>
+  </section>{% endif %}
+</div>
+{% endblock %}

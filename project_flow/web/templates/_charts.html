@@ -1,0 +1,36 @@
+{# Sprint 11: SVG charts (geometry from web/charts.py). Colours: CSS classes only; tooltip = <title>; each mark is a link. #}
+{% macro legend(chart) -%}
+<ul class="ch-legend">{% for s in chart.series %}<li><span class="ch-swatch tone-{{ s.tone }}" aria-hidden="true"></span>{{ s.label }}</li>{% endfor %}</ul>
+{%- endmacro %}
+
+{% macro hbar(chart, label, unit='zadań') -%}
+{% if chart.rows %}
+{% if chart.series|length > 1 %}{{ legend(chart) }}{% endif %}
+<svg class="chart" viewBox="0 0 {{ chart.width }} {{ chart.height }}" role="img" aria-label="{{ label }}" preserveAspectRatio="xMinYMin meet">
+  {% for r in chart.rows %}<g transform="translate(0 {{ r.y }})">
+    <a href="{{ r.href }}"><text class="ch-label" x="0" y="{{ chart.text_y }}"><title>{{ r.full }}</title>{{ r.label }}</text></a>
+    <rect class="ch-track" x="{{ chart.label_w }}" y="0" width="{{ chart.width - chart.label_w - 44 }}" height="{{ chart.row_h }}" rx="3"></rect>
+    {% for s in r.segments %}<a href="{{ s.href }}"><rect class="ch-bar tone-{{ s.tone }}" x="{{ s.x }}" y="0" width="{{ s.w }}" height="{{ chart.row_h }}" rx="3"><title>{{ s.title }} {{ unit }}</title></rect></a>{% endfor %}
+    <text class="ch-value" x="{{ r.end }}" y="{{ chart.text_y }}">{{ r.total }}</text>
+  </g>{% endfor %}
+</svg>
+<details class="ch-table"><summary>Tabela danych</summary><div class="table-wrap"><table class="table compact">
+  <thead><tr><th></th>{% for s in chart.series %}<th>{{ s.label }}</th>{% endfor %}<th>Razem</th></tr></thead>
+  <tbody>{% for r in chart.rows %}<tr><th scope="row"><a href="{{ r.href }}">{{ r.full }}</a></th>{% for cell in r.cells %}<td>{% if cell.href %}<a href="{{ cell.href }}">{{ cell.n }}</a>{% else %}0{% endif %}</td>{% endfor %}<td>{{ r.total }}</td></tr>{% endfor %}</tbody>
+</table></div></details>
+{% else %}<p class="ch-empty">Brak danych w wybranym zakresie.</p>{% endif %}
+{%- endmacro %}
+
+{% macro line_chart(chart, label, reason) -%}
+{% if chart.points %}
+<svg class="chart" viewBox="0 0 {{ chart.width }} {{ chart.height }}" role="img" aria-label="{{ label }}" preserveAspectRatio="xMinYMin meet">
+  {% for t in chart.yticks %}<line class="ch-grid" x1="{{ chart.left }}" x2="{{ chart.right }}" y1="{{ t.y }}" y2="{{ t.y }}"></line><text class="ch-axis" x="{{ chart.left - 6 }}" y="{{ t.y + 4 }}" text-anchor="end">{{ t.v }}</text>{% endfor %}
+  <path class="ch-line tone-late" d="{{ chart.path }}"></path>
+  {% for p in chart.points %}<circle class="ch-dot tone-late" cx="{{ p.x }}" cy="{{ p.y }}" r="4"><title>{{ p.date }}: {{ p.n }} zadań po terminie</title></circle>{% endfor %}
+  <text class="ch-axis" x="{{ chart.left }}" y="{{ chart.height - 6 }}">{{ chart.first }}</text>
+  <text class="ch-axis" x="{{ chart.right }}" y="{{ chart.height - 6 }}" text-anchor="end">{{ chart.last }}</text>
+</svg>
+<details class="ch-table"><summary>Tabela danych</summary><table class="table compact"><thead><tr><th>Dzień</th><th>Zadania po terminie</th></tr></thead>
+  <tbody>{% for p in chart.points %}<tr><td>{{ p.date }}</td><td>{{ p.n }}</td></tr>{% endfor %}</tbody></table></details>
+{% else %}<p class="ch-empty">{{ reason }}</p>{% endif %}
+{%- endmacro %}

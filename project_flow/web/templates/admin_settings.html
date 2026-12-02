@@ -1,0 +1,45 @@
+{% extends 'base.html' %}{% from '_ui.html' import icon %}
+{% block title %}Ustawienia organizacji{% endblock %}
+{% block content %}
+<header class="ws-head"><div><h1>Ustawienia organizacji</h1>
+  <p class="faint">{{ org.name }} · każda zmiana trafia do historii operacji. Sekretów integracji nie przechowuje się tutaj (Menedżer poświadczeń Windows).</p></div></header>
+{% if message %}<div class="banner info" role="status">{{ icon('check') }}<div><p>{{ message }}</p></div></div>{% endif %}
+{% if error %}<div class="banner danger" role="alert">{{ icon('alert') }}<div><p>{{ error }}</p></div></div>{% endif %}
+<div class="ws-grid">
+<section class="card"><div class="card-head"><h2>{{ icon('settings') }}Organizacja i projekty</h2></div>
+  <form class="card-body form-stack" method="post" action="/admin/settings"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="section" value="general">
+    <p class="ws-note">Nazwa firmy i działy: <a href="/admin/organization">Działy</a>. Strefa czasowa prezentacji: Europe/Warsaw (wewnętrznie UTC) — w tej wersji niezmienna.</p>
+    <fieldset><legend>Dni robocze</legend>{% for d in days %}<label class="ws-check"><input type="checkbox" name="working_days" value="{{ loop.index0 }}" {% if loop.index0 in settings.working_days %}checked{% endif %}> {{ d }}</label>{% endfor %}
+      <p class="ws-note">{% if explicit_days %}Przypomnienia „zbliża się termin” liczą dni robocze.{% else %}Do pierwszego zapisu przypomnienia liczą dni kalendarzowe (zachowanie dotychczasowe).{% endif %}</p></fieldset>
+    <label>Próg aktualności biznesowej (dni) — domyślny dla projektów bez własnego<input class="input" type="number" min="1" max="90" name="business_max_age_days" value="{{ settings.business_max_age_days }}"></label>
+    <label>Szablon proponowany w kreatorze projektu<select class="input" name="default_template">{% for k, t in templates.items() %}<option value="{{ k }}" {% if settings.default_template == k %}selected{% endif %}>{{ t.name }}</option>{% endfor %}</select></label>
+    <label>Status nowego projektu<select class="input" name="default_status">{% for s in ('PLANNED', 'ACTIVE') %}<option value="{{ s }}" {% if settings.default_status == s %}selected{% endif %}>{{ s }}</option>{% endfor %}</select></label>
+    <div class="actions"><button class="btn btn-primary" type="submit">Zapisz</button></div></form></section>
+<section class="card"><div class="card-head"><h2>{{ icon('bell') }}Powiadomienia i przypomnienia</h2></div>
+  <form class="card-body form-stack" method="post" action="/admin/settings"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="section" value="reminders">
+    <label>Przypomnij o terminie zadania na (dni) przed<input class="input" type="number" min="0" max="30" name="before_due_days" value="{{ reminders.before_due_days }}"></label>
+    <label>Eskaluj do kierownika po (dniach) po terminie<input class="input" type="number" min="1" max="60" name="escalate_after_days" value="{{ reminders.escalate_after_days }}"></label>
+    <label>Przypomnij o sprawie bez decyzji po (godzinach)<input class="input" type="number" min="1" max="720" name="approval_wait_hours" value="{{ reminders.approval_wait_hours }}"></label>
+    <p class="ws-note">Bez wysyłki — przypomnienia trafiają do Centrum informacji. Reguły kierowania powiadomień: <a href="/admin/automation">Reguły automatyzacji</a>.</p>
+    <div class="actions"><button class="btn btn-primary" type="submit">Zapisz</button></div></form></section>
+<section class="card" id="backup"><div class="card-head"><h2>{{ icon('database') }}Kopie zapasowe</h2></div>
+  {% if backup %}<form class="card-body form-stack" method="post" action="/admin/settings"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="section" value="backup">
+    <label>Liczba przechowywanych kopii<input class="input" type="number" min="1" max="100" name="backup_keep" value="{{ backup.keep }}"></label>
+    <label>Automatyczna kopia co (godzin, 0 = wyłączona)<input class="input" type="number" min="0" max="168" name="auto_backup_hours" value="{{ backup.hours }}"></label>
+    <p class="ws-note">Kopie PRE_UPGRADE i PRE_RESTORE nie są usuwane automatycznie. Kopie i odtwarzanie: <a href="/admin/operations">Operacje i kopie</a>.</p>
+    <div class="actions"><button class="btn btn-primary" type="submit">Zapisz</button></div></form>
+  {% else %}<p class="ws-empty">Polityka kopii dotyczy trybu LOCAL (katalog danych).</p>{% endif %}</section>
+<section class="card"><div class="card-head"><h2>{{ icon('grid') }}Logo organizacji</h2></div>
+  <div class="card-body form-stack">
+    {% if logo %}<img class="ws-org-logo" src="/org/logo.png?v={{ logo[:8] }}" alt="Logo organizacji" height="48">
+      <form method="post" action="/admin/settings/logo/remove"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn" type="submit">Usuń logo</button></form>{% endif %}
+    <form method="post" action="/admin/settings/logo" enctype="multipart/form-data"><input type="hidden" name="csrf" value="{{ csrf }}">
+      <label>Plik PNG (do 256 KB, do 1024×1024 px)<input class="input" type="file" name="file" accept="image/png" required></label>
+      <div class="actions"><button class="btn" type="submit">Wgraj logo</button></div></form>
+    <p class="ws-note">Logo pojawia się obok identyfikacji ProjectFlow. Format SVG nie jest przyjmowany (bezpieczeństwo).</p></div></section>
+<section class="card"><div class="card-head"><h2>{{ icon('user') }}Role i stanowiska</h2></div>
+  <div class="card-body"><p class="ws-note"><strong>Rola systemowa</strong> (ADMIN / USER) decyduje o administracji aplikacją i nie daje dostępu do treści projektów. <strong>Rola projektowa</strong> (nadawana per projekt, z rozdziałem obowiązków) decyduje o widoczności danych projektu.</p>
+    <dl class="ws-kv">{% for d in departments %}<dt>{{ d.name }}</dt><dd>{{ d.role|label }}{% if not d.active %} (nieaktywny){% endif %}</dd>{% endfor %}</dl>
+    <p class="ws-note">Słowniki firmowe: <a href="/admin/dictionaries">Słowniki</a> · polityki dostępu: <a href="/admin/policies">Polityki</a>.</p></div></section>
+</div>
+{% endblock %}

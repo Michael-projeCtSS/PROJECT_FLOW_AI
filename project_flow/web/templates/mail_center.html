@@ -1,0 +1,17 @@
+{% extends 'base.html' %}{% from '_ui.html' import icon, empty, page_head %}
+{% block title %}Centrum korespondencji{% endblock %}
+{% block content %}
+{% call page_head('Centrum korespondencji', (), 'Podgląd lokalny na wiadomościach syntetycznych. Brak połączenia z pocztą; odpowiedzi to szkice do zatwierdzenia — nic nie jest wysyłane.') %}
+  {% if demo %}<form method="post" action="/mail-center/load-demo"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn" type="submit">{{ icon('mail', 'i-sm') }}Wczytaj wiadomości demonstracyjne</button></form>{% endif %}
+{% endcall %}
+<nav class="chips" aria-label="Widoki korespondencji">{% for key, label in tabs %}<a class="chip" href="/mail-center?tab={{ key }}" {% if tab == key %}aria-pressed="true" aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}</nav>
+<div class="card">
+{% if tab == 'history' %}{% if rows %}<div class="table-wrap"><table class="table"><thead><tr><th>Czas (UTC)</th><th>Wiadomość</th><th>Operacja</th><th>Kto</th><th>Szczegóły</th></tr></thead>
+  <tbody>{% for e in rows %}<tr><td>{{ e.at }}</td><td><a href="/mail-center/{{ e.message_key }}">{{ e.message_key }}</a></td><td>{{ e.action }}</td><td>{{ e.actor }}</td><td class="faint">{{ e.detail }}</td></tr>{% endfor %}</tbody></table></div>{% else %}{{ empty('Brak historii', '', 'clock') }}{% endif %}
+{% elif rows %}<div class="table-wrap"><table class="table"><thead><tr><th>Wiadomość</th><th>Nadawca</th><th>Projekt</th><th>Klasyfikacja</th><th>Stan odpowiedzi</th></tr></thead>
+  <tbody>{% for m in rows %}<tr><td><div class="cell-title"><strong><a href="/mail-center/{{ m.message_key }}">{{ m.subject }}</a></strong><span>{{ m.message_key }} · {{ m.received_at }} · {{ m.language|upper }}</span></div></td>
+    <td>{{ m.sender }}</td><td>{% if m.project_id %}{{ m.project_id }} <span class="faint">({{ m.assignment }})</span>{% else %}<span class="badge warn">{{ m.assignment }}</span>{% endif %}</td>
+    <td>{{ classes[m.classification] }}</td><td>{% if m.case_state %}<span class="badge {{ 'ok' if m.case_state == 'APPROVED' else 'warn' }}">{{ states[m.case_state] }}</span>{% if m.case_state == 'APPROVED' %} <span class="faint">gotowa — nie wysłano</span>{% endif %}{% else %}—{% endif %}</td></tr>{% endfor %}</tbody></table></div>
+{% else %}{{ empty('Brak wiadomości w tym widoku', 'W trybie demonstracyjnym wczytaj wiadomości syntetyczne.', 'mail') }}{% endif %}
+</div>
+{% endblock %}

@@ -1,0 +1,60 @@
+{% extends 'base.html' %}{% from '_ui.html' import icon, badge %}
+{% block title %}Centrum diagnostyki{% endblock %}
+{% block content %}
+{% set v = view %}
+<header class="ws-head"><div><h1>Centrum diagnostyki</h1>
+  <p class="faint">ProjectFlow {{ v.version }} · tryb {{ v.mode }} · Python {{ v.python }} · SQLite {{ v.sqlite }}</p></div>
+  <div class="actions"><a class="btn btn-primary" href="/admin/diagnostics/package">{{ icon('download', 'i-sm') }}Pakiet diagnostyczny…</a></div></header>
+{% set u = v.upgrade %}
+{% if upgrade_message %}<div class="banner ok" role="status">{{ icon('check') }}<div><p>{{ upgrade_message }}</p></div></div>{% endif %}
+{% if upgrade_error %}<div class="banner danger" role="alert">{{ icon('alert') }}<div><p>{{ upgrade_error }}</p></div></div>{% endif %}
+{% if u.available and (u.pending or u.request or u.result) %}
+<section class="card ws-section upgrade-card" id="upgrade" aria-labelledby="upgrade-title">
+  <div class="card-head"><h2 id="upgrade-title">{{ icon('shield') }}Aktualizacja {{ u.previous or '' }} → {{ u.current }}{% if u.pending and not u.request %} czeka na decyzję{% endif %}</h2></div>
+  <div class="card-body">
+  {% if u.request %}
+    <p><strong>Wycofanie do {{ u.request.to }} zlecone</strong> przez {{ u.request.by }} ({{ u.request.at }}). Jeżeli launcher jest otwarty, zamknie się sam; po restarcie komputera wycofanie zostanie dokończone przy uruchomieniu launchera. Dziennik: <code>{{ u.request.log }}</code></p>
+  {% elif u.result and u.result.result != 'OK' and u.pending and u.result['from'] == u.current %}
+    <p role="alert"><strong>Wycofanie nie powiodło się</strong> ({{ u.result.at }}). Możesz spróbować ponownie albo zdecydować później.{% if u.result.detail %} Przyczyna: {{ u.result.detail }}{% endif %}</p>
+  {% elif u.result and not u.pending %}
+    <p>Ostatnie wycofanie: <strong>{{ 'zakończone' if u.result.result == 'OK' else 'nieudane' }}</strong> ({{ u.result.at }}){% if u.result.detail %} — {{ u.result.detail }}{% endif %}.</p>
+  {% endif %}
+  {% if u.pending and not u.request %}
+    <p>Nowa wersja działa na Twoich danych. Poprzednia wersja programu i kopia danych sprzed aktualizacji są zachowane do Twojej decyzji — pierwsze uruchomienie niczego nie zatwierdza.</p>
+    <ul class="list ws-list">{% for c in u.checks %}<li><span class="attention-mark {{ 'ok' if c.ok else 'danger' }}"></span><div class="grow"><div class="title">{{ c.name }}</div><div class="sub">{{ c.detail }}</div></div></li>{% endfor %}</ul>
+    <div class="upgrade-actions">
+      <form method="post" action="/admin/diagnostics/upgrade"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="confirm">
+        <button class="btn btn-primary" type="submit" {% if not u.can_confirm %}disabled{% endif %}>Zatwierdź aktualizację</button>
+        <p class="faint">Usuwa poprzednią wersję programu. Wycofanie nie będzie już możliwe; kopie zapasowe zostają.</p></form>
+      <form method="post" action="/admin/diagnostics/upgrade" data-confirm="Wycofać aktualizację do {{ u.previous }}? Zmiany wprowadzone po aktualizacji nie wrócą do starszej wersji."><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="rollback">
+        <button class="btn" type="submit" {% if not u.can_rollback %}disabled{% endif %}>Wycofaj aktualizację</button>
+        <label class="check"><input type="checkbox" name="acknowledge" value="1" required> Rozumiem: zmiany wprowadzone po aktualizacji (nowe importy, zadania, decyzje) nie wrócą do wersji {{ u.previous }}. Bieżące dane zostaną najpierw zapisane w kopii PRE_ROLLBACK.</label></form>
+      <form method="post" action="/admin/diagnostics/upgrade"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="later">
+        <button class="btn btn-quiet" type="submit">Zdecyduj później</button>
+        <p class="faint">Nic nie zmienia; decyzja pozostaje tutaj.</p></form>
+    </div>
+  {% endif %}
+  </div>
+</section>
+{% endif %}
+<nav class="ws-summary" aria-label="Stan">
+  <span class="ws-counter {{ 'ok' if v.schema.data == v.expected.data and v.schema.control == v.expected.control else 'danger' }}"><strong>v{{ v.schema.data }}/v{{ v.schema.control }}</strong><span>schemat danych / kontroli</span></span>
+  <span class="ws-counter {{ 'warn' if v.free_mb is not none and v.free_mb < 1000 else 'quiet' }}"><strong>{{ v.free_mb if v.free_mb is not none else '—' }}</strong><span>MB wolnego miejsca</span></span>
+  <span class="ws-counter {{ 'quiet' if v.last_backup else 'warn' }}"><strong>{{ v.last_backup.created if v.last_backup else 'brak' }}</strong><span>ostatnia kopia</span></span>
+  <span class="ws-counter {{ 'ok' if v.duty_mode == 'ENFORCED' else 'warn' }}"><strong>{{ v.duty_mode }}</strong><span>tryb bezpieczeństwa</span></span>
+  <a class="ws-counter {{ 'warn' if v.pending_requests else 'quiet' }}" href="/admin/access-requests"><strong>{{ v.pending_requests }}</strong><span>wnioski o dostęp</span></a>
+  <a class="ws-counter {{ 'danger' if v.emergency else 'quiet' }}" href="/admin/policies"><strong>{{ v.emergency|length }}</strong><span>aktywne dostępy awaryjne</span></a>
+  <a class="ws-counter {{ 'warn' if v.to_review else 'quiet' }}" href="/admin#admin-attention"><strong>{{ v.to_review|length }}</strong><span>do przeglądu</span></a>
+</nav>
+<p class="ws-note">{% if v.duty_mode == 'ENFORCED' %}ENFORCED: zmiany uprawnień wymagają zatwierdzenia przez drugiego, niezależnego administratora.{% else %}BOOTSTRAP: jest tylko jeden niezależny administrator — może sam nadawać uprawnienia (konieczne przy konfiguracji). Dodaj drugiego administratora z launchera (Więcej → Dodaj drugiego administratora), aby przejść w ENFORCED.{% endif %}</p>
+<section class="card ws-section"><div class="card-head"><h2>{{ icon('alert') }}Wymaga reakcji</h2><span class="faint">{{ v.attention|length }}</span></div>
+  {% if v.attention %}<ul class="list ws-list">{% for a in v.attention %}<li><span class="attention-mark {{ 'danger' if a.status in ('ERROR', 'FAILED', 'ACCESS_DENIED') else 'warn' }}"></span><div class="grow"><div class="title">{{ a.name }}</div><div class="sub">{{ a.status }} · {{ a.detail }}</div></div></li>{% endfor %}</ul>
+  {% else %}<p class="ws-empty">Nic nie wymaga reakcji.</p>{% endif %}</section>
+<div class="ws-grid ws-section">
+<section class="card"><div class="card-head"><h2>{{ icon('database') }}Kontrole instalacji</h2></div>
+  {% if v.checks %}<ul class="list ws-list">{% for c in v.checks %}<li><span class="attention-mark {{ 'ok' if c.status == 'OK' else 'warn' if c.status == 'WARN' else 'danger' }}"></span><div class="grow"><div class="title">{{ c.name }}</div><div class="sub">{{ c.detail }}</div></div></li>{% endfor %}</ul>
+  {% else %}<p class="ws-empty">Kontrole katalogu danych dotyczą trybu LOCAL/TEST.</p>{% endif %}</section>
+<section class="card"><div class="card-head"><h2>{{ icon('grid') }}Integracje i harmonogram</h2><a class="faint" href="/admin/integrations">Szczegóły →</a></div>
+  <ul class="list ws-list">{% for s in v.sections %}<li><span class="attention-mark {{ s.tone }}"></span><div class="grow"><div class="title">{{ s.title }}</div><div class="sub">{{ s.state }}</div></div></li>{% endfor %}</ul></section>
+</div>
+{% endblock %}

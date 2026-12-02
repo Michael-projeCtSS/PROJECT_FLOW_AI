@@ -1,0 +1,30 @@
+{% extends 'base.html' %}{% from '_ui.html' import icon, page_head %}
+{% block title %}Nowy projekt{% endblock %}
+{% block content %}
+{{ page_head('Nowy projekt', (('Administracja', '/admin'), ('Projekty', '/admin/projects'), ('Nowy', '')), 'Kreator w czterech krokach. Nic nie jest zapisywane, dopóki nie zatwierdzisz ostatniego kroku.') }}
+{% if error %}<div class="banner danger" role="alert">{{ icon('alert') }}<div><strong>Popraw dane projektu</strong><p>{{ error }}</p></div></div>{% endif %}
+<form class="grid" method="post" action="/admin/projects">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <fieldset class="card"><legend class="card-head"><h2>1 · Dane projektu</h2></legend><div class="card-body grid grid-2">
+    <div class="field"><label for="p-code">Kod projektu</label><input class="input" id="p-code" name="project_id" value="{{ values.project_id }}" required pattern="[A-Z0-9][A-Z0-9\-]{1,31}" title="Wielkie litery, cyfry, myślniki, np. DEMO-D"></div>
+    <div class="field"><label for="p-name">Nazwa</label><input class="input" id="p-name" name="name" value="{{ values.name }}" required maxlength="120"></div>
+    <div class="field"><label for="p-desc">Opis</label><input class="input" id="p-desc" name="description" value="{{ values.description }}" maxlength="2000"></div>
+    <div class="field"><label for="p-customer">Klient (opcjonalnie)</label><input class="input" id="p-customer" name="customer" value="{{ values.customer }}" maxlength="120"></div>
+  </div></fieldset>
+  <fieldset class="card"><legend class="card-head"><h2>2 · Terminy i status</h2></legend><div class="card-body grid grid-3">
+    <div class="field"><label for="p-start">Planowany start</label><input class="input" id="p-start" type="date" name="planned_start" value="{{ values.planned_start }}"></div>
+    <div class="field"><label for="p-end">Planowany koniec</label><input class="input" id="p-end" type="date" name="planned_end" value="{{ values.planned_end }}"></div>
+    <div class="field"><label for="p-status">Status</label><select class="input" id="p-status" name="status">{% for s in statuses %}<option value="{{ s }}" {% if values.status == s %}selected{% endif %}>{{ s }}</option>{% endfor %}</select></div>
+  </div></fieldset>
+  <fieldset class="card"><legend class="card-head"><h2>3 · Działy i kierownik</h2></legend><div class="card-body grid grid-2">
+    <div class="field"><span class="faint">Uczestniczące działy</span>{% for d in departments %}<label><input type="checkbox" name="departments" value="{{ d.id }}" {% if d.id|string in values.departments %}checked{% endif %}> {{ d.name }} <span class="faint">({{ d.role|label }})</span></label>{% endfor %}</div>
+    <div class="field"><label for="p-manager">Kierownik projektu</label><select class="input" id="p-manager" name="manager_user_id"><option value="">— wybierz później —</option>{% for u in managers %}<option value="{{ u.id }}" {% if values.manager_user_id == u.id|string %}selected{% endif %}>{{ u.display_name }} ({{ u.username }})</option>{% endfor %}</select>
+      <span class="faint">Kierownik dostaje rolę Kierownik projektu w tym projekcie. Pozostałe przypisania: Użytkownicy → Dostęp do projektów.</span></div>
+  </div></fieldset>
+  <fieldset class="card"><legend class="card-head"><h2>4 · Źródło danych</h2></legend><div class="card-body grid">
+    <div class="field"><label for="p-source">Harmonogram (Tasks) — ścieżka względna w katalogu danych</label><input class="input" id="p-source" name="source_path" value="{{ values.source_path or 'projects/' }}" required>
+      <span class="faint">Tylko pliki .xlsx w katalogu projects/. Kolejne źródła (dokumentacja, I/O, materiały) dodasz w module Źródła danych.</span></div>
+    <div class="actions"><a class="btn" href="/admin/projects">Anuluj</a><button class="btn btn-primary" type="submit">Utwórz projekt</button></div>
+  </div></fieldset>
+</form>
+{% endblock %}

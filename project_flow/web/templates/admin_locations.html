@@ -1,0 +1,47 @@
+{% extends 'base.html' %}{% from '_ui.html' import icon, page_head %}
+{% block title %}Lokalizacje źródeł{% endblock %}
+{% block content %}
+{% set tone = {'NOT_CONFIGURED': 'neutral', 'DISABLED': 'neutral', 'READY_TO_TEST': 'info', 'CREDENTIALS_OK': 'ok', 'ERROR': 'danger', 'NO_PERMISSION': 'danger'} %}
+{{ page_head('Lokalizacje źródeł', (('Administracja', '/admin'), ('Lokalizacje źródeł', '')), 'Skąd aplikacja może czytać skoroszyty: tylko z zatwierdzonych folderów i z SharePoint przez Microsoft Graph. Wyłącznie odczyt — pliki nigdy nie są zmieniane.') }}
+{% if message %}<div class="banner info" role="status">{{ icon('check') }}<div><strong>{{ message }}</strong></div></div>{% endif %}
+{% if error %}<div class="banner danger" role="alert">{{ icon('alert') }}<div><strong>{{ error }}</strong></div></div>{% endif %}
+<div class="grid grid-2">
+  <section class="card">
+    <div class="card-head"><h2>{{ icon('folder') }}Zatwierdzone foldery</h2></div>
+    <div class="card-body">
+      <p class="faint">Źródło „folder sieciowy” może wskazać plik tylko wewnątrz aktywnego zatwierdzonego folderu (ścieżka rzeczywista, bez dowiązań). Aplikacja nie przegląda dysków ani folderów.</p>
+      {% if roots %}<div class="table-wrap"><table class="table"><thead><tr><th>Nazwa</th><th>Ścieżka</th><th>Stan</th><th></th></tr></thead>
+      <tbody>{% for r in roots %}<tr><td>{{ r.name }}</td><td><code>{{ r.path }}</code></td><td><span class="badge {{ 'ok' if r.active else 'neutral' }}">{{ 'aktywny' if r.active else 'wyłączony' }}</span></td>
+        <td><form method="post" action="/admin/source-locations/roots/{{ r.id }}/toggle"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="active" value="{{ '0' if r.active else '1' }}"><button class="btn" type="submit">{{ 'Wyłącz' if r.active else 'Włącz' }}</button></form></td></tr>{% endfor %}</tbody></table></div>
+      {% else %}<p class="faint">Brak zatwierdzonych folderów.</p>{% endif %}
+    </div>
+    <form class="card-body grid" method="post" action="/admin/source-locations/roots">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <div class="field"><label for="r-name">Nazwa</label><input class="input" id="r-name" name="name" required maxlength="60" placeholder="np. Projekty — udział działu"></div>
+      <div class="field"><label for="r-path">Pełna ścieżka folderu (UNC lub lokalna)</label><input class="input" id="r-path" name="path" required maxlength="240" placeholder="\\serwer\projekty\2026"></div>
+      <div class="actions"><button class="btn btn-primary" type="submit">Zatwierdź folder</button><span class="faint">Niedozwolone: katalog główny dysku, foldery systemowe, folder danych aplikacji.</span></div>
+    </form>
+  </section>
+  <section class="card">
+    <div class="card-head"><h2>{{ icon('database') }}Microsoft Graph (SharePoint)</h2><span class="badge {{ tone[graph_state.code] }}" id="graph-state">{{ graph_state.state }}</span></div>
+    <div class="card-body">
+      <p class="faint">{{ graph_state.detail }}{% if graph_state.checked_at %} · ostatni test {{ graph_state.checked_at }}{% endif %}</p>
+      <p>Sekret klienta: {% if graph_state.secret.present %}<span class="badge ok">obecny ({{ 'zmienna środowiskowa' if graph_state.secret.source == 'ENV' else 'Menedżer poświadczeń Windows' }})</span>{% else %}<span class="badge warn">brak</span>{% endif %}</p>
+      <details><summary>Wymagania dla administratora IT</summary>
+        <p>Rejestracja aplikacji w Entra ID z uprawnieniem aplikacji <strong>Sites.Selected</strong> (zgoda administratora) i nadaniem odczytu tylko do wybranych witryn — bez <code>Sites.Read.All</code> i bez uprawnień zapisu.</p>
+        <p>Sekret klienta poza aplikacją: <code>cmdkey /generic:{{ graph_state.secret.target }} /user:graph /pass</code> albo zmienna procesu <code>{{ graph_state.secret.env }}</code>. Token dostępu jest tylko w pamięci i nie jest zapisywany.</p>
+      </details>
+    </div>
+    <form class="card-body grid" method="post" action="/admin/source-locations/graph">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <div class="field"><label for="g-tenant">Identyfikator dzierżawy (tenant ID)</label><input class="input" id="g-tenant" name="tenant_id" value="{{ graph.tenant_id }}" maxlength="36" placeholder="00000000-0000-0000-0000-000000000000"></div>
+      <div class="field"><label for="g-client">Identyfikator aplikacji (client ID)</label><input class="input" id="g-client" name="client_id" value="{{ graph.client_id }}" maxlength="36"></div>
+      <div class="field"><label for="g-enabled">Integracja</label><select class="input" id="g-enabled" name="enabled"><option value="0" {% if not graph.enabled %}selected{% endif %}>wyłączona (domyślnie)</option><option value="1" {% if graph.enabled %}selected{% endif %}>włączona</option></select></div>
+      <div class="actions"><button class="btn btn-primary" type="submit">Zapisz</button></div>
+    </form>
+    <form class="card-body actions" method="post" action="/admin/source-locations/graph/test"><input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="btn" type="submit" {% if graph_state.code in ('NOT_CONFIGURED', 'DISABLED') %}disabled title="Najpierw skonfiguruj i włącz integrację"{% endif %}>{{ icon('refresh') }} Testuj połączenie</button>
+      <span class="faint">Sprawdza tylko poświadczenia (token aplikacji) — to nie jest dowód dostępu do witryn i plików; dostęp weryfikuje się osobno na stronie każdego źródła SharePoint.</span></form>
+  </section>
+</div>
+{% endblock %}

@@ -1,0 +1,26 @@
+{% extends 'base.html' %}{% from '_ui.html' import icon, badge, dept, empty, source_banner %}
+{% block title %}Materiały{% endblock %}
+{% block content %}
+{% set p = '/p/' ~ access.project_id %}
+<header class="ws-head"><div><h1>Materiały <span class="ws-sub">· {{ access.project_id }}</span></h1>
+  <p class="faint">Stan zamówień i dostaw ze źródeł projektu. Wpływ na zadania to wniosek systemu (ETA względem terminu zadania), liczony tylko dla zadań w Twoim zakresie.</p></div>
+  <div class="actions"><a class="btn" href="{{ p }}/assistant?q=Jakie%20materia%C5%82y%20mog%C4%85%20op%C3%B3%C5%BAni%C4%87%20monta%C5%BC%3F">{{ icon('message', 'i-sm') }}Co może opóźnić montaż?</a></div></header>
+{{ source_banner(source) }}
+<section class="card">
+  <form class="ws-filters" method="get" role="search" aria-label="Filtry materiałów">
+    <input class="input grow" type="search" name="q" value="{{ filters.q }}" placeholder="Indeks, opis, zadanie…" aria-label="Szukaj materiału">
+    <select class="input" name="status" aria-label="Status"><option value="">Każdy status</option>{% for s in statuses %}<option value="{{ s }}" {% if filters.status == s %}selected{% endif %}>{{ s|label }}</option>{% endfor %}</select>
+    <label class="faint"><input type="checkbox" name="risk" value="1" {% if filters.risk %}checked{% endif %}> tylko z wpływem</label>
+    <button class="btn" type="submit">Filtruj</button><span class="faint">{{ rows|length }} z {{ total }}</span>
+  </form>
+  {% if rows %}<div class="table-wrap"><table class="table">
+    <thead><tr><th>Materiał</th><th class="hide-sm">Dział</th><th>Status</th><th>ETA</th><th class="hide-sm">Ilość</th><th>Zadanie</th><th>Wpływ (wniosek systemu)</th></tr></thead>
+    <tbody>{% for m in rows %}<tr id="mat-{{ m.material_id }}">
+      <td><div class="cell-title"><strong>{{ m.description }}</strong><span>{{ m.material_id }}</span></div><span class="ws-fact">źródło: {{ m.origin }}</span></td>
+      <td class="hide-sm">{{ dept(m.department, True) }}</td><td>{{ badge(m.status) }}</td><td>{{ m.eta or 'brak danych' }}</td><td class="hide-sm">{{ m.quantity or '—' }}</td>
+      <td>{% if m.task_id %}<a href="{{ p }}/project#task-{{ m.task_id }}">{{ m.task_id }}</a> <span class="faint">{{ m.task_title }}{% if m.task_due %} · termin {{ m.task_due }}{% endif %}</span>{% else %}<span class="faint">—</span>{% endif %}</td>
+      <td>{% if m.reasons %}<div class="ws-impact">{% for r in m.reasons %}<span class="badge {{ 'danger' if r in ('SHORTAGE', 'ETA_PASSED') else 'warn' }} plain">{{ reasons[r] }}</span>{% endfor %}</div>{% else %}<span class="faint">bez wpływu</span>{% endif %}</td></tr>{% endfor %}
+    </tbody></table></div>
+  {% else %}{{ empty('Brak materiałów dla wybranych filtrów' if total else 'Brak materiałów w źródłach projektu', 'Materiały pochodzą z arkusza materiałów harmonogramu lub źródła typu „Materials”.', 'package') }}{% endif %}
+</section>
+{% endblock %}
