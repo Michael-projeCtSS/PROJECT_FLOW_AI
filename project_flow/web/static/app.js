@@ -136,13 +136,30 @@
       var dlg = $('#confirm');
       if (!dlg || !dlg.showModal || form.dataset.confirmed) return;
       e.preventDefault();
+      e.stopImmediatePropagation();
+      var button = e.submitter;
       $('[data-confirm-text]', dlg).textContent = form.dataset.confirm;
+      dlg.returnValue = '';  // Esc keeps the previous value: an earlier "ok" must never confirm the next question
       dlg.showModal();
       dlg.addEventListener('close', function () {
-        if (dlg.returnValue === 'ok') { form.dataset.confirmed = '1'; form.submit(); }
+        if (dlg.returnValue !== 'ok') return;
+        form.dataset.confirmed = '1';
+        if (form.requestSubmit) form.requestSubmit(button || undefined); else form.submit();  // keeps the value of the pressed button
       }, { once: true });
     });
   });
+
+  /* a form is sent once: a double click or an impatient second click does nothing (the server checks on its own) */
+  function release(form) { form.removeAttribute('data-sent'); form.removeAttribute('data-confirmed'); }
+  $$('form[method="post"]').forEach(function (form) {
+    form.addEventListener('submit', function (e) {
+      if (e.defaultPrevented) return;
+      if (form.dataset.sent) { e.preventDefault(); return; }
+      form.dataset.sent = '1';
+      setTimeout(function () { release(form); }, 8000);  // e.g. a download: the page stays
+    });
+  });
+  window.addEventListener('pageshow', function () { $$('form[data-sent]').forEach(release); });
 
   /* copy text locators (never opened automatically) */
   $$('[data-copy]').forEach(function (b) {

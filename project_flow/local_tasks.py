@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import sqlite3
 from contextlib import contextmanager
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from . import acl, connect, control, store
 
@@ -24,6 +24,7 @@ EDITABLE = ('title', 'description', 'assignee', 'due_date', 'priority', 'status'
 # at least two characters (control.PROJECT_CODE), so it cannot collide with a project. Visible and editable only by its
 # author and the person responsible; assignable to oneself or to a person who shares a project with the author.
 PERSONAL = ''
+RESEND_WINDOW = timedelta(seconds=30)  # the same form sent again within this time is the same task
 
 
 class TaskError(ValueError):
@@ -167,6 +168,13 @@ def create(conn_data, conn_ctl, user: dict, project_id: str, form: dict, now: da
     related = _related(conn_data, entry, scope, _one(form, 'related'), now)
     at = store.utc_stamp(now)
     with _tx(conn_data):
+        # Sprint 12 (L): the same form sent twice (double click, refresh, back and send) is one task
+        again = conn_data.execute("SELECT task_key FROM local_tasks WHERE project_id = ? AND title = ? AND description = ? AND assignee = ? AND due_date IS ? "
+                                  "AND priority = ? AND related = ? AND created_by = ? AND status = 'OPEN' AND created_at >= ? ORDER BY id DESC LIMIT 1",
+                                  (project_id, title, description, assignee, due, priority, related, me,
+                                   store.utc_stamp(now - RESEND_WINDOW))).fetchone()
+        if again:
+            return again[0]
         cur = conn_data.execute("INSERT INTO local_tasks (project_id, task_key, title, description, department, assignee, due_date, priority, "
                                 "status, related, created_by, created_at, updated_at) VALUES (?, 'LT-0', ?, ?, ?, ?, ?, ?, 'OPEN', ?, ?, ?, ?)",
                                 (project_id, title, description, dept, assignee, due, priority, related, me, at, at))

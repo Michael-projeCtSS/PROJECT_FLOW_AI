@@ -28,7 +28,8 @@ import urllib.request
 from pathlib import Path
 from urllib.parse import urlparse
 
-VIEWPORTS = {'desktop': (1920, 1080, False), 'laptop': (1366, 768, False), 'tablet': (768, 1024, True), 'phone': (390, 844, True)}
+VIEWPORTS = {'desktop': (1920, 1080, False), 'laptop': (1366, 768, False), 'hd': (1280, 720, False), 'tablet': (768, 1024, True), 'phone': (390, 844, True),
+             'laptop125': (1093, 614, False), 'laptop150': (911, 512, False)}  # 1366 x 768 scaled to 125% and 150%
 CANDIDATES = (r'C:\Program Files\Google\Chrome\Application\chrome.exe', r'C:\Program Files (x86)\Google\Chrome\Application\chrome.exe',
               r'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe', r'C:\Program Files\Microsoft\Edge\Application\msedge.exe',
               '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser',

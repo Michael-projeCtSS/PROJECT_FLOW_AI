@@ -108,7 +108,7 @@ def test_manager_paths(app):
     u.see('Wpływ opóźnienia')
     done('kierownik: przejście do zależności', u, 2)
     u.click(rf'^/p/{PID}/schedule$')
-    u.see('Ścieżka krytyczna: 3 zad.')
+    u.see('Ścieżka krytyczna: 3 zadania')
     done('kierownik: sprawdzić Gantta', u, 3)
     u = User(app, 'f-kierownik')
     u.click(r'^/stats$')
