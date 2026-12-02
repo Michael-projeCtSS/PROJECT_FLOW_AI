@@ -44,7 +44,7 @@
 {% if history %}<section class="card">
   <div class="card-head"><h2>{{ icon('clock') }}Wersje</h2></div>
   <div class="table-wrap"><table class="table"><thead><tr><th>Wersja</th><th>Status</th><th>Zapisano</th><th>Autor</th><th></th></tr></thead>
-    <tbody>{% for v in history %}<tr><td>v{{ v.version }}</td><td>{% if v.status == 'APPROVED' %}<span class="badge ok">zatwierdzona do aktywacji</span>{% elif v.status == 'RETIRED' %}<span class="badge neutral">wycofana</span>{% else %}<span class="badge info">szkic</span>{% endif %}</td><td>{{ v.created_at }}</td><td>{{ v.created_by }}</td>
+    <tbody>{% for v in history %}<tr><td>v{{ v.version }}</td><td>{% if v.status == 'APPROVED' %}<span class="badge ok">zatwierdzona do aktywacji</span>{% elif v.status == 'RETIRED' %}<span class="badge neutral">wycofana</span>{% else %}<span class="badge info">szkic</span>{% endif %}</td><td class="nowrap">{{ v.created_at }}</td><td>{{ v.created_by }}</td>
       <td class="u-right actions">{% for st, label in (('APPROVED', 'Zatwierdź do aktywacji'), ('RETIRED', 'Wycofaj'), ('DRAFT', 'Przywróć jako szkic')) if st != v.status %}<form method="post" action="/admin/automation/{{ rule_key }}"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="version" value="{{ v.version }}"><input type="hidden" name="status" value="{{ st }}"><button class="btn" type="submit">{{ label }}</button></form>{% endfor %}</td></tr>{% endfor %}</tbody></table></div>
 </section>{% endif %}
 {% endblock %}

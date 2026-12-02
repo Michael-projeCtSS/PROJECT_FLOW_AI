@@ -12,11 +12,8 @@
 {%- endmacro %}
 
 {% macro kpi(label, value, tone_name, href='', note='', icon_name='info') -%}
-{% if href %}<a class="card kpi" href="{{ href }}">{% else %}<div class="card kpi">{% endif %}
-  <span class="refresh-kpi-top"><span class="refresh-kpi-icon {{ tone_name }}">{{ icon(icon_name) }}</span><span class="tone-dot {{ tone_name }}"></span></span>
-  <span class="kpi-label">{{ label }}</span>
-  <span class="kpi-value">{{ value }}</span>
-  {% if note %}<span class="kpi-note">{{ note }} {{ icon('arrow', 'i-sm') }}</span>{% endif %}
+{% if href %}<a class="kpi-tile {{ tone_name }}" href="{{ href }}">{% else %}<div class="kpi-tile {{ tone_name }}">{% endif %}
+  <span class="kpi-label">{{ label }}</span><strong>{{ value }}</strong>{% if note %}<span class="kpi-note">{{ note }}</span>{% endif %}
 {% if href %}</a>{% else %}</div>{% endif %}
 {%- endmacro %}
 
@@ -30,7 +27,7 @@
   {{ icon('alert') }}
   <div>
     {% if source.status == 'UNAVAILABLE' %}<strong>Źródło danych niedostępne</strong>
-    <p>Ostatni odczyt arkusza nie powiódł się{% if source.error_code %} ({{ source.error_code }}){% endif %}. Starsze dane nie są pokazywane jako aktualne. Ostatnia poprawna walidacja: {{ source.last_valid_as_of or 'brak' }}.</p>
+    <p>Ostatni odczyt arkusza nie powiódł się{% if source.error_code %}: {{ source.error_code|errtext }} <span class="faint">({{ source.error_code }})</span>{% endif %}. Starsze dane nie są pokazywane jako aktualne. Ostatnia poprawna walidacja: {{ source.last_valid_as_of or 'brak' }}.</p>
     {% elif source.status == 'STALE' %}<strong>Dane źródłowe nieaktualne</strong>
     <p>Arkusz nie został zwalidowany na dzisiejszą datę (ostatnio: {{ source.last_valid_as_of }}). Wczytaj go ponownie, aby zobaczyć bieżący stan.</p>
     {% else %}<strong>Źródło nie zostało jeszcze wczytane</strong><p>Brak danych projektu do wyświetlenia.</p>{% endif %}
@@ -38,7 +35,7 @@
 </div>
 {% endif %}
 {% if source and source.status == 'AVAILABLE' and source.business_state %}{% set undated = (source.extra or [])|selectattr('usable')|selectattr('business_state', 'equalto', 'NO_BUSINESS_DATE')|list %}
-<div class="faint ws-freshness" id="source-freshness">Ostatni poprawny odczyt pliku: {{ source.last_checked_utc|local or 'brak' }} (aktualność techniczna) · dane zaktualizowane przez właściciela: {% if source.business_updated_at %}{{ source.business_updated_at }} (wiek: {{ source.business_age_days }} d.){% else %}brak daty w arkuszu{% endif %} (aktualność biznesowa){% if source.business_state == 'OLD' %} <span class="badge warn plain">starsze niż {{ source.business_max_age_days }} dni — potwierdź u właściciela danych</span>{% endif %}{% if undated %} · bez daty aktualizacji biznesowej (stan potwierdzaj u właściciela): <details class="ws-inline"><summary>{{ undated|length }} {{ 'źródło' if undated|length == 1 else 'źródła' if undated|length < 5 else 'źródeł' }}</summary>{% for u in undated %}<span title="{{ u.source_id }}">{{ u.name or u.source_id }}</span>{% if not loop.last %}, {% endif %}{% endfor %}</details>{% endif %}</div>
+<details class="faint ws-freshness" id="source-freshness"><summary>Stan danych: {{ source.last_checked_utc|local or 'brak odczytu' }}{% if source.business_updated_at %} · aktualizacja właściciela {{ source.business_updated_at }}{% endif %}{% if source.business_state == 'OLD' %} <span class="badge warn plain">dane starsze niż {{ source.business_max_age_days }} dni — potwierdź u właściciela</span>{% endif %}{% if undated %} · {{ undated|length }} {{ plural(undated|length, 'źródło', 'źródła', 'źródeł') }} bez daty aktualizacji{% endif %}</summary><p>Ostatni poprawny odczyt pliku: {{ source.last_checked_utc|local or 'brak' }} (aktualność techniczna) · dane zaktualizowane przez właściciela: {% if source.business_updated_at %}{{ source.business_updated_at }} (wiek: {{ source.business_age_days }} d.){% else %}brak daty w arkuszu{% endif %} (aktualność biznesowa){% if source.business_state == 'OLD' %} <span class="badge warn plain">starsze niż {{ source.business_max_age_days }} dni — potwierdź u właściciela danych</span>{% endif %}{% if undated %} · bez daty aktualizacji biznesowej (stan potwierdzaj u właściciela): <details class="ws-inline"><summary>{{ undated|length }} {{ plural(undated|length, 'źródło', 'źródła', 'źródeł') }}</summary>{% for u in undated %}<span title="{{ u.source_id }}">{{ u.name or u.source_id }}</span>{% if not loop.last %}, {% endif %}{% endfor %}</details>{% endif %}</p></details>
 {% endif %}
 {%- endmacro %}
 
@@ -74,7 +71,7 @@
           <td>{{ dept(r.department, True) }}</td>
           <td data-value="{{ r.status }}">{{ badge(r.status) }}</td>
           <td data-value="{{ r.readiness }}">{{ badge(r.readiness, 'readiness') }}</td>
-          <td data-value="{{ r.due_date or '9999' }}">{% if r.due_date %}<span class="badge plain {{ tone(r.date_class) if r.status != 'DONE' else 'neutral' }}">{{ r.due_date }}</span>{% else %}<span class="faint">brak terminu</span>{% endif %}</td>
+          <td class="nowrap" data-value="{{ r.due_date or '9999' }}">{% if r.due_date %}<span class="badge plain {{ tone(r.date_class) if r.status != 'DONE' else 'neutral' }}">{{ r.due_date }}</span>{% else %}<span class="faint">brak terminu</span>{% endif %}</td>
           <td class="hide-sm faint">{{ r.waiting_on or '—' }}</td>
         </tr>
       {% endfor %}
@@ -130,7 +127,7 @@
 {%- endmacro %}
 
 {% macro ask(pid, questions, csrf, label='Zapytaj asystenta') -%}
-<div class="ws-ask chips" aria-label="{{ label }}"><span class="faint">{{ icon('message', 'i-sm') }} {{ label }}:</span>{% for q in questions %}<form method="post" action="/p/{{ pid }}/assistant"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="question" value="{{ q }}"><button class="chip" type="submit">{{ q }}</button></form>{% endfor %}</div>
+<div class="ws-ask chips" aria-label="{{ label }}"><span class="faint">{{ label }}:</span>{% for q in questions %}<form method="post" action="/p/{{ pid }}/assistant"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="question" value="{{ q }}"><button class="chip" type="submit">{{ q }}</button></form>{% endfor %}</div>
 {%- endmacro %}
 
 {# Sprint 11: discreet contextual help — a short answer on demand (no JavaScript), link to the full topic #}

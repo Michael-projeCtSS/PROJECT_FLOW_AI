@@ -12,7 +12,7 @@
 </form>
 <section class="card">
   {% if entries %}<div class="table-wrap"><table class="table"><thead><tr><th>Czas (UTC)</th><th>Kto</th><th>Operacja</th><th>Projekt</th><th>Obiekt</th><th>Było</th><th>Jest</th><th>Wynik</th></tr></thead>
-    <tbody>{% for a in entries %}<tr id="audit-{{ a.id }}"><td>{{ a.at }}</td><td>{{ a.actor }}</td><td>{{ a.action }}</td><td>{{ a.project_id or '—' }}</td><td>{{ a.target or '—' }}</td><td class="faint"><code>{{ a.old or '—' }}</code></td><td class="faint"><code>{{ a.new or '—' }}</code></td><td><span class="badge {{ 'ok' if a.result == 'OK' else 'danger' }}">{{ a.result }}</span></td></tr>{% endfor %}</tbody></table></div>
+    <tbody>{% for a in entries %}<tr id="audit-{{ a.id }}"><td class="nowrap">{{ a.at }}</td><td>{{ a.actor }}</td><td>{{ a.action }}</td><td>{{ a.project_id or '—' }}</td><td>{{ a.target or '—' }}</td><td class="faint"><code>{{ a.old or '—' }}</code></td><td class="faint"><code>{{ a.new or '—' }}</code></td><td><span class="badge {{ 'ok' if a.result == 'OK' else 'danger' }}">{{ a.result }}</span></td></tr>{% endfor %}</tbody></table></div>
   {% else %}{{ empty('Brak operacji dla wybranych filtrów', '', 'clock') }}{% endif %}
 </section>
 <nav class="pager" aria-label="Strony historii">{% if prev %}<a class="btn" rel="prev" href="{{ prev }}">← Nowsze</a>{% endif %}<span class="faint">Strona {{ number }}</span>{% if next %}<a class="btn" rel="next" href="{{ next }}">Starsze →</a>{% endif %}</nav>

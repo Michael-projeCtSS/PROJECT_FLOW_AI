@@ -16,7 +16,7 @@
       <thead><tr><th data-sort>Czas</th><th data-sort>Wynik</th><th>Data biznesowa</th><th>Snapshot</th></tr></thead>
       <tbody>{% for c in checks %}
         <tr><td data-value="{{ c.checked_at }}">{{ c.at_local }}</td>
-          <td>{{ badge(c.outcome) }}{% if c.recovered %} <span class="badge ok plain">odzyskano</span>{% endif %}{% if c.error_code %}<div class="faint">{{ c.error_code }}</div>{% endif %}</td>
+          <td>{{ badge(c.outcome) }}{% if c.recovered %} <span class="badge ok plain">odzyskano</span>{% endif %}{% if c.error_code %}<div class="faint" title="{{ c.error_code }}">{{ c.error_code|errtext }}</div>{% endif %}</td>
           <td>{{ c.as_of }}</td>
           <td class="faint">{% if c.snapshot_id %}#{{ c.snapshot_id }}{% if c.activation_id %} · aktywacja #{{ c.activation_id }}{% endif %}{% else %}—{% endif %}</td></tr>{% endfor %}
       </tbody></table>

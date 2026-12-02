@@ -1,35 +1,28 @@
 {% extends 'base.html' %}{% from '_ui.html' import icon, empty, source_banner, page_head, badge, dept, ask %}
 {% block title %}Dokumentacja{% endblock %}
 {% block content %}
-{{ page_head('Dokumentacja', ((access.project_id, '/p/' ~ access.project_id ~ '/dashboard'), ('Dokumentacja', '')),
-             'Rewizje, lokalizatory i status potwierdzenia odbioru przez działy. Lokalizatory są tekstem — aplikacja niczego nie otwiera automatycznie.') }}
+{{ page_head('Dokumentacja', (), 'Rewizje, status zatwierdzenia i potwierdzenie odbioru przez działy. Nowa rewizja wymaga ponownego potwierdzenia.') }}
 {{ source_banner(source) }}
 {{ ask(access.project_id, ('Na jakie dokumenty czekam?', 'Co zmieniło się w dokumentacji od wczoraj?', 'Kto czeka na mój dział?'), csrf) }}
 {% if docs is none %}
 <div class="card">{{ empty('Brak aktualnych danych', 'Lista dokumentów pojawi się po wczytaniu arkusza.', 'database') }}</div>
 {% elif not docs %}
-<div class="card">{{ empty('Arkusz projektu nie zawiera dokumentów', 'Arkusz Documents jest opcjonalny w kontrakcie v2.', 'file') }}</div>
+<div class="card">{{ empty('Arkusz projektu nie zawiera dokumentów', 'Rejestr dokumentów (arkusz „Documents”) jest opcjonalny.', 'file') }}</div>
 {% else %}
 <div data-pf-docs>
-<div class="card toolbar pf-doc-filter"><input class="input grow" type="search" data-pf-doc-text placeholder="Szukaj dokumentu, rewizji lub działu…" aria-label="Szukaj dokumentów"><select class="input" data-pf-doc-status aria-label="Status dokumentu"><option value="">Wszystkie statusy</option>{% for status in docs|map(attribute='status')|unique|sort %}<option value="{{ status }}">{{ status|label }}</option>{% endfor %}</select><span class="faint pf-doc-count" aria-live="polite"><span data-pf-doc-count>{{ docs|length }}</span> dokumentów</span></div>
-<div class="card" data-pf-doc-empty hidden>{{ empty('Brak dokumentów dla wybranych filtrów','Zmień wyszukiwanie lub status.','search') }}</div>
-<div class="grid">{% for d in docs %}
-  <section class="card" id="doc-{{ d.doc_id }}" data-pf-doc="{{ d.status }}">
-    <div class="card-head">
-      <h2>{{ icon('file') }}{{ d.title }} <span class="faint">{{ d.doc_id }}</span></h2>
-      <div class="actions">{{ badge(d.status) }}<span class="badge info plain">rev. {{ d.revision }}</span></div>
-    </div>
-    <div class="card-body grid grid-3">
-      <div><div class="faint">Dział odpowiedzialny</div>{{ dept(d.department, True) }}</div>
-      <div><div class="faint">Zatwierdzono</div>{{ d.approved_at or 'nie zatwierdzono' }}</div>
-      <div><div class="faint">Lokalizator</div>{% if d.locator %}<code>{{ d.locator }}</code> <button class="icon-btn" type="button" data-copy="{{ d.locator }}" data-tip="Kopiuj lokalizator" aria-label="Kopiuj lokalizator">{{ icon('copy', 'i-sm') }}</button>{% else %}<span class="faint">brak</span>{% endif %}</div>
-    </div>
-    {% if d.handoffs %}
-    <div class="table-wrap"><table class="table"><thead><tr><th>Przekazanie</th><th>Do działu</th><th>Wymagana rewizja</th><th>Status odbioru</th><th>Termin</th><th>Decyzja</th></tr></thead>
-      <tbody>{% for h in d.handoffs %}<tr><td>{{ h.handoff_id }}</td><td>{{ dept(h.to_department, True) }}</td><td>{{ h.revision or '—' }}</td><td>{{ badge(h.status, 'handoff') }}</td><td>{{ h.due_date or '—' }}</td><td class="faint">{{ h.decided_at or '—' }}{% if h.reject_reason %} · {{ h.reject_reason }}{% endif %}</td></tr>{% endfor %}</tbody></table></div>
-    {% else %}<div class="card-foot faint">Brak zdefiniowanych przekazań tego dokumentu.</div>{% endif %}
-  </section>{% endfor %}
-</div></div>
-<p class="u-mt12 faint">Aktualność: dane ze źródła zwalidowanego {{ source.last_valid_as_of }}. Nowa rewizja wymaga ponownego potwierdzenia odbioru.</p>
+<section class="card">
+<div class="toolbar pf-doc-filter"><input class="input grow" type="search" data-pf-doc-text placeholder="Dokument, rewizja, dział, odbiorca…" aria-label="Szukaj dokumentów"><select class="input" data-pf-doc-status aria-label="Status dokumentu"><option value="">Wszystkie statusy</option>{% for status in docs|map(attribute='status')|unique|sort %}<option value="{{ status }}">{{ status|label }}</option>{% endfor %}</select><span class="faint pf-doc-count" aria-live="polite"><span data-pf-doc-count>{{ docs|length }}</span> z {{ docs|length }}</span></div>
+<div data-pf-doc-empty hidden>{{ empty('Brak dokumentów dla wybranych filtrów','Zmień wyszukiwanie lub status.','search') }}</div>
+<div class="table-wrap"><table class="table doc-table"><thead><tr><th>Dokument</th><th>Rewizja</th><th>Status</th><th class="hide-sm">Dział odpowiedzialny</th><th>Odbiór przez działy</th><th class="hide-sm">Lokalizacja</th></tr></thead>
+  <tbody>{% for d in docs %}<tr id="doc-{{ d.doc_id }}" data-pf-doc="{{ d.status }}">
+    <td><div class="cell-title"><strong>{{ d.title }}</strong><span>{{ d.doc_id }}</span></div></td>
+    <td>{{ d.revision or '—' }}</td>
+    <td>{{ badge(d.status) }}{% if d.approved_at %}<div class="faint">{{ d.approved_at }}</div>{% endif %}</td>
+    <td class="hide-sm">{{ d.department }}</td>
+    <td>{% if d.handoffs %}<ul class="handoff-list">{% for h in d.handoffs %}<li>{{ badge(h.status, 'handoff') }} <span>{{ h.to_department }}</span> <span class="faint">{{ h.handoff_id }}{% if h.revision %} · rew. {{ h.revision }}{% endif %}{% if h.due_date and h.status != 'ACCEPTED' %} · termin {{ h.due_date }}{% endif %}{% if h.decided_at %} · decyzja {{ h.decided_at }}{% endif %}{% if h.reject_reason %} · {{ h.reject_reason }}{% endif %}</span></li>{% endfor %}</ul>{% else %}<span class="faint">brak przekazań</span>{% endif %}</td>
+    <td class="hide-sm">{% if d.locator %}<code>{{ d.locator }}</code> <button class="icon-btn" type="button" data-copy="{{ d.locator }}" data-tip="Kopiuj lokalizację" aria-label="Kopiuj lokalizację dokumentu {{ d.doc_id }}">{{ icon('copy', 'i-sm') }}</button>{% else %}<span class="faint">brak</span>{% endif %}</td>
+  </tr>{% endfor %}</tbody></table></div>
+</section></div>
+<p class="u-mt12 faint">Lokalizacja dokumentu to tekst ze źródła — aplikacja niczego nie otwiera automatycznie.</p>
 {% endif %}
 {% endblock %}

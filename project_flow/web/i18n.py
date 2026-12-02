@@ -15,7 +15,7 @@ LABELS: dict[str, dict[str, str]] = {'pl': {
     'PROPOSED': 'Do decyzji', 'IMPLEMENTED': 'Wdrożona', 'PLANNED': 'Zaplanowane (bez wysyłki)',
     'OVERDUE': 'Po terminie', 'TODAY': 'Dzisiaj', 'FUTURE': 'Zaplanowane', 'UNKNOWN': 'Brak danych',
     'AVAILABLE': 'Dane aktualne', 'UNAVAILABLE': 'Źródło niedostępne', 'STALE': 'Dane nieaktualne',
-    'NOT_INGESTED': 'Nie wczytano', 'NEW': 'Nowy snapshot', 'UNCHANGED': 'Bez zmian', 'REACTIVATED': 'Przywrócona wersja',
+    'NOT_INGESTED': 'Nie wczytano', 'NEW': 'Nowa wersja danych', 'UNCHANGED': 'Bez zmian', 'REACTIVATED': 'Przywrócona wersja',
     'FAILED': 'Błąd odczytu', 'LOW': 'Niski', 'NORMAL': 'Normalny', 'HIGH': 'Wysoki',
     # events
     'BASELINE_CREATED': 'Utworzono stan bazowy', 'SOURCE_UNAVAILABLE': 'Źródło danych niedostępne',
@@ -97,6 +97,50 @@ def plural(n: int, one: str, few: str, many: str) -> str:
     if n == 1:
         return one
     return few if n % 10 in (2, 3, 4) and n % 100 not in (12, 13, 14) else many
+
+
+SOURCE_ERRORS = {
+    'SCHEMA_MISMATCH': ('nagłówki arkusza nie zgadzają się z oczekiwanymi', 'sprawdź nazwy i kolejność kolumn w arkuszu zadań'),
+    'MISSING_SHEET': ('brak wymaganego arkusza', 'sprawdź nazwę arkusza w skoroszycie'),
+    'INVALID_ROW': ('wiersz z brakującymi wymaganymi danymi', 'uzupełnij puste pola w arkuszu'),
+    'DUPLICATE_TASK': ('powtórzony identyfikator', 'każdy identyfikator może wystąpić tylko raz'),
+    'INVALID_STATUS': ('nierozpoznany status', 'użyj statusu z listy albo uzupełnij słownik statusów'),
+    'INVALID_DATE': ('nieprawidłowa data', 'wpisz datę jako datę Excela albo RRRR-MM-DD'),
+    'MISSING_DATE': ('brak wymaganej daty', 'uzupełnij datę w arkuszu'),
+    'STALE_OR_FUTURE_DATA': ('data aktualizacji z przyszłości albo zbyt stara', 'sprawdź kolumnę z datą aktualizacji'),
+    'CROSS_PROJECT_ROW': ('wiersz należy do innego projektu', 'sprawdź kod projektu w arkuszu'),
+    'EMPTY_SNAPSHOT': ('arkusz nie zawiera żadnych danych', 'sprawdź, czy wczytano właściwy plik'),
+    'UNSUPPORTED_CELL': ('komórka z formułą, błędem lub nieobsługiwaną wartością', 'zapisz wartość zamiast formuły'),
+    'ACTIVE_CONTENT': ('plik zawiera makra lub aktywną zawartość', 'zapisz skoroszyt jako .xlsx bez makr'),
+    'EXTERNAL_DATA': ('plik zawiera połączenia z danymi zewnętrznymi', 'usuń połączenia i łącza zewnętrzne'),
+    'INVALID_PACKAGE': ('plik nie jest poprawnym skoroszytem .xlsx', 'zapisz plik ponownie w Excelu jako .xlsx'),
+    'SOURCE_TOO_LARGE': ('plik przekracza dopuszczalny rozmiar', 'podziel dane albo usuń zbędne arkusze'),
+    'INVALID_SOURCE_PATH': ('nieprawidłowa ścieżka pliku', 'popraw lokalizację źródła'),
+    'IMPORT_INVALID_ROWS': ('w pliku są nieprawidłowe wiersze', 'otwórz podgląd importu — lista błędów wskazuje wiersz i kolumnę'),
+    'IMPORT_REJECTED': ('plik odrzucony (struktura albo zawartość)', 'otwórz podgląd importu, aby zobaczyć przyczynę'),
+    'PUBLIC_DATA_CONFLICT': ('niespójne dane publiczne', 'sprawdź pola publiczne zadania'),
+    'INVALID_PUBLIC_SUMMARY': ('nieprawidłowy opis publiczny', 'popraw opis publiczny zadania'),
+    'MISSING_PUBLIC_STATUS': ('brak statusu publicznego', 'uzupełnij status publiczny zadania'),
+    'DOCUMENTS_INVALID_APPROVAL': ('niespójne zatwierdzenie dokumentu', 'zatwierdzony dokument musi mieć datę zatwierdzenia'),
+    'DOCUMENTS_INVALID_LOCATOR': ('niedozwolona lokalizacja dokumentu', 'wpisz zwykłą ścieżkę lub numer, bez odnośnika'),
+    'HANDOFFS_INVALID_DECISION': ('niespójna decyzja przekazania', 'sprawdź datę i status decyzji'),
+    'HANDOFFS_SAME_DEPARTMENT': ('przekazanie do tego samego działu', 'popraw dział odbierający'),
+    'HANDOFFS_DEPARTMENT_MISMATCH': ('dział przekazania niezgodny z zadaniem', 'sprawdź działy w arkuszu przekazań'),
+    'HANDOFFS_UNKNOWN_DOCUMENT': ('przekazanie nieznanego dokumentu', 'dodaj dokument do rejestru'),
+    'HANDOFFS_UNKNOWN_TASK': ('przekazanie nieznanego zadania', 'sprawdź identyfikator zadania'),
+    'MATERIALS_UNKNOWN_TASK': ('materiał przypisany do nieznanego zadania', 'sprawdź identyfikator zadania'),
+    'CHANGES_UNKNOWN_TASK': ('zmiana wskazuje nieznane zadanie', 'sprawdź identyfikator zadania'),
+}
+
+
+def error_text(code: object) -> str:
+    """Sprint 12 (J): a source error in words, with what to do; the technical code stays next to it for diagnostics."""
+    text = str(code or '')
+    if text in SOURCE_ERRORS:
+        what, fix = SOURCE_ERRORS[text]
+        return f'{what} — {fix}'
+    from ..source_io import CODES
+    return CODES.get(text, 'nie udało się odczytać danych').rstrip('.')
 
 
 def column(key: object) -> str:

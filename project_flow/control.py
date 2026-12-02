@@ -20,6 +20,7 @@ from .workflow import ROLES
 from .web import auth
 
 STATUSES = ('PLANNED', 'ACTIVE', 'ON_HOLD', 'COMPLETED', 'ARCHIVED')
+STATUS_LABELS = {'ACTIVE': 'W realizacji', 'PLANNED': 'Planowany', 'ON_HOLD': 'Wstrzymany', 'COMPLETED': 'Zakończony', 'ARCHIVED': 'Zarchiwizowany'}
 SOURCE_TYPES = ('Tasks', 'Documents', 'Materials', 'Dependencies', 'Handoffs', 'Changes', 'Equipment', 'IO List',
                 'Commissioning', 'Schedule')
 DEFAULT_DEPARTMENTS = (('Kierownictwo projektu', 'PROJECT_MANAGER'), ('Elektryka', 'ELECTRICAL_ENGINEERING'),

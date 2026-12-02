@@ -12,7 +12,9 @@
   <noscript><button class="btn" type="submit">Analizuj</button></noscript>
 </form>
 {% if result is none %}
-<div class="card">{{ empty('Wybierz problem', 'Lista zawiera bieżące problemy w Twoim zakresie: zadania po terminie lub zablokowane, zagrożone dostawy, przekazania po terminie.' if problems else 'W Twoim zakresie nie ma teraz zadań po terminie, blokad ani zagrożonych dostaw.', 'alert') }}</div>
+{% if problems %}<section class="card"><div class="card-head"><h2>Bieżące problemy w Twoim zakresie</h2><span class="faint">{{ problems|length }}</span></div>
+  <ul class="list ws-list">{% for c in problems %}<li><span class="attention-mark {{ c.tone }}"></span><div class="grow"><div class="title"><a href="{{ p }}/impact?kind={{ c.kind }}&amp;key={{ c.key|urlencode }}">{{ c.label }}</a></div><div class="sub">{{ c.why }}</div></div><a class="wi-action" href="{{ p }}/impact?kind={{ c.kind }}&amp;key={{ c.key|urlencode }}">Pokaż wpływ</a></li>{% endfor %}</ul></section>
+{% else %}<div class="card">{{ empty('Brak bieżących problemów', 'W Twoim zakresie nie ma teraz zadań po terminie, blokad ani zagrożonych dostaw.') }}</div>{% endif %}
 {% elif not result.found %}
 <div class="card">{{ empty('Nie znaleziono rekordu', 'Rekord nie istnieje albo jest poza Twoim zakresem uprawnień.', 'alert') }}</div>
 {% else %}
@@ -25,7 +27,7 @@
     </div></section>
   <section class="card"><div class="card-head"><h2>Podsumowanie</h2><span class="badge info plain">wniosek systemu</span></div>
     <div class="card-body">
-      {% if result.count %}<p><strong>{{ result.count }}</strong> {{ 'zadanie może zostać dotknięte' if result.count == 1 else 'zadań może zostać dotkniętych' }} (bezpośrednio: {{ result.levels[0]|length }}).</p>
+      {% if result.count %}<p><strong>{{ result.count }}</strong> {{ plural(result.count, 'zadanie może zostać dotknięte', 'zadania mogą zostać dotknięte', 'zadań może zostać dotkniętych') }} (bezpośrednio: {{ result.levels[0]|length }}).</p>
       <p>Etapy: {% for s in result.stages %}<span class="badge neutral plain">{{ s }}</span>{% if not loop.last %} → {% endif %}{% endfor %}</p>
       <p class="faint">Osoby odpowiedzialne: {% for o2, d in result.people %}{{ o2 }} ({{ d }}){% if not loop.last %}, {% endif %}{% endfor %}</p>
       {% else %}<p>Żadne zadanie w Twoim zakresie nie zależy od tego rekordu.</p>{% endif %}
@@ -37,7 +39,7 @@
 <section class="card u-mt16"><div class="card-head"><h2>{{ 'Bezpośrednio zależne' if loop.first else 'Dalsze etapy — poziom ' ~ loop.index }}</h2><span class="faint">{{ lvl|length }}</span></div>
   <div class="table-wrap"><table class="table"><thead><tr><th>Zadanie</th><th>Dział</th><th>Osoba</th><th>Termin</th><th>Status</th><th>Przyczyna ostrzeżenia (wniosek systemu)</th></tr></thead>
     <tbody>{% for e in lvl %}<tr><td><div class="cell-title"><a href="{{ e.href }}"><strong>{{ e.title }}</strong></a><span>{{ e.task_id }}</span></div></td><td>{{ e.department }}</td><td>{{ e.owner or '—' }}</td>
-      <td>{{ e.due_date or 'brak' }}{% if e.planned_start %} <span class="faint">(start planu {{ e.planned_start }})</span>{% endif %}</td><td>{{ badge(e.status) }} {{ badge(e.readiness, 'readiness') }}</td><td class="faint">{{ e.reason }}</td></tr>{% endfor %}</tbody></table></div>
+      <td class="nowrap">{{ e.due_date or 'brak' }}{% if e.planned_start %} <span class="faint">(start planu {{ e.planned_start }})</span>{% endif %}</td><td>{{ badge(e.status) }} {{ badge(e.readiness, 'readiness') }}</td><td class="faint">{{ e.reason }}</td></tr>{% endfor %}</tbody></table></div>
 </section>
 {% endfor %}
 {% endif %}

@@ -49,8 +49,8 @@
   <div class="main">
     <header class="topbar">
       <button class="icon-btn mobile-only" type="button" data-action="nav-toggle" aria-label="Otwórz menu">{{ icon('menu') }}</button>
-      <form class="search" action="/search" role="search">
-        {{ icon('search') }}<input name="q" value="{{ q|default('') }}" placeholder="Szukaj projektu, zadania, urządzenia, dokumentu…" aria-label="Szukaj projektu, zadania, urządzenia lub dokumentu" autocomplete="off"><kbd>/</kbd>
+      <form class="search" action="/search" role="search" title="Projekt, zadanie, urządzenie lub dokument (skrót: /)">
+        {{ icon('search') }}<input name="q" value="{{ q|default('') }}" placeholder="Szukaj: zadanie, TAG, dokument…" aria-label="Szukaj projektu, zadania, urządzenia lub dokumentu" autocomplete="off"><kbd>/</kbd>
       </form>
       <div class="topbar-right">
         {% if user and user.projects %}

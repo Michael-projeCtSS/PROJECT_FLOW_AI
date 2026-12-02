@@ -1,20 +1,36 @@
-{% extends 'base.html' %}{% from '_ui.html' import icon, badge, empty, page_head, source_banner, ask %}
-{% block title %}Karty urządzeń · {{ access.project_id }}{% endblock %}
+{% extends 'base.html' %}{% from '_ui.html' import icon, empty, page_head, source_banner, ask %}
+{% block title %}Urządzenia i I/O · {{ access.project_id }}{% endblock %}
 {% block content %}
-{{ page_head('Urządzenia i I/O', (), 'Rekordy z różnych źródeł połączone wyłącznie jawnie zdefiniowanymi relacjami. Brak danych ze źródła jest pokazywany wprost, nigdy nie jest uzupełniany starszym stanem.') }}
+{{ page_head('Urządzenia i I/O', (), 'Urządzenia z powiązanymi sygnałami, testami i zmianami. Brak danych ze źródła jest pokazany wprost.') }}
 {{ source_banner(source) }}
 {{ ask(access.project_id, ('Jakie urządzenia nie mają przypisanych sygnałów?', 'Które testy FAT/SAT są jeszcze otwarte?', 'Co blokuje rozpoczęcie programowania PLC?'), csrf) }}
-{% if view.relations %}<p class="faint">Relacje: {% for r in view.relations %}<strong>{{ r.name }}</strong> ({{ r.from }} → {{ r.to }}, {{ r.cardinality }}){% if not loop.last %} · {% endif %}{% endfor %}</p>{% endif %}
-{% if access.is_pm and view.diagnostics %}<section class="card">
-  <div class="card-head"><h2>{{ icon('alert') }}Diagnostyka powiązań</h2><span class="badge warn">{{ view.diagnostics|length }}</span></div>
-  <div class="table-wrap"><table class="table"><thead><tr><th>Rodzaj</th><th>Relacja</th><th>Szczegóły</th></tr></thead>
+{% if access.is_pm and view.diagnostics %}<details class="card u-mb16">
+  <summary class="card-head"><h2>{{ icon('alert') }}Niespójności powiązań między plikami</h2><span class="badge warn">{{ view.diagnostics|length }}</span></summary>
+  <div class="table-wrap"><table class="table"><thead><tr><th>Rodzaj</th><th>Powiązanie</th><th>Szczegóły</th></tr></thead>
     <tbody>{% for d in view.diagnostics %}<tr><td><span class="badge {{ 'danger' if d.kind in ('SOURCE_UNAVAILABLE', 'AMBIGUOUS') else 'warn' }}">{{ {'MISSING_KEY': 'Brak klucza', 'DUPLICATE': 'Duplikat', 'AMBIGUOUS': 'Niejednoznaczne', 'ORPHAN': 'Rekord osierocony', 'SOURCE_UNAVAILABLE': 'Źródło niedostępne'}[d.kind] }}</span></td><td>{{ d.relation }}</td><td>{{ d.detail }}</td></tr>{% endfor %}</tbody></table></div>
-</section>{% endif %}
-{% if view.cards %}<div class="pf-card-grid">{% for c in view.cards %}
-  <section class="card" id="card-{{ c.key }}"><div class="card-head"><h2>{{ icon('package') }}{{ c.key }}</h2><a class="faint" href="/p/{{ access.project_id }}/assistant?q={{ ('Co wiadomo o urządzeniu ' ~ c.key ~ '?')|urlencode }}">Zapytaj o urządzenie</a><span class="faint">{{ c.records.keys()|join(', ') }}</span></div>
-    <div class="card-body">{% for sid, rec in c.records.items() %}{% set rm = c.meta[sid] %}<p class="faint">Źródło: <code>{{ sid }}</code>{% if rm.shared %} <span class="badge info plain">pola współdzielone przez relację</span>{% endif %}{% if rm.model_source %} <span class="badge warn plain">konflikt źródeł: w modelu obowiązuje rekord ze źródła {{ rm.model_source }}</span>{% endif %}</p><dl class="kv kv-160">{% for k, v in rec.items() %}<dt class="faint">{{ k }}</dt><dd>{{ v }}</dd>{% endfor %}</dl>{% endfor %}
-    {% for name, link in c.links.items() %}<p><strong>{{ name }}</strong>{% if not link.available %} <span class="badge danger">brak danych ze źródła</span>{% else %} <span class="faint">({{ link.matches|length }})</span>{% endif %}</p>
-      {% if link.matches %}<ul class="list">{% for m in link.matches %}<li><div class="grow"><div class="title">{{ m.key }}{% set mm = link.meta.get(m.key, {}) %}{% if mm.shared %} <span class="badge info plain">pola współdzielone przez relację</span>{% endif %}{% if mm.model_source %} <span class="badge warn plain">konflikt źródeł: w modelu obowiązuje rekord ze źródła {{ mm.model_source }}</span>{% endif %}</div><div class="sub">{% for k, v in m.items() if k != 'key' %}{{ k }}: {{ v }}{% if not loop.last %} · {% endif %}{% endfor %}</div></div></li>{% endfor %}</ul>{% endif %}{% endfor %}</div>
-  </section>{% endfor %}</div>
-{% else %}<div class="card">{{ empty('Brak kart', 'Administrator łączy źródła relacjami w module Źródła danych.' if access.is_pm else 'Brak kart z rekordami Twojego działu.', 'package') }}</div>{% endif %}
+</details>{% endif %}
+{% macro notes(m) %}{% if m.shared %} <span class="badge info plain">pola współdzielone przez relację</span>{% endif %}{% if m.model_source %} <span class="badge warn plain">konflikt źródeł: obowiązuje rekord ze źródła {{ m.model_source }}</span>{% endif %}{% endmacro %}
+{% if view.cards %}
+<section class="card" data-list>
+  <div class="toolbar"><input class="input grow" type="search" data-list-filter placeholder="TAG, nazwa, sygnał, szafa, numer…" aria-label="Szukaj urządzenia"><span class="faint" aria-live="polite"><span data-list-count>{{ view.cards|length }}</span> z {{ view.cards|length }}</span></div>
+  <div class="device-list">{% for c in view.cards %}
+  {% set first = c.records.values()|first %}
+  <details class="device" id="card-{{ c.key }}" data-list-item>
+    <summary><strong>{{ c.key }}</strong><span class="device-name">{{ first.name or first.description or '' }}</span>{% if first.cabinet %}<span class="faint">szafa {{ first.cabinet }}</span>{% endif %}
+      <span class="device-counts">{% for name, link in c.links.items() %}<span class="badge plain {{ 'danger' if not link.available else 'neutral' }}">{{ name.split('→')[-1]|trim }}: {{ link.matches|length if link.available else 'brak danych' }}</span>{% endfor %}</span></summary>
+    <div class="device-body">
+      {% for sid, rec in c.records.items() %}<div class="device-record"><p class="faint">Źródło: {{ sid }}{{ notes(c.meta[sid]) }}</p>
+        <dl class="ws-kv">{% for k, v in rec.items() if v not in (None, '') %}<dt>{{ column(k) }}</dt><dd>{{ v }}</dd>{% endfor %}</dl></div>{% endfor %}
+      {% for name, link in c.links.items() %}<div class="device-links"><h3>{{ name.split('→')[-1]|trim|capitalize }}{% if not link.available %} <span class="badge danger">brak danych ze źródła</span>{% endif %}</h3>
+        {% if link.matches %}{% set cols = [] %}{% for m in link.matches %}{% for k, v in m.items() if k != 'key' and v not in (None, '') and k not in cols %}{% set _ = cols.append(k) %}{% endfor %}{% endfor %}
+        <div class="table-wrap"><table class="table compact"><thead><tr><th>Numer</th>{% for k in cols %}<th>{{ column(k) }}</th>{% endfor %}</tr></thead>
+          <tbody>{% for m in link.matches %}<tr><td><strong>{{ m.key }}</strong>{{ notes(link.meta.get(m.key, {})) }}</td>{% for k in cols %}<td>{{ m[k] if m[k] not in (None, '') else '—' }}</td>{% endfor %}</tr>{% endfor %}</tbody></table></div>
+        {% elif link.available %}<p class="faint">brak powiązanych rekordów</p>{% endif %}</div>{% endfor %}
+      <p><a class="btn btn-sm" href="/p/{{ access.project_id }}/assistant?q={{ ('Co wiadomo o urządzeniu ' ~ c.key ~ '?')|urlencode }}">Zapytaj o urządzenie</a></p>
+    </div>
+  </details>{% endfor %}</div>
+  <div data-list-empty hidden>{{ empty('Brak urządzeń dla tego wyszukiwania', 'Sprawdź TAG albo wyczyść pole.', 'search') }}</div>
+</section>
+{% if view.relations %}<details class="u-mt12 faint"><summary>Jak połączono dane ({{ view.relations|length }} {{ plural(view.relations|length, 'relacja', 'relacje', 'relacji') }})</summary><ul class="plain-list">{% for r in view.relations %}<li><strong>{{ r.name }}</strong>: {{ r.from }} → {{ r.to }} ({{ r.cardinality }})</li>{% endfor %}</ul><p>Rekordy łączą się wyłącznie przez relacje zdefiniowane przez administratora.</p></details>{% endif %}
+{% else %}<div class="card">{{ empty('Brak urządzeń', 'Administrator łączy listy urządzeń i sygnałów w module Źródła danych.' if access.is_pm else 'Brak urządzeń z rekordami Twojego działu.', 'package') }}</div>{% endif %}
 {% endblock %}

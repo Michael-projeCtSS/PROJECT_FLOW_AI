@@ -12,7 +12,7 @@
     <div class="card-head"><h2>{{ icon('database') }}Stan źródła</h2>{{ badge(src.status) }}</div>
     <div class="card-body"><dl class="kv kv-160">
       <dt class="faint">Ostatni poprawny odczyt</dt><dd>{{ src.last_valid_as_of or '—' }}</dd>
-      <dt class="faint">Kod błędu</dt><dd>{{ src.error_code or '—' }}</dd>
+      <dt class="faint">Błąd odczytu</dt><dd>{% if src.error_code %}{{ src.error_code|errtext }} <code>{{ src.error_code }}</code>{% else %}—{% endif %}</dd>
       <dt class="faint">Lokalizacja</dt><dd>{{ src.location_kind }} · {{ location_text }}{% if src.refresh_minutes %} · co {{ src.refresh_minutes }} min{% endif %}</dd>
       {% if src.location_kind == 'SHAREPOINT' %}<dt class="faint">Dostęp (Graph)</dt><dd><span class="badge {{ 'ok' if io_access.level == 'SOURCE' else 'danger' if io_access.level in ('DENIED', 'ERROR') else 'neutral' }}" id="access-level">{{ io_access.label }}</span>{% if access.failed_at %} — na poziomie {{ access.failed_at }} ({{ access.code }}){% endif %}{% if access.checked_at %} · {{ access.checked_at }}{% endif %}
         <form method="post" action="/admin/sources/{{ src.source_id|urlencode }}/verify-access"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn" type="submit">Sprawdź dostęp (witryna, biblioteka, plik)</button></form></dd>{% endif %}
@@ -48,8 +48,8 @@
   {% endif %}
   <section class="card span-2">
     <div class="card-head"><h2>{{ icon('clock') }}Historia odczytów</h2></div>
-    {% if checks %}<div class="table-wrap"><table class="table"><thead><tr><th>Czas (UTC)</th><th>Wynik</th><th>Kod</th><th></th></tr></thead>
-      <tbody>{% for c in checks %}<tr><td>{{ c.checked_at }}</td><td>{{ badge(c.outcome) }}</td><td>{{ c.error_code or '—' }}</td><td>{{ 'przywrócono źródło' if c.recovered else '' }}</td></tr>{% endfor %}</tbody></table></div>
+    {% if checks %}<div class="table-wrap"><table class="table"><thead><tr><th>Czas (UTC)</th><th>Wynik</th><th>Przyczyna</th><th></th></tr></thead>
+      <tbody>{% for c in checks %}<tr><td class="nowrap">{{ c.checked_at }}</td><td>{{ badge(c.outcome) }}</td><td>{% if c.error_code %}{{ c.error_code|errtext }} <code>{{ c.error_code }}</code>{% else %}—{% endif %}</td><td>{{ 'przywrócono źródło' if c.recovered else '' }}</td></tr>{% endfor %}</tbody></table></div>
     {% else %}{{ empty('Źródło nie było jeszcze wczytywane', '', 'clock') }}{% endif %}
   </section>
 </div>

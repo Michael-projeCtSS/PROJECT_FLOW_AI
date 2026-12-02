@@ -24,6 +24,7 @@
 .kv-160 { grid-template-columns: 160px 1fr; }
 .kv-180 { grid-template-columns: 180px 1fr; }
 .c-brand-muted { color: #8FA1BE; }
+.nowrap { white-space: nowrap; }
 @media (max-width: 720px) {
   .kv-160, .kv-180 { grid-template-columns: 1fr; gap: 4px; }
   .kv dt { margin-top: 8px; }

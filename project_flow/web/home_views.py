@@ -90,6 +90,40 @@ def home_model(pairs: list, user: dict, app_tasks: list[dict], today: date) -> d
             'todo_total': sum(len(v) for v in todo.values()), 'is_pm': any(ws.is_pm for _, ws in pairs)}
 
 
+TASK_GROUPS = (('overdue', 'Po terminie'), ('today', 'Na dzisiaj'), ('week', 'Najbliższe 7 dni'), ('blocked', 'Zablokowane i oczekujące'),
+               ('rest', 'Pozostałe'), ('closed', 'Zakończone'))
+
+
+def task_groups(rows: list[dict], app_tasks: list[dict], today: date, me: str, kind: str = '') -> list[dict]:
+    """Sprint 12: one list of the engineer's work, in the order it should be looked at; tasks of the schedules and of the
+    application together (the latter marked). A task is in exactly one group."""
+    iso, week = today.isoformat(), (today + timedelta(days=7)).isoformat()
+    items = []
+    if kind != 'app':
+        items += [{'kind': 'source', 'id': r['task_id'], 'title': r['title'], 'href': r['href'], 'project': r['project'], 'who': r['department'],
+                   'status': r['status'], 'readiness': r['readiness'], 'due': r['due_date'] or '', 'why': r['why'], 'impact': r['impact'],
+                   'confirm': r.get('business_age_days') if r.get('needs_confirmation') else None, 'high': False} for r in rows]
+    if kind != 'source':
+        items += [{'kind': 'app', 'id': t['task_key'], 'title': t['title'], 'project': t['project_id'] or '', 'status': t['status'], 'readiness': '',
+                   'href': f"/p/{quote(t['project_id'])}/extra-tasks/{quote(t['task_key'])}" if t['project_id'] else f"/tasks/{quote(t['task_key'])}",
+                   'who': 'Ja' if t['assignee'] == me else t['assignee'], 'due': t.get('due_date') or '', 'why': '', 'impact': '', 'confirm': None,
+                   'high': t['priority'] == 'HIGH'} for t in app_tasks]
+
+    def group(i):
+        if i['status'] in ('DONE', 'CANCELLED'):
+            return 'closed'
+        if i['due'] and i['due'] < iso:
+            return 'overdue'
+        if i['due'] == iso:
+            return 'today'
+        if i['due'] and i['due'] <= week:
+            return 'week'
+        return 'blocked' if i['status'] == 'BLOCKED' or i['readiness'] in ('BLOCKED', 'AT_RISK', 'WAITING') else 'rest'
+    items.sort(key=lambda i: (i['due'] or '9999', not i['high'], i['project'], i['id']))
+    found = {key: [i for i in items if group(i) == key] for key, _ in TASK_GROUPS}
+    return [{'key': key, 'label': label, 'items': found[key]} for key, label in TASK_GROUPS if found[key]]
+
+
 def assignable(aconn, user: dict, pairs: list) -> list[dict]:
     """People the quick task form offers (the server checks the choice again for the chosen project)."""
     me = user['username']
@@ -189,7 +223,7 @@ def install(app, cfg, dbs, user_of, render, gate) -> None:
         return RedirectResponse(f'{back}?created={quote(key)}#quick-task', status_code=303)
 
     @app.get('/tasks')
-    def my_tasks(request: Request, project: str = '', show: str = '', created: str = '', error: str = ''):
+    def my_tasks(request: Request, project: str = '', show: str = '', created: str = '', error: str = '', kind: str = ''):
         with gate, dbs() as (dconn, aconn):
             user = user_of(request, aconn)
             pairs = workspaces(dconn, aconn, user)
@@ -208,7 +242,8 @@ def install(app, cfg, dbs, user_of, render, gate) -> None:
             app_tasks = [t for t in local_tasks.assigned_everywhere(dconn, user, list(user['projects']), include_closed=show == 'all')
                          if not project or t['project_id'] == project]
             ctx = form_context(aconn, user, pairs)
-        return render(request, 'tasks.html', {'active': 'tasks', 'rows': rows, 'app_tasks': app_tasks, 'project': project, 'show': show,
+        return render(request, 'tasks.html', {'active': 'tasks', 'groups': task_groups(rows, app_tasks, today, user['username'], kind), 'kind': kind,
+                                              'source_count': len(rows), 'app_count': len(app_tasks), 'project': project, 'show': show,
                                               'projects': [a.project_id for a, _ in pairs], 'today': today.isoformat(),
                                               'created': created[:40], 'error': error[:200], 'next': '/tasks', **ctx})
 

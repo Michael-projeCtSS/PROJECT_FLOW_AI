@@ -1,8 +1,7 @@
 {% extends 'base.html' %}{% from '_ui.html' import icon, badge, empty, page_head, kpi %}
 {% block title %}Diagnostyka{% endblock %}
 {% block content %}
-<form class="actions" method="post" action="/admin/maintenance"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn" type="submit">{{ icon('clock', 'i-sm') }}Uruchom utrzymanie spraw i odzyskiwanie</button><span class="faint">przekazania do potwierdzenia, wygasanie, unieważnianie, skutki decyzji, przerwane importy</span></form>
-{% call page_head('Diagnostyka systemu', (('Administracja', ''), ('Diagnostyka', '')), org.name ~ ' · stan projektów, kont, źródeł danych i usług. Administrator techniczny nie widzi treści projektów.') %}
+{% call page_head('Pulpit administratora', (), org.name ~ ' · stan projektów, kont i źródeł danych. Administrator techniczny nie widzi treści projektów.') %}
   <a class="btn" href="/admin/audit">{{ icon('clock', 'i-sm') }}Historia operacji</a>
   <a class="btn btn-primary" href="/admin/projects/new">{{ icon('folder', 'i-sm') }}Nowy projekt</a>
 {% endcall %}
@@ -41,12 +40,12 @@
   <section class="card span-2" id="sources">
     <div class="card-head"><h2>{{ icon('database') }}Źródła danych</h2></div>
     <div class="table-wrap"><table class="table"><thead><tr><th>Projekt</th><th>Źródło</th><th>Typ</th><th>Ścieżka</th><th>Stan</th><th>Ostatnia walidacja</th></tr></thead>
-      <tbody>{% for s in sources %}<tr><td>{{ s.project_id }}</td><td>{{ s.name }}</td><td>{{ s.type }}</td><td><code>{{ s.path }}</code></td><td>{{ badge(s.status) }}{% if s.error_code %}<div class="faint">{{ s.error_code }}</div>{% endif %}</td><td>{{ s.last_valid_as_of or '—' }}</td></tr>{% endfor %}</tbody></table>
+      <tbody>{% for s in sources %}<tr><td>{{ s.project_id }}</td><td>{{ s.name }}</td><td>{{ s.type }}</td><td><code>{{ s.path }}</code></td><td>{{ badge(s.status) }}{% if s.error_code %}<div class="faint" title="{{ s.error_code }}">{{ s.error_code|errtext }}</div>{% endif %}</td><td class="nowrap">{{ s.last_valid_as_of or '—' }}</td></tr>{% endfor %}</tbody></table>
       {% if not sources %}{{ empty('Brak skonfigurowanych źródeł', '', 'database') }}{% endif %}</div>
   </section>
   <section class="card" id="failures">
     <div class="card-head"><h2>{{ icon('alert') }}Ostatnie błędy odczytu</h2></div>
-    {% if failures %}<ul class="list">{% for f in failures %}<li><span class="attention-mark danger"></span><div class="grow"><div class="title">{{ f.project_id }} · {{ f.error_code }}</div><div class="sub">{{ f.source_id }} · {{ f.checked_at }}</div></div></li>{% endfor %}</ul>
+    {% if failures %}<ul class="list">{% for f in failures %}<li><span class="attention-mark danger"></span><div class="grow"><div class="title">{{ f.project_id }} · {{ f.error_code|errtext }}</div><div class="sub">{{ f.source_id }} · {{ f.checked_at|local }} · <code>{{ f.error_code }}</code></div></div></li>{% endfor %}</ul>
     {% else %}{{ empty('Brak błędów odczytu') }}{% endif %}
   </section>
   <section class="card">
@@ -63,8 +62,11 @@
   <section class="card span-2">
     <div class="card-head"><h2>{{ icon('clock') }}Ostatnie operacje administracyjne</h2><a class="faint" href="/admin/audit">Pełna historia →</a></div>
     {% if audit %}<div class="table-wrap"><table class="table"><thead><tr><th>Czas (UTC)</th><th>Kto</th><th>Operacja</th><th>Projekt</th><th>Obiekt</th><th>Wynik</th></tr></thead>
-      <tbody>{% for a in audit %}<tr><td>{{ a.at }}</td><td>{{ a.actor }}</td><td>{{ a.action }}</td><td>{{ a.project_id or '—' }}</td><td>{{ a.target or '—' }}</td><td>{{ badge('ACCEPTED' if a.result == 'OK' else 'REJECTED') }}</td></tr>{% endfor %}</tbody></table></div>
+      <tbody>{% for a in audit %}<tr><td class="nowrap">{{ a.at }}</td><td>{{ a.actor }}</td><td>{{ a.action }}</td><td>{{ a.project_id or '—' }}</td><td>{{ a.target or '—' }}</td><td>{{ badge('ACCEPTED' if a.result == 'OK' else 'REJECTED') }}</td></tr>{% endfor %}</tbody></table></div>
     {% else %}{{ empty('Brak operacji') }}{% endif %}
   </section>
 </div>
+<details class="card u-mt16"><summary class="card-head"><h2>{{ icon('settings') }}Operacje serwisowe</h2></summary><div class="card-body">
+<form class="actions" data-confirm="Uruchomić utrzymanie spraw i odzyskiwanie przerwanych operacji?" method="post" action="/admin/maintenance"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn" type="submit">{{ icon('clock', 'i-sm') }}Uruchom utrzymanie spraw i odzyskiwanie</button><span class="faint">przekazania do potwierdzenia, wygasanie, unieważnianie, skutki decyzji, przerwane importy</span></form>
+</div></details>
 {% endblock %}

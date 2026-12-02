@@ -1,38 +1,33 @@
-{% extends 'base.html' %}{% from '_ui.html' import icon, empty, badge, dept, quick_task, help_tip %}
+{% extends 'base.html' %}{% from '_ui.html' import icon, empty, badge, quick_task, help_tip %}
 {% block title %}Moje zadania{% endblock %}
 {% block content %}
+{% macro url(k) %}/tasks?{% if project %}project={{ project|urlencode }}&amp;{% endif %}{% if show %}show={{ show|urlencode }}&amp;{% endif %}{% if k %}kind={{ k }}{% endif %}{% endmacro %}
 <header class="page-title">
-  <div><h1>Moje zadania</h1><p class="faint">Zadania Twoich działów ze wszystkich projektów oraz zadania dodatkowe przypisane do Ciebie lub utworzone przez Ciebie.</p></div>
-  <form class="filters" method="get" action="/tasks">
+  <div><h1>Moje zadania</h1><p class="faint">Zadania Twoich działów ze wszystkich projektów i zadania dodatkowe — w kolejności, w jakiej warto się nimi zająć.</p></div>
+  <form class="filters" method="get" action="/tasks">{% if kind %}<input type="hidden" name="kind" value="{{ kind }}">{% endif %}
     <label class="sr-only" for="f-project">Projekt</label><select class="input" id="f-project" name="project" data-autosubmit><option value="">Wszystkie projekty</option>{% for pid in projects %}<option value="{{ pid }}" {% if pid == project %}selected{% endif %}>{{ pid }}</option>{% endfor %}</select>
     <label class="sr-only" for="f-show">Zakres</label><select class="input" id="f-show" name="show" data-autosubmit><option value="">Otwarte</option><option value="all" {% if show == 'all' %}selected{% endif %}>Wszystkie (z zakończonymi)</option></select>
     <noscript><button class="btn" type="submit">Pokaż</button></noscript>
   </form>
 </header>
 {{ quick_task(csrf, quick_projects, quick_people, user.username, next, error, created, project) }}
-<section class="card u-mt16" aria-labelledby="t1">
-  <div class="card-head"><h2 id="t1">Zadania z harmonogramów projektów <span class="faint">{{ rows|length }}</span></h2>{{ help_tip('due') }}</div>
-  {% if rows %}<div class="table-wrap"><table class="table">
-    <thead><tr><th>Zadanie</th>{% if not project %}<th>Projekt</th>{% endif %}<th>Status</th><th>Termin</th><th>Czeka na {{ help_tip('blocked') }}</th><th class="sr-only">Akcje</th></tr></thead>
-    <tbody>{% for r in rows %}<tr>
-      <td><div class="cell-title"><a href="{{ r.href }}"><strong>{{ r.title }}</strong></a><span>{{ r.task_id }} · {{ r.department }}{% if r.needs_confirmation %} · <span class="badge warn plain">dane sprzed {{ r.business_age_days }} d. — potwierdź</span>{% endif %}</span></div></td>
-      {% if not project %}<td><a href="/p/{{ r.project }}/dashboard">{{ r.project }}</a></td>{% endif %}
-      <td>{{ badge(r.status) }} {% if r.status != 'DONE' %}{{ badge(r.readiness, 'readiness') }}{% endif %}</td>
-      <td>{% if r.due_date %}<span class="badge plain {{ tone(r.date_class) if r.status != 'DONE' else 'neutral' }}">{{ r.due_date }}</span>{% else %}<span class="faint">brak terminu</span>{% endif %}</td>
-      <td class="faint cell-why">{{ r.why or '—' }}</td>
-      <td>{% if r.status != 'DONE' %}<a class="wi-action" href="{{ r.impact }}">Wpływ</a>{% endif %}</td>
-    </tr>{% endfor %}</tbody></table></div>
-  {% else %}{{ empty('Brak zadań w harmonogramach', 'Twoje działy nie mają otwartych zadań w wybranym zakresie.') }}{% endif %}
-</section>
-<section class="card u-mt16" aria-labelledby="t2">
-  <div class="card-head"><h2 id="t2">Zadania dodatkowe <span class="faint">{{ app_tasks|length }}</span></h2><span class="faint">zadania w aplikacji — nie trafiają do plików Excel</span></div>
-  {% if app_tasks %}<div class="table-wrap"><table class="table">
-    <thead><tr><th>Zadanie</th><th>Projekt</th><th>Osoba</th><th>Termin</th><th>Status</th></tr></thead>
-    <tbody>{% for t in app_tasks %}{% set href = ('/p/' ~ t.project_id ~ '/extra-tasks/' ~ t.task_key) if t.project_id else ('/tasks/' ~ t.task_key) %}<tr>
-      <td><div class="cell-title"><a href="{{ href }}"><strong>{{ t.title }}</strong></a><span>{{ t.task_key }}{% if t.priority == 'HIGH' %} · priorytet wysoki{% endif %}</span></div></td>
-      <td>{{ t.project_id or 'bez projektu' }}</td><td>{{ 'Ja' if t.assignee == user.username else t.assignee }}</td>
-      <td>{% if t.due_date %}<span class="badge plain {{ 'danger' if t.due_date < today and t.status in ('OPEN', 'IN_PROGRESS') else 'neutral' }}">{{ t.due_date }}</span>{% else %}<span class="faint">bez terminu</span>{% endif %}</td>
-      <td>{{ badge(t.status) }}</td></tr>{% endfor %}</tbody></table></div>
-  {% else %}{{ empty('Brak zadań dodatkowych', 'Dodaj zadanie formularzem powyżej — wystarczy nazwa.') }}{% endif %}
+<div class="chips task-kinds" role="group" aria-label="Rodzaj zadań">
+  <a class="chip" href="{{ url('') }}" {% if not kind %}aria-pressed="true"{% endif %}>Wszystkie <span class="faint">{{ source_count + app_count }}</span></a>
+  <a class="chip" href="{{ url('source') }}" {% if kind == 'source' %}aria-pressed="true"{% endif %}>Zadania z harmonogramów projektów <span class="faint">{{ source_count }}</span></a>
+  <a class="chip" href="{{ url('app') }}" {% if kind == 'app' %}aria-pressed="true"{% endif %}>Zadania dodatkowe <span class="faint">{{ app_count }}</span></a>
+</div>
+<section class="card task-list" aria-label="Lista zadań">
+  {% if groups %}<div class="table-wrap"><table class="table">
+    <thead><tr><th>Zadanie</th><th>Projekt</th><th>Status</th><th>Termin {{ help_tip('due') }}</th><th class="hide-sm">Czeka na {{ help_tip('blocked') }}</th><th><span class="sr-only">Akcje</span></th></tr></thead>
+    {% for g in groups %}<tbody id="tasks-{{ g.key }}"><tr class="group-row {{ 'danger' if g.key == 'overdue' else 'warn' if g.key == 'today' else '' }}"><th colspan="6" scope="rowgroup">{{ g.label }} <span class="faint">{{ g['items']|length }}</span></th></tr>
+      {% for i in g['items'] %}<tr>
+      <td><div class="cell-title"><a href="{{ i.href }}"><strong>{{ i.title }}</strong></a><span>{{ i.id }} · {{ i.who }}{% if i.kind == 'app' %} · <span class="badge info plain">zadanie dodatkowe</span>{% endif %}{% if i.high %} · <span class="badge warn plain">priorytet wysoki</span>{% endif %}{% if i.confirm %} · <span class="badge warn plain">dane sprzed {{ i.confirm }} d. — potwierdź</span>{% endif %}</span></div></td>
+      <td class="nowrap">{% if i.project %}<a href="/p/{{ i.project }}/dashboard">{{ i.project }}</a>{% else %}<span class="faint">bez projektu</span>{% endif %}</td>
+      <td>{{ badge(i.status) }}{% if i.readiness and i.status != 'DONE' and i.readiness != 'READY' %} {{ badge(i.readiness, 'readiness') }}{% endif %}</td>
+      <td class="nowrap">{% if i.due %}<span class="{{ 'badge danger plain' if g.key == 'overdue' else 'badge warn plain' if g.key == 'today' else '' }}">{{ i.due }}</span>{% else %}<span class="faint">bez terminu</span>{% endif %}</td>
+      <td class="faint cell-why hide-sm">{{ i.why or '—' }}</td>
+      <td class="u-right">{% if i.impact and i.status != 'DONE' %}<a class="wi-action" href="{{ i.impact }}" title="Pokaż, kogo dotknie opóźnienie">Wpływ</a>{% endif %}</td>
+    </tr>{% endfor %}</tbody>{% endfor %}</table></div>
+  {% else %}{{ empty('Brak zadań w wybranym zakresie', 'Dodaj zadanie dodatkowe powyżej — wystarczy nazwa — albo zmień filtr.') }}{% endif %}
 </section>
 {% endblock %}

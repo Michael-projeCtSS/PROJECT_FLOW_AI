@@ -30,7 +30,7 @@ from .. import reports
 from ..store import connect as connect_data
 from .. import approvals, automate, connect, control, scheduler
 from . import auth, data, demo_accounts
-from .i18n import change_text, column, dept_tone, initials, plural, t, tone
+from .i18n import change_text, column, dept_tone, error_text, initials, plural, t, tone
 
 HERE = Path(__file__).parent
 SESSION_COOKIE, LOGIN_COOKIE = 'pf_session', 'pf_login_csrf'
@@ -129,6 +129,7 @@ def create_app(cfg: WebConfig) -> FastAPI:
                                  change_text=change_text, plural=plural, app_version=APP_VERSION)
     templates.env.filters['label'] = t
     templates.env.filters['col'] = lambda v: f'{column(v)} ({v})' if column(v) != v else str(v)  # field name + its label
+    templates.env.filters['errtext'] = error_text
     templates.env.filters['local'] = lambda v: reports.local_text(v) if v else ''  # UTC text -> Europe/Warsaw
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=list(cfg.allowed_hosts))
     app.mount('/static', StaticFiles(directory=str(HERE / 'static')), name='static')
@@ -345,24 +346,29 @@ def create_app(cfg: WebConfig) -> FastAPI:
     def projects(request: Request):
         with dbs() as (dconn, aconn):
             user = user_of(request, aconn)
-            names = {p['project_id']: p['name'] for p in control.projects(aconn)}
+            meta = {p['project_id']: p for p in control.projects(aconn)}
+            names = {pid: p['name'] for pid, p in meta.items()}
+            today = reports.warsaw(cfg.clock()).date().isoformat()
             rows = []
             for entry in data.registry_projects(cfg.root):
                 pid = entry['project_id']
+                m = meta.get(pid, {})
+                facts = {'status': m.get('status') or 'ACTIVE', 'manager': m.get('manager') or '', 'planned_end': m.get('planned_end') or ''}
                 if pid in user['projects']:
                     access = data.access_for(user, pid, cfg.root)
                     src, state = data.snapshot(dconn, access, cfg.clock())
                     tasks = data.of(state, 'Task') if state else {}
-                    rows.append({'project_id': pid, 'role': access.role, 'source': src, 'link': True, 'name': names.get(pid, ''),
+                    rows.append({'project_id': pid, 'role': access.role, 'source': src, 'link': True, 'name': names.get(pid, ''), **facts,
+                                 'overdue': sum(1 for f in tasks.values() if f.get('status') != 'DONE' and (f.get('due_date') or '9999') < today) if state else None,
                                  'open': sum(1 for f in tasks.values() if f.get('status') != 'DONE') if state else None,
                                  'blocked': sum(1 for k, f in (state or {}).items() if k[0] == 'Readiness'
                                                 and f.get('readiness') == 'BLOCKED') if state else None,
                                  'workflow': bool(entry.get('workflow'))})
                 elif user['system_role'] == 'ADMIN':
                     fake = data.Access(user, pid, '', entry)
-                    rows.append({'project_id': pid, 'role': '', 'source': data.snapshot(dconn, fake, cfg.clock())[0], 'name': names.get(pid, ''),
+                    rows.append({'project_id': pid, 'role': '', 'source': data.snapshot(dconn, fake, cfg.clock())[0], 'name': names.get(pid, ''), **facts,
                                  'link': False, 'open': None, 'blocked': None, 'workflow': bool(entry.get('workflow'))})
-        return render(request, 'projects.html', {'rows': rows, 'active': 'projects'})
+        return render(request, 'projects.html', {'rows': rows, 'active': 'projects', 'statuses': control.STATUS_LABELS})
 
     # --- project views ---
 

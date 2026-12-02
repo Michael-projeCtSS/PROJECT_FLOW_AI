@@ -245,6 +245,36 @@ a.kpi:hover { border-color: var(--border-strong); box-shadow: var(--shadow-sm); 
 .timeline.compact li { padding-bottom: 8px; }
 .kpis { margin-bottom: 14px; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; }
 .table.compact th, .table.compact td { padding: 5px 8px; }
+.btn, .input, select.input { height: var(--control); }
+.btn-sm, .input-sm { height: var(--control-sm); font-size: var(--fs-xs); }
+a.chip, .chip { display: inline-flex; align-items: center; gap: 6px; text-decoration: none; }
+.chip[aria-pressed="true"] { border-color: var(--accent); }
+.table td { padding: 8px 14px; }
+.table th { padding: 8px 14px; }
+.table td, .table th { vertical-align: middle; }
+.table td > .faint, .table td > .ws-fact { font-size: var(--fs-xs); }
+.table .group-row th { position: static; background: var(--surface-2); color: var(--text); font-size: var(--fs-sm); padding: 7px 14px; border-top: 1px solid var(--border); }
+.table .group-row.danger th { color: var(--danger); } .table .group-row.warn th { color: var(--warn); }
+.card-head { padding: 10px 16px; }
+.card-head h2 { font-size: var(--fs-md); }
+.card-body { padding: 12px 16px; }
+.empty { padding: 24px 20px; }
+.banner { padding: 10px 14px; margin-bottom: var(--sp-3); }
+summary.card-head { cursor: pointer; list-style: none; }
+summary.card-head::-webkit-details-marker { display: none; }
+summary.card-head::before { content: '▸'; color: var(--text-3); margin-right: 8px; }
+details[open] > summary.card-head::before { content: '▾'; }
+summary.card-head h2 { margin-right: auto; }
+details:not([open]) > summary.card-head { border-bottom: 0; }
+.ws-freshness > summary { cursor: pointer; width: max-content; max-width: 100%; list-style: none; }
+.ws-freshness > summary::-webkit-details-marker { display: none; }
+.ws-freshness > summary::after { content: ' ⓘ'; color: var(--text-3); }
+.ws-freshness > p { margin: 4px 0 0; max-width: 120ch; }
+.ws-counter { border-radius: var(--r-md); padding: 5px 10px; }
+.ws-note { max-width: 120ch; }
+.td-date, .table td[data-date] { white-space: nowrap; }
+.cell-title { white-space: normal; min-width: 150px; }
+.cell-title strong { overflow-wrap: anywhere; }
 @media (max-width: 1280px) {
   .kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }

@@ -3,7 +3,7 @@
 {% block content %}
 <header class="page-title">
   <div><h1>Statystyki {{ help_tip('stats') }}</h1><p class="faint">Projekty, którymi kierujesz · stan na {{ today }} · każda liczba i każdy słupek prowadzi do listy rekordów.</p></div>
-  <div class="actions"><a class="btn btn-quiet" href="/organization">{{ icon('grid', 'i-sm') }}Pulpit organizacji</a>{% if user.system_role != 'ADMIN' %}<a class="btn btn-quiet" href="/admin/automation/simulate">{{ icon('flow', 'i-sm') }}Symulator reguł</a>{% endif %}</div>
+  <div class="actions"><a class="btn btn-quiet" href="/organization">{{ icon('grid', 'i-sm') }}Pulpit organizacji</a></div>
 </header>
 <form class="filters card stats-filters" method="get" action="/stats" aria-label="Filtry statystyk">
   <label>Projekt<select class="input" name="project" data-autosubmit><option value="">Wszystkie ({{ managed|length }})</option>{% for pid in managed %}<option value="{{ pid }}" {% if pid == f.project %}selected{% endif %}>{{ pid }}</option>{% endfor %}</select></label>

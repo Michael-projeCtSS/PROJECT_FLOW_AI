@@ -53,6 +53,6 @@
 </div>{% endif %}
 <section class="card"><div class="card-head"><h2>{{ icon('clock') }}Historia decyzji</h2><span class="faint">wersje: {{ case.versions|join(', ') }}</span></div>
   <div class="table-wrap"><table class="table"><thead><tr><th>Czas (UTC)</th><th>Wersja</th><th>Operacja</th><th>Stan</th><th>Kto</th><th>Uzasadnienie</th></tr></thead>
-    <tbody>{% for h in case.history|reverse %}<tr><td>{{ h.at }}</td><td>v{{ h.version }}</td><td>{{ h.action }}</td><td>{{ states.get(h.from_state, '—') }} → {{ states[h.to_state] }}</td><td>{{ h.actor }}{% if h.role %} <span class="faint">({{ h.role|label }})</span>{% endif %}</td><td>{{ h.reason or '—' }}</td></tr>{% endfor %}</tbody></table></div>
+    <tbody>{% for h in case.history|reverse %}<tr><td class="nowrap">{{ h.at }}</td><td>v{{ h.version }}</td><td>{{ h.action }}</td><td>{{ states.get(h.from_state, '—') }} → {{ states[h.to_state] }}</td><td>{{ h.actor }}{% if h.role %} <span class="faint">({{ h.role|label }})</span>{% endif %}</td><td>{{ h.reason or '—' }}</td></tr>{% endfor %}</tbody></table></div>
 </section>
 {% endblock %}
