@@ -44,6 +44,12 @@ USERS = {  # username: (display name, department, role) — role accounts, no re
 OPERATOR = 'f-operator'
 
 
+def accounts() -> dict[str, str]:
+    """Every account of the scenario with the password the scenario sets (administrator, seven roles, data operator).
+    The login page of the management demo lists them only after checking each one against the account database."""
+    return {'admin': ADMIN_PASSWORD, **{u: USER_PASSWORD for u in USERS}, OPERATOR: ADMIN_PASSWORD}
+
+
 def _task(tid, title, dept, status, due, public=None):
     summary, pstatus, pdue, approved = public or (None, None, None, 'NO')
     return [PROJECT, tid, title, dept, f'Lider: {dept}', status, due, '2026-12-01', summary, pstatus, pdue, approved]
@@ -138,9 +144,9 @@ def text(page: str) -> str:
     return re.sub(r'\s+', ' ', html.unescape(re.sub(r'<[^>]+>', ' ', page)))
 
 
-def scenario(workdir: Path) -> list[dict]:
+def scenario(workdir: Path, home: Path | None = None) -> list[dict]:
     from .web.app import WebConfig, create_app
-    lay, _ = ops.prepare(workdir / 'home', 'LOCAL')
+    lay, _ = ops.prepare(home or workdir / 'home', 'LOCAL')
     root = lay.root
     (root / BASE).mkdir(parents=True, exist_ok=True)
     demo.write_workbook(root / f'{BASE}/harmonogram.xlsx', schedule())
@@ -339,10 +345,89 @@ def run(workdir: Path) -> list[dict]:
     return scenario(workdir)
 
 
+MARKER = '.pf-demo'
+MARKER_TEXT = 'ProjectFlow AI — katalog demonstracji (dane syntetyczne DEMO-F). Reset usuwa wyłącznie ten katalog.\n'
+
+
+class DemoError(RuntimeError):
+    pass
+
+
+def is_demo_home(home: Path) -> bool:
+    marker = Path(home) / MARKER
+    return marker.is_file() and marker.read_text(encoding='utf-8') == MARKER_TEXT
+
+
+LAUNCHER_LOGS = re.compile(r'(server-console|launcher-server|launcher-demo)\.log(\.1)?')
+
+
+def _only_launcher_logs(home: Path) -> bool:
+    """A directory the launcher has just created for the demo: nothing but its console log (written before the server
+    starts). Anything else — a configuration, databases, other logs — is data that must never be overwritten."""
+    for entry in home.iterdir():
+        if entry.name != 'logs' or not entry.is_dir() or any(not LAUNCHER_LOGS.fullmatch(f.name) for f in entry.iterdir()):
+            return False
+    return True
+
+
+def prepare_home(home: Path) -> list[dict]:
+    """Sprint 10 / ETAP I: the management demo — DEMO-F built into an ISOLATED directory marked as a demo."""
+    home = Path(home)
+    if home.exists() and any(home.iterdir()) and not is_demo_home(home) and not _only_launcher_logs(home):
+        raise DemoError(f'{home} nie jest pustym katalogiem demonstracji — odmowa (dane lokalne nie mogą zostać nadpisane).')
+    home.mkdir(parents=True, exist_ok=True)
+    (home / MARKER).write_text(MARKER_TEXT, encoding='utf-8')
+    work = Path(tempfile.mkdtemp(prefix='pf-demo-mgmt-'))
+    try:
+        steps = scenario(work, home=home)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    (home / 'demo-report.md').write_bytes(markdown(steps).encode('utf-8'))
+    return steps
+
+
+def _release_logs(home: Path) -> None:
+    """Close this process's log handlers writing into the demo directory (Windows cannot delete open files)."""
+    import logging
+    root = Path(home).resolve()
+    for logger in [logging.getLogger(), *[l for l in logging.root.manager.loggerDict.values() if isinstance(l, logging.Logger)]]:
+        for handler in list(logger.handlers):
+            target = getattr(handler, 'baseFilename', None)
+            if target and Path(target).resolve().is_relative_to(root):
+                logger.removeHandler(handler)
+                handler.close()
+
+
+def reset_home(home: Path) -> list[dict]:
+    """Delete and rebuild ONLY a directory carrying the demo marker; a running demo or any other directory is refused."""
+    home = Path(home)
+    if not is_demo_home(home):
+        raise DemoError(f'{home} nie jest katalogiem demonstracji (brak znacznika {MARKER}) — reset odrzucony.')
+    if (home / 'runtime.json').exists() or ops.running(ops.Layout(home)):
+        raise DemoError('Demonstracja działa — zatrzymaj ją przed resetem.')
+    _release_logs(home)
+    for child in home.iterdir():
+        if child.is_dir():
+            shutil.rmtree(child)
+        else:
+            child.unlink()
+    return prepare_home(home)
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description='DEMO-F: industrial automation project through the web forms (synthetic data)')
     p.add_argument('--report', type=Path, default=None)
+    p.add_argument('--prepare-home', type=Path, default=None, help='build the management demo into an empty directory')
+    p.add_argument('--reset-home', type=Path, default=None, help='rebuild a management demo directory (marker required)')
     args = p.parse_args(argv)
+    if args.prepare_home or args.reset_home:
+        try:
+            steps = prepare_home(args.prepare_home) if args.prepare_home else reset_home(args.reset_home)
+        except (DemoError, ops.OpsError) as exc:
+            print(f'Błąd: {exc}', file=sys.stderr)
+            return 2
+        print(f'Demonstracja gotowa ({len(steps)} kroków).')
+        return 0
     work = Path(tempfile.mkdtemp(prefix='pf-demo-f-'))
     try:
         steps = run(work)

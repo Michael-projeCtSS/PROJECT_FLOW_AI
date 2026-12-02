@@ -101,28 +101,61 @@ class WebSocket:
 
 
 class Browser:
+    STARTUP_SECONDS, ATTEMPTS = 45, 2  # Sprint 10: a cold Chrome on a CI runner needed more than the former 10 s
+
     def __init__(self, executable: str):
-        self.profile = tempfile.mkdtemp(prefix='pf-browser-')
-        self.proc = subprocess.Popen([executable, '--headless=new', '--remote-debugging-port=0', f'--user-data-dir={self.profile}',
-                                      '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-gpu',
-                                      '--disable-features=Translate', '--hide-scrollbars',
-                                      # containers (root) and Linux CI runners without user namespaces: headless Chrome visits only
-                                      # the local test server with synthetic data there
-                                      *(['--no-sandbox'] if (hasattr(os, 'geteuid') and os.geteuid() == 0)
-                                        or (os.environ.get('CI') == 'true' and sys.platform.startswith('linux')) else []), 'about:blank'],
-                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        port_file = Path(self.profile) / 'DevToolsActivePort'
-        for _ in range(200):
-            if port_file.exists() and port_file.read_text().strip():
+        port, last_error = None, ''
+        for _ in range(self.ATTEMPTS):
+            port, last_error = self._start(executable)
+            if port:
                 break
-            time.sleep(0.05)
-        port = int(port_file.read_text().split()[0])
+            self._stop_process()
+        if not port:
+            raise RuntimeError(f'przeglądarka nie udostępniła portu DevTools w {self.STARTUP_SECONDS} s ({last_error})')
         targets = json.loads(urllib.request.urlopen(f'http://127.0.0.1:{port}/json/list', timeout=10).read())
         page = next(t for t in targets if t['type'] == 'page')
         self.ws = WebSocket(page['webSocketDebuggerUrl'])
         self.next_id, self.events = 0, []
         for method in ('Page.enable', 'Runtime.enable', 'Log.enable', 'Network.enable'):
             self.call(method)
+
+    def _start(self, executable: str) -> tuple[int | None, str]:
+        """Launch with a fresh profile; wait for DevToolsActivePort or an early exit (reported with stderr)."""
+        self.profile = tempfile.mkdtemp(prefix='pf-browser-')
+        log = Path(self.profile).parent / (Path(self.profile).name + '.stderr')
+        self._log = log
+        with log.open('wb') as err:
+            self.proc = subprocess.Popen([executable, '--headless=new', '--remote-debugging-port=0', f'--user-data-dir={self.profile}',
+                                          '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-gpu',
+                                          '--disable-features=Translate', '--hide-scrollbars', '--disable-dev-shm-usage',
+                                          # containers (root) and Linux CI runners without user namespaces: headless Chrome visits only
+                                          # the local test server with synthetic data there
+                                          *(['--no-sandbox'] if (hasattr(os, 'geteuid') and os.geteuid() == 0)
+                                            or (os.environ.get('CI') == 'true' and sys.platform.startswith('linux')) else []), 'about:blank'],
+                                         stdout=subprocess.DEVNULL, stderr=err)
+        port_file = Path(self.profile) / 'DevToolsActivePort'
+        end = time.time() + self.STARTUP_SECONDS
+        while time.time() < end:
+            try:
+                text = port_file.read_text().strip() if port_file.exists() else ''
+            except OSError:
+                text = ''
+            if text:
+                return int(text.split()[0]), ''
+            if self.proc.poll() is not None:
+                break
+            time.sleep(0.1)
+        tail = log.read_bytes()[-400:].decode('utf-8', 'replace') if log.exists() else ''
+        return None, f'kod wyjścia {self.proc.poll()}, stderr: {tail.strip() or "brak"}'
+
+    def _stop_process(self) -> None:
+        if self.proc.poll() is None:
+            self.proc.kill()
+            try:
+                self.proc.wait(5)
+            except subprocess.TimeoutExpired:
+                pass
+        shutil.rmtree(self.profile, ignore_errors=True)
 
     def call(self, method: str, **params):
         self.next_id += 1
@@ -208,6 +241,7 @@ class Browser:
         except subprocess.TimeoutExpired:
             self.proc.kill()
         shutil.rmtree(self.profile, ignore_errors=True)
+        Path(self._log).unlink(missing_ok=True)
 
 
 METRICS = """(() => {
@@ -229,6 +263,53 @@ def login(b: Browser, base: str, username: str, password: str) -> bool:
          "document.querySelector('form[action=\"/login\"]').submit()")
     b.wait_for('Page.loadEventFired')
     return '/login' not in b.js('location.pathname')
+
+
+def _load(b: Browser, script: str) -> None:
+    """Run a script that starts a navigation (a real click / form submission) and wait for the next page."""
+    b.events = [e for e in b.events if e.get('method') != 'Page.loadEventFired']
+    b.js(script)
+    b.wait_for('Page.loadEventFired')
+
+
+def demo_logins(base: str, wrong_password_for: str | None = None) -> dict:
+    """Sprint 10 (P0 login): every account listed in the "Konta demonstracyjne" panel of an isolated demo, in a real
+    browser: click "Wypełnij" (app.js fills the form), click "Zaloguj się" (normal form, CSRF, authentication), check the
+    page after login, log out, log in again; optionally a wrong password first. Nothing is injected into the session."""
+    executable = find_browser()
+    if not executable:
+        return {'skipped': 'brak przeglądarki Chrome/Edge w systemie'}
+    b = Browser(executable)
+    rows = []
+    try:
+        b.goto(base + '/login')
+        accounts = b.js("[...document.querySelectorAll('[data-demo-fill]')].map(x => x.dataset.username)") or []
+        if wrong_password_for:
+            b.js(f"document.querySelector('#username').value = {json.dumps(wrong_password_for)};"
+                 "document.querySelector('#password').value = 'zle-haslo-demo-123';")
+            _load(b, "document.querySelector('form[action=\"/login\"] button[type=submit]').click()")
+            rows.append({'user': wrong_password_for, 'wrong_password_rejected': b.js('location.pathname') == '/login' and
+                         'Nieprawidłowy login lub hasło' in (b.js('document.body.innerText') or '')})
+        for username in accounts:
+            row = {'user': username}
+            for attempt in ('first', 'again'):
+                b.goto(base + '/login')
+                b.errors()
+                b.js(f"document.querySelector('[data-demo-fill][data-username={json.dumps(username)}]').click()")
+                row[f'{attempt}_filled'] = b.js("document.querySelector('#username').value") == username and bool(b.js(
+                    "document.querySelector('#password').value"))
+                _load(b, "document.querySelector('form[action=\"/login\"] button[type=submit]').click()")
+                row[f'{attempt}_path'] = b.js('location.pathname')
+                row[f'{attempt}_logged_in'] = row[f'{attempt}_path'] != '/login' and bool(b.js("!!document.querySelector('form[action=\"/logout\"]')"))
+                row[f'{attempt}_text'] = (b.js('document.body.innerText') or '')[:4000]
+                row[f'{attempt}_errors'] = b.errors()
+                if row[f'{attempt}_logged_in']:  # the confirmation dialog is a convenience of app.js; the POST is the real one
+                    _load(b, "document.querySelector('form[action=\"/logout\"]').submit()")
+                    row[f'{attempt}_logged_out'] = b.js('location.pathname') == '/login'
+            rows.append(row)
+    finally:
+        b.close()
+    return {'browser': Path(executable).name, 'base': base, 'accounts': rows}
 
 
 def run(base: str, users: dict, viewports: list[str], themes: list[str], shots: Path | None, keyboard: bool, shot_filter: str = '') -> dict:

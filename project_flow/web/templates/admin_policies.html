@@ -1,0 +1,21 @@
+{% extends 'base.html' %}{% from '_ui.html' import icon %}
+{% block title %}Polityki dostępu{% endblock %}
+{% block content %}
+<header class="ws-head"><div><h1>Polityki dostępu (konfiguracja pilotażowa)</h1>
+  <p class="faint">Propozycje Product Ownera na pilotaż — nie zatwierdzona polityka firmy. Zmiana wymaga zmiany kodu z testem i przeglądem (nie przełącznika w ustawieniach).</p></div></header>
+<div class="ws-grid">
+<section class="card"><div class="card-head"><h2>{{ icon('shield') }}Pola współdzielone kart urządzeń</h2></div>
+  <div class="card-body"><p class="ws-note">Rekord innego działu powiązany z Twoim urządzeniem jawnie skonfigurowaną relacją pokazywany jest tylko z polami z listy — na kartach „Urządzenia i I/O” oraz w widokach FAT/SAT i Rejestr zmian (oznaczenie „udostępniony przez relację”). Asystent, wyszukiwarka i raporty działu stosują regułę rekordu bez tego wyjątku.</p>
+    <dl class="ws-kv">{% for kind, fields in relation_fields.items() %}<dt>{{ kind|label }}</dt><dd>{{ fields|join(', ') }}</dd>{% endfor %}</dl>
+    <p class="ws-note">Rozszerzenie listy: decyzja PO + zmiana `acl.RELATION_FIELDS` z testem `tests/test_device_cards_acl.py` (przegląd kodu). Administrator aplikacji nie może jej poszerzyć.</p></div></section>
+<section class="card"><div class="card-head"><h2>{{ icon('clock') }}Dostęp awaryjny</h2></div>
+  <div class="card-body"><dl class="ws-kv"><dt>Domyślnie</dt><dd>{{ default_hours }} h</dd><dt>Maksymalnie</dt><dd>{{ max_hours }} h (wcześniej {{ previous_max }} h — wcześniejsze nadania nie zostały skrócone)</dd>
+    <dt>Wymagane</dt><dd>uzasadnienie (min. 10 znaków), nadanie z konsoli systemu</dd><dt>Wygaśnięcie</dt><dd>automatyczne (zegar rzeczywisty), audyt EMERGENCY_ACCESS_EXPIRED</dd>
+    <dt>Po zakończeniu</dt><dd>przegląd administratora innego niż użytkownik dostępu (EMERGENCY_ACCESS_REVIEWED)</dd></dl></div></section>
+</div>
+<section class="card ws-section"><div class="card-head"><h2>{{ icon('database') }}Rejestr dostępów awaryjnych</h2></div>
+  {% if emergency %}<div class="table-wrap"><table class="table"><thead><tr><th>Osoba</th><th>Projekt / rola</th><th>Okres</th><th>Stan</th><th>Przegląd</th></tr></thead><tbody>
+  {% for g in emergency %}<tr><td>{{ g.username }}</td><td>{{ g.project_id }} · {{ g.role|label }}</td><td>{{ g.granted_at|local }} – {{ g.expires_at|local }}{% if g.legacy_policy %} <span class="badge warn plain">wcześniejsza polityka</span>{% endif %}</td>
+    <td>{{ 'aktywny' if not g.ended_at else g.end_reason }}</td><td>{% if g.reviewed_at %}{{ g.reviewed_by }} · {{ g.reviewed_at|local }}{% elif g.ended_at %}<a href="/admin#admin-attention">do przeglądu</a>{% else %}—{% endif %}</td></tr>{% endfor %}
+  </tbody></table></div>{% else %}<p class="ws-empty">Brak dostępów awaryjnych.</p>{% endif %}</section>
+{% endblock %}

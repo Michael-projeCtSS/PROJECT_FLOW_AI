@@ -56,7 +56,12 @@ def defaults(conn: sqlite3.Connection, template: str, today: date) -> dict:
     return {'template': template if template in TEMPLATES else 'custom', 'project_id': '', 'name': '', 'customer': '', 'description': '',
             'planned_start': today.isoformat() if tpl['weeks'] else '',
             'planned_end': (today + timedelta(weeks=tpl['weeks'])).isoformat() if tpl['weeks'] else '',
-            'manager_user_id': '', 'participants': [], 'departments': chosen, 'source_path': '', 'status': 'PLANNED'}
+            'manager_user_id': '', 'participants': [], 'departments': chosen, 'source_path': '', 'status': _default_status(conn)}
+
+
+def _default_status(conn: sqlite3.Connection) -> str:
+    from . import org_settings
+    return org_settings.get(conn, 'default_status')
 
 
 def missing_departments(conn: sqlite3.Connection, template: str) -> list[str]:

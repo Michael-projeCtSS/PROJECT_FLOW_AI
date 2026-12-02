@@ -29,7 +29,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from .. import reports
 from ..store import connect as connect_data
 from .. import approvals, automate, connect, control, scheduler
-from . import auth, data
+from . import auth, data, demo_accounts
 from .i18n import column, dept_tone, initials, t, tone
 
 HERE = Path(__file__).parent
@@ -45,16 +45,17 @@ MORE_NAV = (('project', 'Harmonogram projektu', 'calendar'), ('notifications', '
             ('flow', 'Przepływ informacji', 'flow'), ('reports', 'Raporty', 'chart'), ('history', 'Historia zmian', 'clock'),
             ('reminders', 'Przypomnienia', 'clock'), ('data-sources', 'Źródła danych', 'database'))
 ADMIN_NAV = (  # (group, ((href, label, icon, active key), ...))
-    ('Ludzie i dostęp', (('/admin/users', 'Użytkownicy', 'user', 'admin-users'), ('/admin/access-requests', 'Wnioski o dostęp', 'check', 'admin-access'),
-                         ('/admin/organization', 'Działy', 'grid', 'admin-org'))),
+    ('Organizacja', (('/admin/settings', 'Ustawienia organizacji', 'settings', 'admin-settings'), ('/admin/organization', 'Działy', 'grid', 'admin-org'),
+                     ('/admin/dictionaries', 'Słowniki', 'copy', 'admin-dictionaries'), ('/admin/policies', 'Polityki dostępu', 'shield', 'admin-policies'))),
+    ('Ludzie i dostęp', (('/admin/users', 'Użytkownicy', 'user', 'admin-users'), ('/admin/access-requests', 'Wnioski o dostęp', 'check', 'admin-access'))),
     ('Projekty i dane', (('/admin/projects', 'Projekty', 'folder', 'admin-projects'), ('/admin/sources', 'Źródła danych', 'file', 'admin-sources'),
                          ('/admin/templates', 'Szablony importu', 'copy', 'admin-templates'),
                          ('/admin/source-locations', 'Lokalizacje źródeł', 'folder', 'admin-locations'))),
     ('Automatyzacja', (('/admin/automation', 'Reguły automatyzacji', 'spark', 'admin-automation'),
                        ('/admin/scheduler', 'Harmonogram zadań', 'calendar', 'admin-scheduler'))),
-    ('System', (('/admin/integrations', 'Integracje', 'grid', 'admin-integrations'), ('/admin/operations', 'Operacje i kopie', 'database', 'admin-operations'),
+    ('System', (('/admin/diagnostics', 'Centrum diagnostyki', 'database', 'admin-diagnostics'), ('/admin/integrations', 'Integracje', 'grid', 'admin-integrations'), ('/admin/operations', 'Operacje i kopie', 'database', 'admin-operations'),
                 ('/admin/mail', 'Poczta — konfiguracja', 'mail', 'admin-mail'), ('/admin/ai', 'Dostawcy AI', 'settings', 'admin-ai'),
-                ('/admin', 'Diagnostyka', 'database', 'admin'), ('/admin/audit', 'Historia operacji', 'clock', 'admin-audit'))),
+                ('/admin', 'Pulpit administratora', 'home', 'admin'), ('/admin/audit', 'Historia operacji', 'clock', 'admin-audit'))),
 )
 
 
@@ -87,10 +88,15 @@ class WebConfig:
     mode: str = ''                  # DEMO / LOCAL / TEST (Sprint 08 / ETAP F); '' = derived from `demo`
     home: Path | None = None        # LOCAL/TEST home directory (backups, diagnostics)
     setup_token: str | None = None  # first-run wizard code printed in the console while no administrator exists
+    control_token: str | None = None  # Sprint 10: launcher control channel (runtime.json); None = no shutdown endpoint
+    instance: str = ''              # fingerprint of the installation identity, answered by /healthz
+    demo_accounts: dict = field(default_factory=dict)  # isolated demo only: {username: password} of THIS session (login page panel)
 
     def __post_init__(self):
         if not self.mode:
             self.mode = 'DEMO' if self.demo else 'LOCAL'
+        if self.demo_accounts and not (self.demo and self.mode == 'DEMO'):
+            raise ValueError('demo accounts are shown only in an isolated demo (never LOCAL, TEST or COMPANY)')
 
 
 class LoginRequired(Exception):
@@ -117,6 +123,8 @@ def create_app(cfg: WebConfig) -> FastAPI:
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=list(cfg.allowed_hosts))
     app.mount('/static', StaticFiles(directory=str(HERE / 'static')), name='static')
     throttle = auth.LoginThrottle()
+    # Sprint 10: login page panel of the isolated demo — passwords checked against the database now (demo_accounts.py)
+    demo_panel = demo_accounts.verified(cfg.auth_db, cfg.demo_accounts) if cfg.demo and cfg.demo_accounts else []
 
     @app.middleware('http')
     async def security_headers(request: Request, call_next):
@@ -156,7 +164,7 @@ def create_app(cfg: WebConfig) -> FastAPI:
         user = getattr(request.state, 'user', None)
         base = {'user': user, 'demo': cfg.demo, 'today_text': polish_date(cfg.clock()),
                 'now_local': reports.warsaw(cfg.clock()).strftime('%d.%m.%Y %H:%M'), 'csrf': user['csrf'] if user else '',
-                'path': request.url.path, 'access': None, 'source': None, 'active': ''}
+                'path': request.url.path, 'access': None, 'source': None, 'active': '', 'org_logo': getattr(app.state, 'org_logo_sha', None)}
         return templates.TemplateResponse(request, name, {**base, **ctx}, status_code=status)
 
     view_gate = threading.Lock()  # PF-008: see project_page
@@ -227,7 +235,11 @@ def create_app(cfg: WebConfig) -> FastAPI:
 
     def login_form(request: Request, error: str = '', status: int = 200) -> HTMLResponse:
         token = secrets.token_urlsafe(32)
-        response = render(request, 'login.html', {'login_csrf': token, 'error': error}, status)
+        panel = []
+        if cfg.demo and demo_panel:
+            with dbs() as (_, aconn):
+                panel = demo_accounts.current(aconn, demo_panel)
+        response = render(request, 'login.html', {'login_csrf': token, 'error': error, 'demo_panel': panel}, status)
         response.set_cookie(LOGIN_COOKIE, token, httponly=True, samesite='strict', secure=cfg.secure_cookies, path='/login')
         return response
 
@@ -245,7 +257,7 @@ def create_app(cfg: WebConfig) -> FastAPI:
         if not auth.same(form.get('csrf'), request.cookies.get(LOGIN_COOKIE)):
             return render(request, 'error.html', {'title': 'Sesja formularza wygasła',
                                                   'message': 'Odśwież stronę logowania i spróbuj ponownie.'}, 403)
-        username = form.get('username', '')[:40]
+        username = form.get('username', '').strip().lower()[:40]  # logins are lowercase (control.USERNAME); copied spaces do not matter
         if throttle.blocked(username):
             return login_form(request, 'Zbyt wiele nieudanych prób. Spróbuj ponownie za kilka minut.', 429)
         with dbs() as (_, aconn):
@@ -273,6 +285,32 @@ def create_app(cfg: WebConfig) -> FastAPI:
         response = RedirectResponse('/login', status_code=303)
         response.delete_cookie(SESSION_COOKIE, path='/')
         return response
+
+    # --- Sprint 10: launcher control channel (docs/DEPLOYMENT_ARCHITECTURE.md) ---
+
+    @app.get('/healthz')
+    def healthz():
+        """Readiness for the launcher: both databases answer; no login, no project data, no secrets."""
+        from .admin import APP_VERSION
+        try:
+            with dbs() as (d, a):
+                d.execute('SELECT 1').fetchone()
+                a.execute('SELECT 1').fetchone()
+        except Exception:  # noqa: BLE001 - not ready
+            return JSONResponse({'status': 'starting', 'app': 'ProjectFlow AI'}, status_code=503)
+        return JSONResponse({'status': 'ok', 'app': 'ProjectFlow AI', 'version': APP_VERSION, 'mode': cfg.mode, 'instance': cfg.instance})
+
+    @app.post('/__ops/shutdown')
+    def ops_shutdown(request: Request):
+        if not cfg.control_token:
+            raise StarletteHTTPException(status_code=404)
+        if not secrets.compare_digest(request.headers.get('x-pf-control', ''), cfg.control_token):
+            return JSONResponse({'error': 'forbidden'}, status_code=403)
+        stop = getattr(app.state, 'request_shutdown', None)
+        if stop is None:
+            return JSONResponse({'error': 'not running under the launcher'}, status_code=409)
+        stop()
+        return JSONResponse({'status': 'stopping'}, status_code=202)
 
     # --- navigation ---
 
@@ -451,6 +489,8 @@ def create_app(cfg: WebConfig) -> FastAPI:
     install_wizard(app, cfg, dbs, user_of, render)  # before /admin/projects/{pid}: '/wizard' is not a project code
     from .admin import install as install_admin
     install_admin(app, cfg, dbs, user_of, render)
+    from .org_views import install as install_org
+    install_org(app, cfg, dbs, user_of, render)
     from .workspace_views import install as install_workspace
     install_workspace(app, cfg, dbs, user_of, render, project_page)
     # one source of truth: migrate registry.json once into the control database, then serve the engine from it

@@ -38,5 +38,5 @@
     </tbody></table></div>
   {% else %}{{ empty('Brak testów dla wybranych filtrów' if view.all else 'Brak testów FAT/SAT w Twoim zakresie', 'Testy pochodzą ze źródła typu „Commissioning” (lista testów FAT/SAT).', 'shield') }}{% endif %}
 </section>
-<p class="ws-note">Decyzje wymagające akceptacji (np. odbiór z uwagami) prowadź w <a href="/approvals">Zatwierdzeniach</a>. Stany: zaliczony, niezaliczony, zablokowany, nieprzeprowadzony, brak danych; tekst wyniku, którego system nie rozpoznaje, jest pokazany dosłownie.</p>
+<p class="ws-note">Decyzje wymagające akceptacji (np. odbiór z uwagami) prowadź w <a href="/approvals">Zatwierdzeniach</a>. Stany: zaliczony, niezaliczony, zablokowany, nieprzeprowadzony, brak danych; tekst wyniku, którego system nie rozpoznaje, jest pokazany dosłownie. Klasyfikacja wyników: {{ ('słownik organizacji v' ~ view.dictionary_version ~ ' + wartości wbudowane') if view.dictionary_version else 'wartości wbudowane' }}.</p>
 {% endblock %}

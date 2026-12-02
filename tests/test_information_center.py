@@ -52,8 +52,8 @@ def audit(conn, action):
 def test_emergency_access_expires_at_read_time_and_maintenance_restores_the_previous_role(plant):
     conn = ctl(plant)
     try:
-        with pytest.raises(control.ControlError, match='od 1 do 72'):
-            control.emergency_access(conn, 'uat-zakupy', PID, 'PROJECT_MANAGER', 'kierownik niedostępny w delegacji', hours=100)
+        with pytest.raises(control.ControlError, match='od 1 do 24'):  # Sprint 10 pilot policy: 24 h at most (was 72 h)
+            control.emergency_access(conn, 'uat-zakupy', PID, 'PROJECT_MANAGER', 'kierownik niedostępny w delegacji', hours=25)
         past = datetime.now(timezone.utc) - timedelta(hours=3)
         expires = control.emergency_access(conn, 'uat-zakupy', PID, 'PROJECT_MANAGER', 'kierownik niedostępny w delegacji', hours=1, now=past)
         assert expires < store.utc_stamp(datetime.now(timezone.utc))

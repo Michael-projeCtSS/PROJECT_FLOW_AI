@@ -1,6 +1,8 @@
 # Consistent LF line endings across Windows, Linux CI and other agents.
 * text=auto eol=lf
 *.ps1 text eol=crlf
+*.bat text eol=crlf
+*.cmd text eol=crlf
 *.xlsx binary
 *.xlsm binary
 *.xls binary

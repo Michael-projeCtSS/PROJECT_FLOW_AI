@@ -27,7 +27,8 @@ def install(app, cfg, dbs, user_of, render, read_form, one, admin_of) -> None:
     @app.middleware('http')
     async def first_run(request: Request, call_next):
         """While no administrator exists in LOCAL/TEST mode, every page leads to the first-run wizard."""
-        if cfg.setup_token and not request.url.path.startswith(('/setup', '/static/')) and needed():
+        # Sprint 10: the launcher's readiness and stop endpoints work before the first administrator exists
+        if cfg.setup_token and not request.url.path.startswith(('/setup', '/static/', '/healthz', '/__ops/')) and needed():
             return RedirectResponse('/setup', status_code=303)
         return await call_next(request)
 

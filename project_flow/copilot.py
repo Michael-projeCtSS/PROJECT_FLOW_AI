@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from datetime import date, datetime, timedelta
 
-from . import acl, connect, control, core, reports, store
+from . import acl, connect, control, core, dictionaries, reports, store
 from .ai import contract as ai_contract
 from .ai import policy as ai_policy
 from .ai import service as ai_service
@@ -54,6 +54,7 @@ class Context:
     evidence: dict = field(default_factory=dict)
     extra: list = field(default_factory=list)  # Sprint 09: additional tasks created in the app, visible to the user
     username: str = ''
+    test_words: dict = field(default_factory=dict)  # Sprint 10: active organisation dictionary for FAT/SAT results
 
     def cite(self, kind: str, key: str, text: str) -> str:
         """Register one evidence item (with provenance) and return its id."""
@@ -94,7 +95,8 @@ def build_context(conn_ctl, conn_data, user: dict, project_id: str, now: datetim
     extra = local_tasks.listing(conn_data, conn_ctl, user, project_id)  # same ACL as the views (docs/EXTRA_TASKS.md)
     origin = {**ps['origin'], **{('LocalTask', t['task_key']): 'aplikacja ProjectFlow' for t in extra}}
     return Context(project_id, role[0], scope, reports.warsaw(now).date(), ps['status'], [ps['primary'], *ps['sources']], state, raw,
-                   origin, {u['source_id']: u.get('snapshot_id') for u in ps['used']}, events, extra=extra, username=user.get('username', ''))
+                   origin, {u['source_id']: u.get('snapshot_id') for u in ps['used']}, events, extra=extra, username=user.get('username', ''),
+                   test_words=dictionaries.test_words(dictionaries.active(conn_ctl)['content']))
 
 
 # --- answer composition ----------------------------------------------------------------------------------------
@@ -372,7 +374,7 @@ class DeterministicProvider(Provider):
         tests = {k: (f, False) for k, f in ctx.of('Commissioning').items()}  # record rule (A06); shared tests: device cards and the FAT/SAT view
         open_rows = []
         for k, (f, shared) in sorted(tests.items()):
-            state = test_state(f.get('test_result'))
+            state = test_state(f.get('test_result'), ctx.test_words)
             if state != 'PASSED':
                 eid = ctx.cite('Commissioning', k, f"{f.get('test_type', '')} · {f.get('device', '')} · wynik: {f.get('test_result') or 'brak'}")
                 open_rows.append(f"{k} {f.get('test_type', '')} urządzenie {f.get('device', '')}: {TEST_STATES[state]}"

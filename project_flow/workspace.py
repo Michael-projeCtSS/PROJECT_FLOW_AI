@@ -48,10 +48,13 @@ TEST_EXTRA = {'performed_by': ('performed_by', 'executor', 'tester', 'wykonawca'
               'nonconformity': ('nonconformity', 'nonconformities', 'ncr', 'niezgodnosci')}
 
 
-def test_state(value) -> str:
+def test_state(value, extra: dict | None = None) -> str:
+    """`extra`: the ACTIVE organisation dictionary (dictionaries.test_words) — validated against these built-ins."""
     text = re.sub(r'\s+', ' ', str(value or '')).strip().casefold().rstrip('.!;:')
     if not text:
         return 'NO_DATA'
+    if extra and text in extra:
+        return extra[text]
     return _TEST_LOOKUP.get(text, 'UNRECOGNISED')
 
 
@@ -73,6 +76,8 @@ class Workspace:
     mail: list = field(default_factory=list)     # correspondence of this project waiting for a reaction (coordinator)
     seen_event: int | None = None   # last change event the user marked as reviewed (None = never)
     extra: list = field(default_factory=list)    # additional tasks created in the app (local_tasks), visible to the user
+    test_words: dict = field(default_factory=dict)  # Sprint 10: active organisation dictionary for FAT/SAT results
+    dictionary_version: int | None = None
 
     @property
     def is_pm(self) -> bool:
@@ -222,7 +227,7 @@ def fat_sat(ws: Workspace, kind: str = '', device: str = '', query: str = '', st
         seen.add(key)
         dev = f.get('device', '')
         row = {'test_id': key, 'device': dev, 'test_type': (f.get('test_type') or '').upper(), 'planned_date': f.get('planned_date') or '',
-               'result_text': f.get('test_result') or '', 'state': test_state(f.get('test_result')), 'shared': shared,
+               'result_text': f.get('test_result') or '', 'state': test_state(f.get('test_result'), ws.test_words), 'shared': shared,
                'origin': ws.source_of('Commissioning', key), 'card': dev in cards,
                'documents': sorted(signals_doc.get(dev, ())), 'extra': {}}
         if not shared:
@@ -249,6 +254,7 @@ def fat_sat(ws: Workspace, kind: str = '', device: str = '', query: str = '', st
              and (not q or q in ' '.join([r['test_id'], r['device'], r['result_text'], *map(str, r['extra'].values())]).casefold())]
     shown.sort(key=lambda r: (r['state'] == 'PASSED', r['planned_date'] or '9999', r['test_id']))
     return {'rows': shown, 'all': len(rows), 'summary': summary, 'devices': sorted({r['device'] for r in rows if r['device']}),
+            'dictionary_version': ws.dictionary_version,
             'available': bool(rows) or any(s.get('type') == 'Commissioning' for s in ws.sources)}
 
 

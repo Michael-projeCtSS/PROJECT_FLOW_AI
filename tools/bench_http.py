@@ -1,7 +1,7 @@
 """PF-008: HTTP latency of the dashboard on a real Uvicorn server — alone, with 4 concurrent users, during imports and
 during backups. Synthetic DEMO workspace with an enlarged schedule; nothing leaves 127.0.0.1.
 
-    python tools/bench_http.py [--tasks 2000] [--rounds 20] [--markdown docs/PERFORMANCE-results.md]
+    python tools/bench_http.py [--tasks 2000] [--rounds 20] [--users 4] [--markdown docs/PERFORMANCE-results.md]
 
 Runs against whatever `project_flow` is importable (use PYTHONPATH to compare two trees). Prints a Markdown table.
 """
@@ -68,6 +68,7 @@ def main(argv=None) -> int:
     p = argparse.ArgumentParser()
     p.add_argument('--tasks', type=int, default=2000)
     p.add_argument('--rounds', type=int, default=20)
+    p.add_argument('--users', type=int, default=4, help='Sprint 10: concurrent users (sessions of the four role accounts, cycled)')
     p.add_argument('--markdown', type=Path)
     args = p.parse_args(argv)
     base_dir = Path(tempfile.mkdtemp(prefix='pf-bench-'))
@@ -103,8 +104,9 @@ def main(argv=None) -> int:
         for t in threads:
             t.join()
         return out
-    users = [login(base, u) for u in ('kierownik', 'automatyk', 'zakupy', 'monter')]
-    results['4 użytkowników równolegle'] = wave(users, max(5, args.rounds // 2))
+    names = ('kierownik', 'automatyk', 'zakupy', 'monter')
+    users = [login(base, names[i % len(names)]) for i in range(args.users)]
+    results[f'{args.users} użytkowników równolegle'] = wave(users, max(5, args.rounds // 2))
 
     def background(job, stop):
         while not stop.is_set():
@@ -140,6 +142,9 @@ def main(argv=None) -> int:
     print(text)
     if args.markdown:
         args.markdown.write_text(text, encoding='utf-8')
+    time.sleep(0.5)  # the server thread closes its databases
+    import shutil
+    shutil.rmtree(base_dir, ignore_errors=True)  # synthetic workspace only (tempfile.mkdtemp above)
     return 0
 
 

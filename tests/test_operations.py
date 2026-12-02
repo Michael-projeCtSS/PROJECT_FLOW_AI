@@ -287,7 +287,7 @@ def test_explicit_port_wins_over_the_configuration_in_local_mode(tmp_path, monke
     listener disagreed with what the operator asked for."""
     import uvicorn
     from project_flow.web.__main__ import main as web_main
-    started = []
-    monkeypatch.setattr(uvicorn, 'run', lambda app, host, port, log_level: started.append((host, port)))
+    started = []  # Sprint 10: the launcher-controlled server (uvicorn.Server) replaced uvicorn.run
+    monkeypatch.setattr(uvicorn.Server, 'run', lambda self, *a, **k: started.append((self.config.host, self.config.port)))
     assert web_main(['--local', '--home', str(tmp_path / 'pf'), '--port', '8799']) == 0
     assert started == [('127.0.0.1', 8799)]
