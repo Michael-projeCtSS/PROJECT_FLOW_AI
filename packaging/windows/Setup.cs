@@ -383,6 +383,44 @@ namespace ProjectFlow.Setup
             return data;
         }
 
+        // The copy a rollback restores: the requested one, else the one recorded when this version first opened the data, else
+        // (not opened yet) the newest — the same order as ops._restore_point; never another copy instead of a named one.
+        static string RestorePoint(string data, string request, string current)
+        {
+            string app = Path.Combine(data, "app_version.json"), dir = Path.Combine(data, "backups"), named = null;
+            if (File.Exists(request)) named = Str(File.ReadAllText(request, Encoding.UTF8), "pre_upgrade");
+            if (named == null && File.Exists(app))
+            {
+                string a = File.ReadAllText(app, Encoding.UTF8);
+                if (Str(a, "version") == current) named = Str(a, "pre_upgrade");
+            }
+            if (named != null)
+            {
+                string path = Path.Combine(dir, named);
+                if (!Regex.IsMatch(named, "^pf-backup-[0-9]{8}T[0-9]{6}Z(-[0-9]{1,3})?-pre_upgrade\\.zip$") || !File.Exists(path))
+                    throw new SetupException(2, "Brak kopii PRE_UPGRADE tej aktualizacji (" + named + ") — wycofanie przerwane, nic nie zmieniono.");
+                return path;
+            }
+            string[] backups = Directory.Exists(dir) ? Directory.GetFiles(dir, "pf-backup-*-pre_upgrade.zip") : new string[0];
+            if (backups.Length == 0) throw new SetupException(2, "Brak kopii PRE_UPGRADE — wycofanie przerwane, nic nie zmieniono.");
+            Array.Sort(backups, delegate(string x, string y)
+            {   // creation stamp in the name, then the file time (copies made in the same second)
+                int c = string.CompareOrdinal(Path.GetFileName(x).Split('-')[2], Path.GetFileName(y).Split('-')[2]);
+                return c != 0 ? c : File.GetLastWriteTimeUtc(x).CompareTo(File.GetLastWriteTimeUtc(y));
+            });
+            return backups[backups.Length - 1];
+        }
+
+        // An administrator confirmed exactly this upgrade (upgrade_decision.json, written by the application).
+        static bool Confirmed(string data, string current)
+        {
+            string app = Path.Combine(data, "app_version.json"), decision = Path.Combine(data, "upgrade_decision.json");
+            if (!File.Exists(app) || !File.Exists(decision) || current == null) return false;
+            string a = File.ReadAllText(app, Encoding.UTF8), d = File.ReadAllText(decision, Encoding.UTF8);
+            return Str(a, "version") == current && Str(d, "decision") == "CONFIRMED" && Str(d, "version") == current
+                && Str(a, "pre_upgrade") == Str(d, "pre_upgrade");
+        }
+
         public static string Rollback(string target, Options o)
         {
             string parent = Path.GetDirectoryName(target), name = Path.GetFileName(target), data = Path.GetFullPath(DefaultData(o)).TrimEnd('\\');
@@ -394,16 +432,17 @@ namespace ProjectFlow.Setup
                 if (!Directory.Exists(prev)) throw new SetupException(2, "Brak poprzedniej wersji programu do przywrócenia (aktualizacja została zatwierdzona).");
                 RequireLauncherClosed(o.WaitLauncher ? 180 : 0);
                 StopApp(data);
+                if (Confirmed(data, InstalledVersion(target)))  // the previous version may be only partly removed
+                    throw new SetupException(2, "Aktualizacja została zatwierdzona — wycofanie przerwane, nic nie zmieniono.");
                 if (HasData(data))
                 {   // the previous program must accept its PRE_UPGRADE backup BEFORE anything is changed
-                    string[] backups = Directory.Exists(Path.Combine(data, "backups")) ? Directory.GetFiles(Path.Combine(data, "backups"), "pf-backup-*-pre_upgrade.zip") : new string[0];
-                    if (backups.Length == 0) throw new SetupException(2, "Brak kopii PRE_UPGRADE — wycofanie przerwane, nic nie zmieniono.");
-                    Array.Sort(backups);
-                    if (RunPython(prev, data, "verify", backups[backups.Length - 1]) != 0)
+                    string archive = RestorePoint(data, request, InstalledVersion(target));
+                    if (RunPython(prev, data, "verify", archive) != 0)
                         throw new SetupException(2, "Kopia PRE_UPGRADE nie przeszła weryfikacji poprzedniej wersji — wycofanie przerwane, nic nie zmieniono.");
                     // 0.3.0: the CURRENT program checks that the copy has exactly the previous program's schema, saves the current data
-                    // (PRE_ROLLBACK) and restores the copy — the previous program never has to open data of a newer schema
-                    if (RunPython(target, data, "rollback-prepare", "--previous-program", prev) != 0)
+                    // (PRE_ROLLBACK) and restores the copy — the previous program never has to open data of a newer schema; it refuses
+                    // when the copy verified here is not the restore point of this upgrade
+                    if (RunPython(target, data, "rollback-prepare", archive, "--previous-program", prev) != 0)
                         throw new SetupException(2, "Przygotowanie wycofania nie powiodło się (zgodność kopii PRE_UPGRADE lub kopia PRE_ROLLBACK) — nic nie zmieniono; szczegóły powyżej.");
                     restored = true;
                 }
@@ -489,12 +528,7 @@ namespace ProjectFlow.Setup
         {
             // 0.3.0: the previous version is removed only after an ADMINISTRATOR confirmed the upgrade of exactly this version
             // (upgrade_decision.json, written by the application) and the installed version has opened the data
-            string app = Path.Combine(data, "app_version.json"), decision = Path.Combine(data, "upgrade_decision.json");
-            string current = InstalledVersion(target);
-            if (!File.Exists(app) || !File.Exists(decision) || current == null) return;
-            if (Str(File.ReadAllText(app, Encoding.UTF8), "version") != current) return;
-            string d = File.ReadAllText(decision, Encoding.UTF8);
-            if (Str(d, "decision") != "CONFIRMED" || Str(d, "version") != current) return;
+            if (!Confirmed(data, InstalledVersion(target))) return;
             string parent = Path.GetDirectoryName(target), name = Path.GetFileName(target);
             string prev = Path.Combine(parent, name + ".prev");
             if (Directory.Exists(prev)) { try { Directory.Delete(prev, true); Log("Usunięto potwierdzoną poprzednią wersję: " + prev); } catch (IOException) { } }
