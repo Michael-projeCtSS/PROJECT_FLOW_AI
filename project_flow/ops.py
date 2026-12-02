@@ -893,6 +893,24 @@ def _detached(args: list[str]) -> None:
     subprocess.Popen(args, creationflags=flags, close_fds=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
+START_WAIT = 3.0  # seconds the administrator's answer waits for the tool to start; a later failure is reported in the panel
+
+
+def _start_rollback_tool(lay: Layout, args: list[str], request: dict, spawn, failure: list[str]) -> None:
+    """Runs in its own thread: Windows may hold the first start of a freshly installed program for tens of seconds (26 s
+    measured). A failure cancels the request, so nothing is pending, and is shown in the Diagnostics Center."""
+    try:
+        spawn(args)
+    except OSError as exc:
+        failure.append(f'Nie udało się uruchomić narzędzia wycofania ({exc}) — nic nie zmieniono.')
+        LOG.error('rollback tool not started: %s', exc)
+        try:
+            _atomic_write(lay.home / ROLLBACK_RESULT, json.dumps({'result': 'FAILED', 'from': request['from'], 'to': None, 'detail': failure[0],
+                                                                  'at': clock().strftime('%Y-%m-%dT%H:%M:%SZ')}, ensure_ascii=False))
+        finally:
+            (lay.home / ROLLBACK_REQUEST).unlink(missing_ok=True)
+
+
 def request_rollback(lay: Layout, install: Path | None, username: str, spawn=None) -> dict:
     """Checks everything that can be checked while the application runs (versions, schemas, the PRE_UPGRADE copy fully
     verified), records the request and starts Maintenance.exe, which waits for the launcher to close, stops the
@@ -911,11 +929,13 @@ def request_rollback(lay: Layout, install: Path | None, username: str, spawn=Non
                'pre_upgrade': archive.name, 'log': str(log)}
     _atomic_write(lay.home / ROLLBACK_REQUEST, json.dumps(request, indent=2, ensure_ascii=False))
     (lay.home / ROLLBACK_RESULT).unlink(missing_ok=True)
-    try:
-        (spawn or _detached)([str(install / 'Maintenance.exe'), '/rollback', '/S', '/WAITLAUNCHER', f'/DATA={lay.home}', f'/LOG={log}'])
-    except OSError as exc:
-        (lay.home / ROLLBACK_REQUEST).unlink(missing_ok=True)
-        raise OpsError(f'Nie udało się uruchomić narzędzia wycofania ({exc}) — nic nie zmieniono.') from exc
+    args = [str(install / 'Maintenance.exe'), '/rollback', '/S', '/WAITLAUNCHER', f'/DATA={lay.home}', f'/LOG={log}']
+    failure: list[str] = []
+    starter = threading.Thread(target=_start_rollback_tool, args=(lay, args, request, spawn or _detached, failure), name='rollback-start')
+    starter.start()  # not a daemon: stopping the server does not abandon a start in progress
+    starter.join(START_WAIT)
+    if failure:
+        raise OpsError(failure[0])
     _record_decision(lay, 'ROLLBACK_REQUESTED', st, username, log=str(log))
     LOG.info('rollback of %s to %s requested by %s', st['current'], st['previous'], username)
     return request

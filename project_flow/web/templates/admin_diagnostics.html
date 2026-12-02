@@ -14,6 +14,8 @@
   <div class="card-body">
   {% if u.request %}
     <p><strong>Wycofanie do {{ u.request.to }} zlecone</strong> przez {{ u.request.by }} ({{ u.request.at }}). Jeżeli launcher jest otwarty, zamknie się sam; po restarcie komputera wycofanie zostanie dokończone przy uruchomieniu launchera. Dziennik: <code>{{ u.request.log }}</code></p>
+  {% elif u.result and u.result.result != 'OK' and u.pending and u.result['from'] == u.current %}
+    <p role="alert"><strong>Wycofanie nie powiodło się</strong> ({{ u.result.at }}). Możesz spróbować ponownie albo zdecydować później.{% if u.result.detail %} Przyczyna: {{ u.result.detail }}{% endif %}</p>
   {% elif u.result and not u.pending %}
     <p>Ostatnie wycofanie: <strong>{{ 'zakończone' if u.result.result == 'OK' else 'nieudane' }}</strong> ({{ u.result.at }}){% if u.result.detail %} — {{ u.result.detail }}{% endif %}.</p>
   {% endif %}

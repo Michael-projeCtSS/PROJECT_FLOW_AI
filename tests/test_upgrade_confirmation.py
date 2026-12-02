@@ -8,6 +8,8 @@ The built-package part (launcher, Maintenance.exe) is covered by tests/test_wind
 import json
 import re
 import sqlite3
+import threading
+import time
 
 import pytest
 from starlette.testclient import TestClient
@@ -122,6 +124,26 @@ def test_a_failed_start_of_the_tool_leaves_nothing_behind(upgraded):
     assert not (upgraded['lay'].home / ops.ROLLBACK_REQUEST).exists() and ops.upgrade_status(upgraded['lay'], upgraded['install'])['can_rollback']
 
 
+def test_a_slow_start_of_the_tool_does_not_hold_the_answer_and_a_late_failure_is_recorded(upgraded, monkeypatch):
+    """Windows held the first start of the freshly installed Maintenance.exe for 26 s; the administrator's answer waited with it."""
+    lay, release = upgraded['lay'], threading.Event()
+    monkeypatch.setattr(ops, 'START_WAIT', 0.2)
+
+    def slow_then_broken(args):
+        assert release.wait(30)
+        raise OSError('brak pliku')
+    started = time.monotonic()
+    ops.request_rollback(lay, upgraded['install'], 'admin', spawn=slow_then_broken)
+    assert time.monotonic() - started < 5 and (lay.home / ops.ROLLBACK_REQUEST).exists()
+    release.set()
+    for thread in threading.enumerate():
+        if thread.name == 'rollback-start':
+            thread.join(30)
+    st = ops.upgrade_status(lay, upgraded['install'])
+    assert st['request'] is None and st['pending'] and st['can_rollback'] and st['can_confirm']
+    assert st['result']['result'] == 'FAILED' and 'brak pliku' in st['result']['detail']
+
+
 def test_rollback_prepare_saves_current_data_and_restores_the_previous_schema(upgraded):
     lay = upgraded['lay']
     result = ops.rollback_prepare(lay, upgraded['prev'])
@@ -182,6 +204,17 @@ def test_diagnostics_center_offers_three_choices_to_the_administrator(admin, upg
     assert 'czeka na Twoją decyzję' in admin.get('/admin').text  # a short notice on the administration dashboard
     r = admin.post('/admin/diagnostics/upgrade', data={'csrf': csrf(admin, '/admin/diagnostics'), 'action': 'later'})
     assert r.status_code == 200 and 'Decyzję odłożono' in r.text and upgraded['prev'].exists()
+
+
+def test_a_failed_rollback_is_explained_while_the_upgrade_still_waits(admin, upgraded):
+    result = upgraded['lay'].home / ops.ROLLBACK_RESULT
+    result.write_text(json.dumps({'result': 'FAILED', 'from': APP_VERSION, 'to': None, 'detail': 'brak miejsca', 'at': '2026-12-02T08:00:00Z'}),
+                      encoding='utf-8')
+    page = admin.get('/admin/diagnostics').text
+    assert 'Wycofanie nie powiodło się' in page and 'brak miejsca' in page and 'Zdecyduj później' in page
+    # an outcome of an earlier rollback (another version, or a successful one) says nothing about this upgrade
+    result.write_text(json.dumps({'result': 'OK', 'from': APP_VERSION, 'to': PREVIOUS, 'detail': '', 'at': '2026-12-02T08:00:00Z'}), encoding='utf-8')
+    assert 'Wycofanie nie powiodło się' not in admin.get('/admin/diagnostics').text
 
 
 def test_rollback_needs_the_acknowledgement_and_confirm_is_audited(admin, upgraded):
