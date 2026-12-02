@@ -70,6 +70,12 @@ def install(app, cfg, dbs, user_of, render, read_form, one, admin_of) -> None:
                          'last_valid_as_of': status['last_valid_as_of'], 'mapped': bool(s['config']) or s['is_primary']})
         return rows
 
+    def with_deferrals(aconn, rows: list[dict]) -> list[dict]:
+        for r in rows:
+            fetch = source_io.status(aconn, r['source_id']) or {}
+            r['deferred'] = fetch.get('code') or '' if fetch.get('outcome') == 'DEFERRED' and r['status'] == 'AVAILABLE' else ''
+        return rows
+
     # --- source manager (C1) ---
 
     def sources_page(request, dconn, aconn, pid: str, status: int = 200, **extra):
@@ -77,7 +83,7 @@ def install(app, cfg, dbs, user_of, render, read_form, one, admin_of) -> None:
         connect.cleanup(aconn, cfg.root, cfg.security_clock())  # C03: expired previews, orphan upload copies
         project = project_of(aconn, pid)
         return render(request, 'sources.html', {
-            'active': 'admin-sources', 'project': project, 'rows': source_rows(dconn, project),
+            'active': 'admin-sources', 'project': project, 'rows': with_deferrals(aconn, source_rows(dconn, project)),
             'relations': connect.relations(aconn, pid), 'types': list(connect.KIND_BY_TYPE), 'roots': source_io.roots(aconn, active_only=True),
             'departments': control.departments(aconn, active_only=True), **extra}, 400 if extra.get('error') else status)
 

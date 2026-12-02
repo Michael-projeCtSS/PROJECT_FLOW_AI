@@ -13,7 +13,7 @@
     <tbody>{% for s in rows %}<tr><td><div class="cell-title"><strong>{{ s.name }}</strong><span>{{ s.source_id }}</span></div></td><td>{{ s.type }}{% if s.is_primary %} <span class="badge info plain">główne</span>{% endif %}</td>
       <td>{{ s.owner or '—' }}</td><td>{% if s.path %}<code>{{ s.path }}</code>{% else %}<span class="faint">tylko import pliku</span>{% endif %}</td><td>{{ '—' if s.is_primary else s.priority }}</td>
       <td>{% if s.is_primary %}kontrakt P00/P02{% elif s.config %}v{{ s.mapping_version }}{% else %}<span class="badge warn">brak</span>{% endif %}</td>
-      <td>{% if not s.active %}<span class="badge neutral">wyłączone</span>{% else %}{{ badge(s.status) }}{% if s.error_code %}<div class="faint" title="{{ s.error_code }}">{{ s.error_code|errtext }}</div>{% endif %}{% endif %}</td>
+      <td>{% if not s.active %}<span class="badge neutral">wyłączone</span>{% else %}{{ badge(s.status) }}{% if s.error_code %}<div class="faint" title="{{ s.error_code }}">{{ s.error_code|errtext }}</div>{% endif %}{% if s.deferred %}<div class="faint c-warn-text">ostatnia próba odroczona: {{ s.deferred|errtext }}</div>{% endif %}{% endif %}</td>
       <td class="u-right"><a class="btn" href="/admin/sources/{{ s.source_id|urlencode }}">Szczegóły</a></td></tr>{% endfor %}</tbody></table></div>
 </section>
 <div class="grid grid-2">

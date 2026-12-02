@@ -11,6 +11,7 @@ from fastapi.responses import RedirectResponse
 
 from .. import connect, control, local_tasks, reports, source_io, workspace
 from . import data, forms
+from .i18n import error_text
 
 
 def install(app, cfg, dbs, user_of, render, project_page) -> None:
@@ -73,12 +74,16 @@ def install(app, cfg, dbs, user_of, render, project_page) -> None:
                 changed = sum(1 for ev in ws.events if ev['entity_kind'] in kinds and ev['created_at'] >= week_ago
                               and ws.origin.get((ev['entity_kind'], ev['entity_key'])) == eid)
                 code = st.get('error_code')
+                fetch = source_io.status(c, s['source_id']) or {}
+                # Sprint 12 (E07): a read put off (file locked or being saved) keeps the last correct state — and says so
+                late = fetch.get('outcome') == 'DEFERRED' and st.get('status') == 'AVAILABLE'
                 rows.append({'name': s['name'], 'type': s['type'], 'owner': s.get('owner') or '—', 'primary': s['is_primary'],
                              'status': st.get('status', 'NOT_INGESTED'), 'last_valid': st.get('last_valid_as_of'),
                              'last_read': st.get('last_checked_utc'), 'business_state': st.get('business_state'),
                              'business_updated': st.get('business_updated_at'), 'business_age': st.get('business_age_days'),
                              'records': records, 'changed_7d': changed,
-                             'error': source_io.CODES.get(code, 'Odczyt nie powiódł się — szczegóły u administratora.') if code else '',
+                             'error': error_text(code).capitalize() + '.' if code else '',
+                             'deferred': f"Ostatnia próba odczytu odroczona: {error_text(fetch.get('code'))}. Pokazano ostatni poprawny stan." if late else '',
                              'admin_href': f"/admin/sources/{quote(s['source_id'])}" if a.user.get('system_role') == 'ADMIN' else ''})
             return {'source': data.source_of_ws(ws), 'rows': rows}
         return project_page(request, pid, 'data-sources', build)
