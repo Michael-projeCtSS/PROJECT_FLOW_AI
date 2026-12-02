@@ -58,7 +58,7 @@ DEMO-F po poprawce C: ścieżka krytyczna **P1-AK-01 → P1-AU-01 → P1-CO-01**
 
 ## Kandydat 0.3.0-beta.1
 
-Wersja `0.3.0-beta.1`, gałąź `release/v0.3.0-beta.1`. Sumy, drzewo i wyniki: [RELEASE_MANIFEST.md](RELEASE_MANIFEST.md); zmiany: [RELEASE_NOTES.md](RELEASE_NOTES.md). Aktualizacja z 0.2.0-beta.1 sprawdzona na zbudowanych pakietach (`tests/test_windows_upgrade_previous.py`): wycofanie przed pierwszym startem, migracja danych v12 → v13 przy starcie z zachowaniem konta, odmowa późnego wycofania (po potwierdzeniu aktualizacji) z zachowaną zweryfikowaną kopią PRE_UPGRADE, odmowa Beta 1 na danych v13. Okno wycofania: od tej wersji do świadomego zatwierdzenia przez administratora (sekcja „Ręczne potwierdzenie aktualizacji”).
+Wersja `0.3.0-beta.1`, gałąź `release/v0.3.0-beta.1`. Sumy, drzewo i wyniki: [RELEASE_MANIFEST.md](RELEASE_MANIFEST.md); zmiany: [RELEASE_NOTES.md](RELEASE_NOTES.md). Aktualizacja z 0.2.0-beta.1 sprawdzona na zbudowanych pakietach (`tests/test_windows_upgrade_previous.py`): migracja danych v12 → v13 przy starcie z zachowaniem konta, wycofanie z Centrum diagnostyki po migracji, dokończenie przerwanego wycofania, odmowa późnego wycofania (po potwierdzeniu aktualizacji) z zachowaną zweryfikowaną kopią PRE_UPGRADE, odmowa Beta 1 na danych v13. Okno wycofania: od tej wersji do świadomego zatwierdzenia przez administratora (sekcja „Ręczne potwierdzenie aktualizacji”).
 
 ## Ręczne potwierdzenie aktualizacji (decyzja PO, ostatnia poprawka 0.3.0-beta.1)
 
@@ -72,6 +72,8 @@ Wersja `0.3.0-beta.1`, gałąź `release/v0.3.0-beta.1`. Sumy, drzewo i wyniki: 
 | Odzyskanie po awarii lub restarcie | zlecenie w pliku `upgrade_rollback.request`; launcher (okno) dokańcza je przy starcie; tryb bez interfejsu odmawia startu do zakończenia; odtwarzanie z dziennikiem; wynik `upgrade_rollback.result.json` | `test_windows_upgrade_previous` (przerwane zlecenie), test launchera GUI (`PF_INSTALLER_GUI=1`) |
 
 **Zmiana mechanizmu wycofania wykryta przy tej pracy:** dotąd po migracji dane odtwarzał **poprzedni** program, który nie obsługuje nowszego schematu (kopia PRE_RESTORE danych v13 byłaby odrzucona) — wycofanie po pierwszym starcie zostawiłoby starszy program na danych v13. Teraz odtworzenie (z kopią PRE_ROLLBACK) wykonuje **bieżący** program przed zamianą katalogów (`ops rollback-prepare`), a poprzedni tylko potwierdza zgodność.
+
+**Błąd wykryty w teście pakietu:** odpowiedź na „Wycofaj aktualizację” czekała ok. 26 s, bo Windows wstrzymywał pierwsze uruchomienie świeżo zainstalowanego `Maintenance.exe`. Poprawka `a22ae7a`: narzędzie startuje w osobnym wątku, odpowiedź najwyżej po kilku sekundach; nieudane wycofanie anuluje zlecenie i jest opisane w panelu, dopóki aktualizacja czeka na decyzję.
 
 ## Testy użyteczności (symulowane, DEMO-F)
 
@@ -113,6 +115,7 @@ Wszystkie scenariusze ≤ 3 kliknięć (budżet spec. §5). Cel „podstawowa ob
 | CI | GitHub Actions, run 46711933967 (`push`, `e83e121`) | **zielone**: Linux 799 passed / 23 skipped + przeglądarka 3 passed; Windows 800 passed / 22 skipped + zbudowany pakiet 14 passed (krok, który w Beta 1 był czerwony) |
 | Kandydat 0.3.0-beta.1 (`d0c0b5b`), CI | runy 46737654208, 46737694248, 46737649924, 46737658039 | **zielone**: Linux 811/24 + 3; Windows 812/23 + pakiet 14 |
 | Kandydat 0.3.0-beta.1 (`d0c0b5b`), lokalnie | regresja, przeglądarka, pakiety | **812 passed / 23 skipped**; przeglądarka **3 passed**; pakiet końcowy (SHA-256 `16ef7c8d…a0a6`) **15 passed** (14 kroków + aktualizacja z 0.2.0-beta.1) |
+| Ręczne potwierdzenie aktualizacji (`2fad326`), lokalnie | regresja, przeglądarka, pakiet z `a22ae7a` (SHA-256 `eca8178b…a775`) | **827 passed / 24 skipped**; przeglądarka **3 passed**; pakiet **15 passed** (14 kroków + pełny scenariusz z 0.2.0-beta.1); okno launchera **1 passed** po poprawce testu. CI: uruchamiane przy wypchnięciu, wynik na PR |
 
 ## Ograniczenia (świadome, do decyzji)
 

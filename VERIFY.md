@@ -1,5 +1,17 @@
 # Raport weryfikacyjny
 
+## 2026-12-02 — Ręczne potwierdzenie aktualizacji, 0.3.0-beta.1 (`2fad326`, draft PR #37)
+
+| Obszar | Test | Wynik |
+|---|---|---|
+| Potwierdzenie, wycofanie, odłożenie; zgodność wersji i schematów; uprawnienia i audyt | `tests/test_upgrade_confirmation.py` | PASS (15) |
+| Wycofanie zlecone w Centrum diagnostyki na zbudowanym pakiecie | pierwszy przebieg: odpowiedź po ok. 26 s (Windows wstrzymywał pierwsze uruchomienie świeżo zainstalowanego `Maintenance.exe`; przyczyny po stronie Windows nie ustalono) — naprawione `a22ae7a`: narzędzie startuje w osobnym wątku, nieudany start anuluje zlecenie i jest opisany w panelu | PASS po poprawce |
+| Regresja | Windows `python -X warn_default_encoding -m pytest -q` @ `2fad326` | **827 passed, 24 skipped** |
+| Przeglądarka | `PF_BROWSER_TESTS=1 tests/test_browser_smoke.py` @ `a22ae7a` | **3 passed** |
+| Pakiet końcowy | `dist\ProjectFlowAI-Setup-x64.exe` z `a22ae7a`, SHA-256 `eca8178ba8a6ff061d3edf9bc662e15a96a2c6120123116ec62d047b666aa775`: `test_windows_installer` (→ 9.9.9-upgrade-test) i pełny scenariusz `test_windows_upgrade_previous` (0.2.0-beta.1 → 0.3.0-beta.1) | **15 passed** (35 min); w tym samym przebiegu test okna launchera: 1 failed (wada testu) |
+| Okno launchera | `PF_INSTALLER_GUI=1`, ten sam pakiet, test poprawiony w `2fad326` (plik ustawień, który launcher rzeczywiście czyta) | **1 passed** (6 min, uruchomiony osobno) |
+| CI | uruchamiane przy wypchnięciu tego commita (kod identyczny z `2fad326`); w chwili zapisu bez wyniku — stan na PR #36 i #37. Poprzednie drzewo kandydata `d0c0b5b` (bez ręcznego potwierdzenia aktualizacji): zielone, runy 46737654208, 46737694248, 46737649924, 46737658039 | w toku |
+
 ## 2026-12-01 — Kandydat 0.3.0-beta.1 (`release/v0.3.0-beta.1` @ `d0c0b5b`, draft PR #37)
 
 | Obszar | Test | Wynik |
