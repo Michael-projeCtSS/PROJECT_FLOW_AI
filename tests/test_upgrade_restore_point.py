@@ -199,3 +199,23 @@ def test_after_the_rollback_the_data_belongs_to_the_previous_version(upgraded):
     app = json.loads((lay.home / 'app_version.json').read_text(encoding='utf-8'))
     assert app['version'] == APP_VERSION and app['pre_upgrade'] != upgraded['copy']
     assert restored(upgraded) == ['przed aktualizacją', 'praca w poprzedniej wersji']
+
+
+# --- the diagnostic package (Sprint 12 / M-06) ---
+
+@pytest.mark.parametrize('text', [r'C:\Users\Jan Kowalski\AppData\Local\ProjectFlowAI\logs\projectflow.log (12 KB)',
+                                  r"[WinError 5] Odmowa dostępu: 'C:\\Users\\Jan Kowalski\\dane x.txt'",
+                                  r'\\serwer\udział Kowalski\Projekt X\plik.xlsx nie istnieje', '/home/jan/dane Kowalski/y.sqlite'])
+def test_paths_with_spaces_are_removed_whole(text):
+    from project_flow.diagnostics import scrub
+    out = scrub(text)
+    assert '<ścieżka>' in out and 'Kowalski' not in out and 'Projekt X' not in out, out
+    assert scrub('stan OK: 3/4 źródeł, wersja 0.3.0') == 'stan OK: 3/4 źródeł, wersja 0.3.0'  # ordinary text stays
+
+
+def test_decisions_leave_no_login_in_the_log(upgraded, caplog):
+    caplog.set_level('INFO', logger='project_flow.ops')
+    ops.request_rollback(upgraded['lay'], upgraded['install'], 'jan.kowalski', spawn=lambda a: None)
+    (upgraded['lay'].home / ops.ROLLBACK_REQUEST).unlink()
+    ops.confirm_upgrade(upgraded['lay'], upgraded['install'], 'jan.kowalski')
+    assert 'requested' in caplog.text and 'confirmed' in caplog.text and 'jan.kowalski' not in caplog.text

@@ -936,7 +936,7 @@ def _confirm_upgrade(lay: Layout, install: Path | None, username: str) -> dict:
         shutil.rmtree(previous_program(install))
     except OSError as exc:  # e.g. a file still open: Maintenance.exe /cleanup (run by the launcher) removes it later
         LOG.warning('previous program left for the launcher cleanup: %s', exc)
-    LOG.info('upgrade %s confirmed by %s', st['current'], username)
+    LOG.info('upgrade %s confirmed', st['current'])  # who decided: the audit and upgrade_decision.json — logins never go to the log
     return entry
 
 
@@ -995,7 +995,7 @@ def _request_rollback(lay: Layout, install: Path | None, username: str, spawn=No
     if failure:
         raise OpsError(failure[0])
     _record_decision(lay, 'ROLLBACK_REQUESTED', st, username, log=str(log))
-    LOG.info('rollback of %s to %s requested by %s', st['current'], st['previous'], username)
+    LOG.info('rollback of %s to %s requested', st['current'], st['previous'])
     return request
 
 
