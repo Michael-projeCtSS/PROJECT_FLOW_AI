@@ -3,7 +3,7 @@
 {% block content %}
 {% set p = '/p/' ~ access.project_id ~ '/flow' %}
 <header class="page-title">
-  <div><h1>Powiązania {{ help_tip('map') }}</h1><p class="faint">Rzeczywiste zależności i przekazania z danych projektu — w Twoim zakresie uprawnień. Najpierw działy, szczegóły po wyborze obszaru.</p></div>
+  <div><h1>Powiązania {{ help_tip('map') }}</h1><p class="faint">Od kogo potrzebujesz informacji i kto czeka na Ciebie — tylko zależności i przekazania zapisane w danych projektu.</p></div>
 </header>
 {{ source_banner(source) }}
 <nav class="subtabs" aria-label="Widok mapy">
@@ -21,10 +21,10 @@
   {% elif view == 'impact' %}<label>Problem <select class="input" name="focus" data-autosubmit><option value="">wybierz problem…</option>{% for c in problems %}<option value="{{ c.kind }}:{{ c.key }}" {% if c.kind ~ ':' ~ c.key == focus %}selected{% endif %}>{{ c.label }} — {{ c.why }}</option>{% endfor %}</select></label>
     {% if focus %}<a class="btn btn-sm" href="/p/{{ access.project_id }}/impact?kind={{ focus.split(':')[0]|urlencode }}&key={{ focus.split(':', 1)[1]|urlencode }}">Szczegóły analizy →</a>{% endif %}{% endif %}
   <noscript><button class="btn" type="submit">Pokaż</button></noscript>
-  <span class="map-tools" role="group" aria-label="Widok mapy"><button class="btn btn-sm" type="button" data-map-zoom="out" aria-label="Oddal">−</button><button class="btn btn-sm" type="button" data-map-zoom="in" aria-label="Przybliż">+</button><button class="btn btn-sm" type="button" data-map-zoom="fit">Dopasuj</button>
+  <span class="map-tools" role="group" aria-label="Widok mapy"><button class="btn btn-sm" type="button" data-map-zoom="out" aria-label="Oddal">−</button><button class="btn btn-sm" type="button" data-map-zoom="in" aria-label="Przybliż">+</button><button class="btn btn-sm" type="button" data-map-zoom="fit">Dopasuj</button><button class="btn btn-sm btn-quiet" type="button" data-map-reset>Wyczyść wybór</button>
     <label class="check"><input type="checkbox" data-map-blocked> Tylko blokady</label></span>
 </form>
-{% if model.hint %}<p class="map-hint faint">{{ model.hint }}</p>{% endif %}
+{% if model.hint %}<p class="map-hint faint">{{ model.hint }}</p>{% endif %}{% if model.truncated %}<p class="banner warn map-hint">Mapa pokazuje część elementów — zawęź widok filtrem.</p>{% endif %}
 <div class="map-layout">
   <section class="card map-card"><div class="map" data-map data-project="{{ access.project_id }}" data-view="{{ view }}" tabindex="0" aria-label="Mapa powiązań — przeciągnij, aby przesunąć; kółko myszy przybliża">{% if model.nodes %}<div class="u-h420 skeleton" aria-label="Ładowanie mapy"></div>{% else %}{{ empty('Nic do pokazania', model.hint or 'Brak powiązań w Twoim zakresie.', 'flow') }}{% endif %}</div>
     <ul class="ch-legend"><li><span class="ch-swatch tone-done"></span>spełnione / potwierdzone</li><li><span class="ch-swatch tone-planned"></span>w toku / do potwierdzenia</li><li><span class="ch-swatch tone-risk"></span>oczekuje / zagrożone</li><li><span class="ch-swatch tone-late"></span>zablokowane / odrzucone / po terminie</li><li><span class="lg-dash"></span>zależność zadań</li></ul>

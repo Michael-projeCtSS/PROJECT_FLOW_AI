@@ -3,7 +3,7 @@
 {% block content %}
 <header class="page-title">
   <div><h1>Harmonogram {{ help_tip('gantt') }}</h1>
-    <p class="faint">Automatycznie z terminów, zależności, testów, przekazań i dostaw. Tylko do odczytu — plan zmienia się w źródłowym Excelu.</p></div>
+    <p class="faint">Z terminów, zależności, testów, przekazań i dostaw. Tylko do odczytu — plan zmienia się w źródłowym Excelu.</p></div>
 </header>
 {{ source_banner(source) }}
 {% if not model %}
@@ -25,12 +25,14 @@
     <button class="btn btn-sm btn-quiet" type="button" data-collapse-all>Zwiń grupy</button><button class="btn btn-sm btn-quiet" type="button" data-expand-all>Rozwiń</button>
   </div>
   <div class="gantt-info">
-  <ul class="ch-legend" aria-label="Legenda">
+  <p class="gantt-meta faint" role="status" data-hidden-links hidden></p>
+  <details class="gantt-legend"><summary>Legenda</summary><ul class="ch-legend" aria-label="Legenda">
     {% for k, v in tones.items() %}<li><span class="ch-swatch tone-{{ k }}" aria-hidden="true"></span>{{ v }}</li>{% endfor %}
     <li><span class="lg-point" aria-hidden="true"></span>sam termin</li><li><span class="lg-diamond" aria-hidden="true"></span>kamień milowy</li>
     <li><span class="lg-actual" aria-hidden="true"></span>daty rzeczywiste</li><li><span class="lg-today" aria-hidden="true"></span>dzisiaj ({{ model.today }})</li>
-  </ul>
-  <p class="gantt-meta faint">{{ model.rows|length }} pozycji · {{ model.bars }} z datami planu · {{ model.milestones|length }} kamieni milowych · {{ model.links|length }} zależności{% if model.undated %} · {{ model.undated }} bez dat{% endif %} · {{ 'Ścieżka krytyczna: ' ~ model.critical.tasks|length ~ ' zad., ' ~ model.critical.days ~ ' dni' if model.critical.available else model.critical.reason }}</p>
+    <li><span class="lg-dash" aria-hidden="true"></span>zależność: plan startu przed końcem poprzednika</li>
+  </ul></details>
+  <p class="gantt-meta faint">{{ model.rows|length }} {{ plural(model.rows|length, 'pozycja', 'pozycje', 'pozycji') }} · {{ model.bars }} z datami planu · {{ model.milestones|length }} {{ plural(model.milestones|length, 'termin testu, przekazania lub dostawy', 'terminy testów, przekazań i dostaw', 'terminów testów, przekazań i dostaw') }} · {{ model.links|length }} {{ plural(model.links|length, 'zależność', 'zależności', 'zależności') }}{% if model.undated %} · {{ model.undated }} bez dat{% endif %} · {{ 'Ścieżka krytyczna: ' ~ model.critical.tasks|length ~ ' ' ~ plural(model.critical.tasks|length, 'zadanie', 'zadania', 'zadań') ~ ', ' ~ model.critical.days ~ ' ' ~ plural(model.critical.days, 'dzień', 'dni', 'dni') ~ ' kalendarzowych' if model.critical.available else model.critical.reason }}</p>
   </div>
   <div class="gantt" data-gantt-root><div class="u-h420 skeleton" aria-label="Ładowanie harmonogramu"></div></div>
   <noscript><p class="q-pad">Wykres wymaga JavaScript. Lista zadań z terminami: zakładka „Zadania”.</p></noscript>

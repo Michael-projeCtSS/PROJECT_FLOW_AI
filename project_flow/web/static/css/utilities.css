@@ -15,8 +15,7 @@
 .u-h420 { height: 420px; }
 .u-rounded { border-radius: var(--r-lg); }
 .u-start { align-content: start; }
-.u-fs17 { font-size: var(--fs-lg); }
-.u-fs18 { font-size: var(--fs-lg); }
+.u-fs17, .u-fs18 { font-size: var(--fs-lg); }
 .u-fs20 { font-size: var(--fs-xl); }
 .kv { display: grid; gap: 10px 16px; margin: 0; }
 .kv dd { margin: 0; overflow-wrap: anywhere; }

@@ -7,14 +7,19 @@ is data only: it is never evaluated or interpreted as instructions.
 from __future__ import annotations
 
 import hashlib
+import io
 import json
+import math
 import re
 import secrets
 import sqlite3
 import time
+import zipfile
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
+
+from openpyxl.utils import get_column_letter as openpyxl_letter, range_boundaries
 
 from . import acl, control, model, reports
 from .core import MAX_FILE, InputError, Snapshot, day, safe_workbook
@@ -31,6 +36,8 @@ REQUIRED_FIELDS = {'Document': ('title', 'revision', 'status'), 'Material': ('de
 ENUMS = {('Document', 'status'): ('DRAFT', 'APPROVED'), ('Material', 'status'): ('REQUESTED', 'ORDERED', 'DELIVERED', 'SHORTAGE'),
          ('Change', 'status'): ('PROPOSED', 'APPROVED', 'REJECTED', 'IMPLEMENTED')}
 FIELD_TYPES = ('text', 'number', 'date', 'bool')
+TYPE_HINTS = {'number': 'wpisz liczbę, np. 12,5', 'date': 'wpisz datę jako RRRR-MM-DD, DD.MM.RRRR albo datę Excela', 'bool': 'wpisz tak albo nie',
+              'text': 'wpisz tekst'}
 PLAN_ORDER = {'TaskPlan': (('planned_start', 'planned_finish'), ('actual_start', 'actual_finish'))}  # Sprint 11: end never before start
 FIELD_NAME = re.compile(r'[a-z][a-z0-9_]{0,39}')
 TRUE, FALSE = {'1', 'true', 'tak', 'yes', 'y', 't', 'x', 'prawda'}, {'0', 'false', 'nie', 'no', 'n', 'f', 'fałsz'}
@@ -168,21 +175,21 @@ def _match(header: str, vocab: dict) -> tuple[str, list[str]]:
     return 'NONE', []
 
 
-def _rows_of(raw: bytes, sheet: str, limit: int = 15) -> list[list[str]]:
+def _rows_of(raw: bytes, sheet: str, limit: int = 30) -> list[list[str]]:
     wb = _workbook(raw)
     try:
         out = []
         for index, cells in enumerate(wb[sheet].iter_rows(values_only=True), 1):
             if index > limit:
                 break
-            out.append([_text(v) for v in cells])
+            out.append([_header(v) for v in cells])
         return out
     finally:
         wb.close()
 
 
 def propose(raw: bytes, source_type: str, current: dict | None = None, dictionary: dict | None = None) -> dict:
-    """Deterministic proposal for the simple mode. Header row = the row (of the first 15) with the most cells matching
+    """Deterministic proposal for the simple mode. Header row = the row (of the first 30) with the most cells matching
     the vocabulary of the source's kind (ties: more filled text cells, then the earlier row). Never final."""
     kind = KIND_BY_TYPE.get(source_type, '')
     vocab = _vocabulary(kind, dictionary)
@@ -283,14 +290,39 @@ def _workbook(raw: bytes) -> Any:
     try:
         return safe_workbook(raw)
     except InputError as exc:
-        raise ConnectError(f'Plik odrzucony przez kontrolę bezpieczeństwa ({exc}).') from exc
+        from .web.i18n import error_text
+        raise ConnectError(f'Plik odrzucony: {error_text(exc)} ({exc}). Wymagany jest skoroszyt .xlsx bez makr i połączeń.') from exc
     except Exception as exc:
-        raise ConnectError('Plik nie jest poprawnym skoroszytem XLSX.') from exc
+        raise ConnectError('Plik nie jest poprawnym skoroszytem XLSX — zapisz go ponownie w Excelu jako .xlsx.') from exc
+
+
+class Padded(int):
+    """A whole number shown with leading zeros by its cell format (004712 kept as 4712 with the format 000000): as text it
+    is what the user sees in Excel, as a number it stays a number."""
+    shown: str
+
+
+def _padded(cell) -> Any:
+    value = cell.value
+    if type(value) not in (int, float):
+        return value
+    fmt = getattr(cell, 'number_format', '') or ''
+    if len(fmt) > 1 and not fmt.strip('0') and float(value).is_integer() and value >= 0:
+        out = Padded(int(value))
+        out.shown = f'{int(value):0{len(fmt)}d}'
+        return out
+    return value
+
+
+def _header(value: Any) -> str:
+    return ' '.join(_text(value).split())  # line breaks (Alt+Enter) and repeated spaces inside a header
 
 
 def _text(value: Any) -> str:
     if value is None:
         return ''
+    if isinstance(value, Padded):
+        return value.shown
     if isinstance(value, bool):
         return 'true' if value else 'false'
     if isinstance(value, float) and value.is_integer():
@@ -322,11 +354,14 @@ def table(raw: bytes, sheet: str, header_row: int) -> tuple[list[str], list[tupl
         for index, cells in enumerate(wb[sheet].iter_rows(), 1):
             if index > header_row + MAX_DATA_ROWS:
                 raise ConnectError(f'Arkusz ma więcej niż {MAX_DATA_ROWS} wierszy danych.')
-            if any(c.data_type in ('f', 'e') for c in cells):
-                raise ConnectError(f'Wiersz {index}: formuły i komórki z błędem są niedozwolone (dane nie są przeliczane).')
-            values = [c.value for c in cells]
+            bad = next((c for c in cells if c.data_type in ('f', 'e')), None)
+            if bad is not None:
+                letter = getattr(bad, 'column_letter', '') or openpyxl_letter(cells.index(bad) + 1)
+                raise ConnectError(f'Wiersz {index}, kolumna {letter}: formuły i komórki z błędem są niedozwolone (dane nie są przeliczane). '
+                                   'Wklej w to miejsce wartości (Wklej specjalnie → Wartości) i zapisz plik.')
+            values = [_padded(c) for c in cells]
             if index == header_row:
-                headers = [_text(v) for v in values]
+                headers = [_header(v) for v in values]
             elif index > header_row and any(_text(v) for v in values):
                 rows.append((index, values))
     finally:
@@ -338,6 +373,37 @@ def table(raw: bytes, sheet: str, header_row: int) -> tuple[list[str], list[tupl
     if dupes:
         raise ConnectError('Powtórzone nagłówki kolumn: ' + ', '.join(dupes))
     return headers, rows
+
+
+def structure_notes(raw: bytes, config: dict) -> list[str]:
+    """What the user should know about the sheet although its rows can be read: cells merged over several data rows (Excel
+    keeps the value only in the first one) and columns that are not part of the approved mapping."""
+    notes = []
+    headers, _ = table(raw, config['sheet'], config['header_row'])
+    mapped = {_header(h).casefold() for h in config['columns']}
+    new = [h for h in headers if h and h.casefold() not in mapped]
+    if new:
+        notes.append('Kolumny spoza przypisania (nie są importowane): ' + ', '.join(new[:12]) + ('…' if len(new) > 12 else ''))
+    wb = _workbook(raw)
+    try:
+        path = str(getattr(wb[config['sheet']], '_worksheet_path', '') or '').lstrip('/')
+    finally:
+        wb.close()
+    try:
+        with zipfile.ZipFile(io.BytesIO(raw)) as z:
+            xml = z.read(path)
+    except (KeyError, zipfile.BadZipFile):
+        return notes
+    positions = {i for i, h in enumerate(headers, 1) if h.casefold() in mapped}
+    merged = []
+    for ref in re.findall(rb'<(?:\w+:)?mergeCell\s+ref="([A-Z]+\d+:[A-Z]+\d+)"', xml):
+        left, top, right, bottom = range_boundaries(ref.decode())
+        if bottom > top and bottom > config['header_row'] and positions & set(range(left, right + 1)):
+            merged.append(ref.decode())
+    if merged:
+        notes.append('Scalone komórki w wierszach danych: ' + ', '.join(merged[:8]) + ('…' if len(merged) > 8 else '')
+                     + ' — Excel trzyma wartość tylko w pierwszym wierszu, pozostałe są puste. Rozdziel komórki i powtórz wartość.')
+    return notes
 
 
 def preview_table(raw: bytes, sheet: str, header_row: int) -> tuple[list[str], list[list[str]], int]:
@@ -395,9 +461,10 @@ def _convert(value: Any, ftype: str) -> str:
         return _text(value)  # text cells keep leading zeros (e.g. "007")
     if ftype == 'number':
         if isinstance(value, (int, float)) and not isinstance(value, bool):
-            return _text(value)
-        text = str(value).strip().replace(' ', '').replace(',', '.')
-        float(text)
+            return _text(int(value) if isinstance(value, Padded) else value)
+        text = re.sub(r'\s', '', str(value)).replace(',', '.')  # also the non-breaking space of thousands
+        if not math.isfinite(float(text)):  # float() accepts "nan" and "inf"
+            raise ValueError('number')
         return text
     if ftype == 'date':
         if isinstance(value, str) and re.fullmatch(r'\d{1,2}\.\d{1,2}\.\d{4}', value.strip()):
@@ -418,7 +485,7 @@ def _convert(value: Any, ftype: str) -> str:
 def parse(raw: bytes, config: dict, owner_department: str = '') -> tuple[list[tuple], list[dict]]:
     headers, rows = table(raw, config['sheet'], config['header_row'])
     index = {h.casefold(): i for i, h in enumerate(headers) if h}
-    absent = [h for h in config['columns'] if h.casefold() not in index]
+    absent = [h for h in config['columns'] if _header(h).casefold() not in index]
     if absent:
         raise ConnectError('Brak kolumn w arkuszu: ' + ', '.join(absent))
     status_map = {k.casefold(): v for k, v in config.get('status_map', {}).items()}
@@ -427,11 +494,11 @@ def parse(raw: bytes, config: dict, owner_department: str = '') -> tuple[list[tu
     for row_index, values in rows:
         fields, problems = {}, []
         for header, spec in config['columns'].items():
-            position = index[header.casefold()]
+            position = index[_header(header).casefold()]
             try:
                 value = _convert(values[position] if position < len(values) else None, spec['type'])
             except (ValueError, OverflowError):
-                problems.append(f'{header}: niepoprawna wartość ({spec["type"]})')
+                problems.append(f'{header}: niepoprawna wartość ({spec["type"]}) — {TYPE_HINTS[spec["type"]]}')
                 continue
             if spec['field'] == 'status' and value:
                 value = status_map.get(value.casefold(), value)
@@ -451,7 +518,9 @@ def parse(raw: bytes, config: dict, owner_department: str = '') -> tuple[list[tu
                 problems.append(f'{last}: data {fields[last]} wcześniejsza niż {first} {fields[first]}')
         for (kind, field), allowed in ENUMS.items():
             if kind == config['kind'] and fields.get(field) and fields[field] not in allowed:
-                problems.append(f'{field}: wartość „{fields[field]}” spoza dozwolonych ({", ".join(allowed)}) — dodaj regułę normalizacji')
+                from .web.i18n import t
+                problems.append(f'{field}: wartość „{fields[field]}” spoza dozwolonych ({", ".join(f"{t(a)} = {a}" for a in allowed)}) — '
+                                'popraw ją w pliku albo przypisz w kroku normalizacji statusów')
         if problems:
             errors.append({'row': row_index, 'key': key, 'errors': problems})
             continue
@@ -533,7 +602,7 @@ def preview(conn_data, conn_ctl, source: dict, raw: bytes, config: dict, now: da
     summary = {'valid': len(entities), 'invalid': len(errors), 'errors': errors[:50], 'added': added[:50], 'added_count': len(added),
                'modified': modified[:50], 'modified_count': len(modified), 'removed': removed[:50], 'removed_count': len(removed),
                'conflicts': [e for e in errors if any('duplikat' in p for p in e['errors'])][:50],
-               'relation_issues': _relation_issues(conn_ctl, conn_data, source, incoming, moment),
+               'relation_issues': _relation_issues(conn_ctl, conn_data, source, incoming, moment), 'structure_notes': structure_notes(raw, cfg),
                'sample': [{'key': k, **f} for _, k, _, f in entities[:10]]}
     token, sha, mh = secrets.token_urlsafe(24), file_sha(raw), mapping_hash(cfg)
     expires = utc_stamp((security_now or datetime.now(timezone.utc)) + PREVIEW_TTL)
