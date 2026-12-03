@@ -1,0 +1,35 @@
+/* ProjectFlow — Elements and typography: body, headings, links, focus, screen-reader text. */
+@font-face { font-family: 'Inter'; src: url('/static/fonts/InterVariable.woff2') format('woff2'); font-weight: 100 900; font-display: swap; }
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; font-family: var(--font); font-size: var(--fs-md); line-height: 1.5; color: var(--text); background: var(--canvas);
+  -webkit-font-smoothing: antialiased; font-feature-settings: 'cv11', 'ss01', 'tnum';
+}
+a { color: var(--accent-text); text-decoration: none; }
+a:hover { text-decoration: underline; text-underline-offset: 3px; }
+h1 { margin: 0; color: var(--text); letter-spacing: -.012em; font-size: var(--fs-2xl); font-weight: 650; line-height: 1.25; }
+h2 { margin: 0; color: var(--text); letter-spacing: -.012em; font-size: var(--fs-lg); font-weight: 620; }
+h3 { margin: 0; color: var(--text); letter-spacing: -.012em; font-size: var(--fs-md); font-weight: 600; }
+p { margin: 0; }
+code { font-family: ui-monospace, 'Cascadia Code', Consolas, monospace; font-size: .92em; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.muted { color: var(--text-2); }
+.faint { color: var(--text-3); font-size: var(--fs-sm); }
+.i { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.i-sm { width: 15px; height: 15px; }
+.i-lg { width: 28px; height: 28px; }
+@keyframes shimmer { to { background-position: -200% 0; } }
+[hidden] { display: none!important; }
+.skip-link {
+  position: absolute; left: 12px; top: -60px; z-index: 100; padding: 8px 14px; border-radius: var(--r-sm);
+  background: var(--navy); color: #fff; font-weight: 600;
+}
+.skip-link:focus { top: 10px; }
+:focus-visible { border-radius: var(--r-sm); outline: 2px solid var(--accent); outline-offset: 2px; }
+fieldset { border: 0; padding: 0; margin: 0; }
+legend { font-weight: 600; margin-bottom: 6px; }
+.skeleton { border-radius: var(--r-md); background: var(--neutral-bg) !important; animation: none !important; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto!important; transition: none!important; animation: none!important; }
+}

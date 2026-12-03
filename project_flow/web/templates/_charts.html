@@ -31,6 +31,6 @@
   <text class="ch-axis" x="{{ chart.right }}" y="{{ chart.height - 6 }}" text-anchor="end">{{ chart.last }}</text>
 </svg>
 <details class="ch-table"><summary>Tabela danych</summary><table class="table compact"><thead><tr><th>Dzień</th><th>Zadania po terminie</th></tr></thead>
-  <tbody>{% for p in chart.points %}<tr><td>{{ p.date }}</td><td>{{ p.n }}</td></tr>{% endfor %}</tbody></table></details>
+  <tbody>{% for p in chart.points %}<tr><td class="nowrap">{{ p.date }}</td><td>{{ p.n }}</td></tr>{% endfor %}</tbody></table></details>
 {% else %}<p class="ch-empty">{{ reason }}</p>{% endif %}
 {%- endmacro %}

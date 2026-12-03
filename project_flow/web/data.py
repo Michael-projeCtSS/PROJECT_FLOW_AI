@@ -378,8 +378,10 @@ def report(conn: sqlite3.Connection, root: Path, access: Access, now: datetime, 
         if rtype != 'department' or (role and role != access.role):
             raise Forbidden(rtype)
         role = access.role
-    if rtype == 'department' and role is None:
-        role = access.role
+    if rtype == 'department':
+        role = role or access.role
+        if role not in reports.ROLES:  # Sprint 12 (A-01): an unknown department role in the address is not a server error
+            raise Forbidden('role')
     r = reports.build(conn, root, access.project_id, rtype, now, role=role if rtype == 'department' else None)
     if rtype in ('daily', 'department', 'weekly') and r.get('sections') is not None:  # Sprint 09: app tasks, marked as such
         from .. import local_tasks

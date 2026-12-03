@@ -1,4 +1,4 @@
-/* ProjectFlow — Sprint 11: optional first-steps card, the schedule (Gantt) and the relation map. Local, no libraries,
+/* ProjectFlow — first-steps hint, the schedule (Gantt) and the relation map. Local, no libraries,
    CSP-safe (no inline styles in markup; positions through CSSOM / SVG attributes; data read from JSON blocks as text). */
 (function () {
   'use strict';
@@ -52,6 +52,7 @@
   function dnum(iso) { return Math.round(Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10)) / 864e5); }
   function diso(n) { return new Date(n * 864e5).toISOString().slice(0, 10); }
   var MONTHS = ['sty', 'lut', 'mar', 'kwi', 'maj', 'cze', 'lip', 'sie', 'wrz', 'paź', 'lis', 'gru'];
+  function daysToMonth(d) { return Math.round((Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1) - d.getTime()) / 864e5); }
   var TONE_LABEL = { planned: 'Zaplanowane', done: 'Zakończone', late: 'Po terminie', risk: 'Zagrożone', waiting: 'Oczekujące' };
 
   /* ================================= Gantt ================================= */
@@ -87,7 +88,7 @@
     var body = html('div', 'g-body', null, grid);
     var chart = svg('svg', { class: 'g-svg', role: 'img', 'aria-label': 'Wykres Gantta' }, body);
     var defs = svg('defs', {}, chart);
-    var marker = svg('marker', { id: 'g-arrow', viewBox: '0 0 8 8', refX: 7, refY: 4, markerWidth: 7, markerHeight: 7, orient: 'auto-start-reverse' }, defs);
+    var marker = svg('marker', { id: 'g-arrow', viewBox: '0 0 8 8', refX: 7, refY: 4, markerWidth: 7, markerHeight: 7, orient: 'auto' }, defs);
     svg('path', { d: 'M0,0 L8,4 L0,8 z', class: 'g-arrow' }, marker);
     var bgLayer = svg('g', {}, chart), staticLayer = svg('g', {}, chart), rowLayer = svg('g', {}, chart), linkLayer = svg('g', {}, chart);
     var L = data.labels || {};
@@ -105,12 +106,22 @@
       order.forEach(function (g) {
         var rows = items.filter(function (it) { return it.g === g && visible(it); });
         if (!rows.length) return;
-        list.push({ type: 'group', g: g, count: rows.length, late: rows.filter(function (r) { return r.c === 'late'; }).length });
+        var dates = [];  // the span of a group: the first and the last date of its visible rows — nothing is estimated
+        rows.forEach(function (r) { if (r.a) dates.push(r.a); if (r.b) dates.push(r.b); });
+        dates.sort();
+        list.push({ type: 'group', g: g, count: rows.length, late: rows.filter(function (r) { return r.c === 'late'; }).length,
+          a: dates[0] || '', b: dates[dates.length - 1] || '' });
         if (!st.collapsed[g]) rows.forEach(function (r) { list.push(r); });
       });
       st.list = list;
       st.index = {};
       list.forEach(function (r, i) { if (r.type !== 'group') st.index[r.id + '|' + r.type] = i; });
+      var hidden = data.links.filter(function (l) { return st.index[l[0] + '|task'] === undefined || st.index[l[1] + '|task'] === undefined; }).length;
+      var note = $('[data-hidden-links]', card);
+      if (note) {
+        note.hidden = !hidden || !st.links;
+        note.textContent = hidden + (hidden === 1 ? ' zależność prowadzi' : ' zależności prowadzi') + ' do ukrytych wierszy (filtr lub zwinięta grupa) — nie jest rysowana';
+      }
     }
     function setScale(name) {
       st.scale = name;
@@ -130,13 +141,14 @@
         if (mode === 'day') {
           svg('line', { x1: x, x2: x, y1: first ? 0 : 22, y2: 40, class: 'g-tick' + (first ? ' major' : '') }, axis);
           svg('text', { x: x + px / 2, y: 34, 'text-anchor': 'middle' }, axis).textContent = d.getUTCDate();
-          if (first || n === start) svg('text', { x: x + 3, y: 14, class: 'major' }, axis).textContent = MONTHS[d.getUTCMonth()] + ' ' + d.getUTCFullYear();
+          if (first || (n === start && daysToMonth(d) * px > 64)) svg('text', { x: x + 3, y: 14, class: 'major' }, axis).textContent = MONTHS[d.getUTCMonth()] + ' ' + d.getUTCFullYear();
         } else if (mode === 'week') {
           if (d.getUTCDay() === 1) {
             svg('line', { x1: x, x2: x, y1: 22, y2: 40, class: 'g-tick' }, axis);
             svg('text', { x: x + 3, y: 34 }, axis).textContent = iso.slice(8, 10) + '.' + iso.slice(5, 7);
           }
-          if (first) { svg('line', { x1: x, x2: x, y1: 0, y2: 40, class: 'g-tick major' }, axis); svg('text', { x: x + 3, y: 14, class: 'major' }, axis).textContent = MONTHS[d.getUTCMonth()] + ' ' + d.getUTCFullYear(); }
+          if (first) svg('line', { x1: x, x2: x, y1: 0, y2: 40, class: 'g-tick major' }, axis);
+          if (first || (n === start && daysToMonth(d) * px > 64)) svg('text', { x: x + 3, y: 14, class: 'major' }, axis).textContent = MONTHS[d.getUTCMonth()] + ' ' + d.getUTCFullYear();
         } else if (first) {
           svg('line', { x1: x, x2: x, y1: 0, y2: 40, class: 'g-tick' + (d.getUTCMonth() === 0 ? ' major' : '') }, axis);
           svg('text', { x: x + 3, y: 26, class: d.getUTCMonth() === 0 ? 'major' : '' }, axis).textContent = MONTHS[d.getUTCMonth()] + (d.getUTCMonth() === 0 || px >= 3 ? ' ' + String(d.getUTCFullYear()).slice(2) : '');
@@ -188,6 +200,10 @@
           if (it.late) html('span', 'g-flag', it.late + ' po terminie', name);
           html('span', 'g-count', String(it.count), name);
           svg('rect', { x: 0, y: y, width: width, height: ROW, class: 'g-band' }, bgLayer);
+          if (it.a && st.collapsed[it.g]) {
+            var gx = X(it.a), gw = Math.max(X(it.b) + px - gx, 3);
+            svg('title', {}, svg('rect', { x: gx, y: y + ROW / 2 - 3, width: gw, height: 6, rx: 2, class: 'g-sum' }, rowLayer)).textContent = it.g + ': ' + it.a + ' → ' + it.b;
+          }
           continue;
         }
         if (it.type === 'extra') name.classList.add('g-app');
@@ -208,7 +224,8 @@
           else shape = svg('circle', { cx: cx, cy: mid, r: 6, class: 'g-point tone-' + it.c + crit, 'data-index': i }, rowLayer);
           if (it.e) svg('circle', { cx: cx, cy: mid, r: 9, class: 'g-err' }, rowLayer);
         }
-        if (shape) svg('title', {}, shape).textContent = tip;
+        if (it.e && it.k === 'bar') svg('rect', { x: X(it.a) - 2, y: y + 4, width: Math.max(X(it.b) + px - X(it.a), 3) + 4, height: ROW - 8, rx: 4, class: 'g-err' }, rowLayer);
+        if (shape) svg('title', {}, shape).textContent = tip + (it.e ? ' · ' + it.e : '');
         if (it.as) {
           var ax1 = X(it.as), ax2 = it.af ? X(it.af) + px : (it.s !== 'DONE' ? (today - start + 1) * px : ax1 + px);
           var act = svg('rect', { x: ax1, y: y + ROW - 5, width: Math.max(ax2 - ax1, 2), height: 3, class: 'g-actual' }, rowLayer);
@@ -225,9 +242,17 @@
         var ex = ra.k === 'bar' ? X(ra.b) + px : ra.b ? X(ra.b) + px / 2 + 6 : null;
         var sx = rb.k === 'bar' ? X(rb.a) : rb.b ? X(rb.b) + px / 2 - 7 : null;
         if (ex === null || sx === null) continue;
-        var ya = a * ROW + ROW / 2, yb = b * ROW + ROW / 2, bend = Math.max(ex + 8, Math.min(sx - 8, ex + 8));
-        var isCrit = st.crit && critical[ra.id] && critical[rb.id];
-        svg('path', { d: 'M' + ex + ',' + ya + ' H' + bend + ' V' + yb + ' H' + (sx - 1), class: 'g-link' + (isCrit ? ' crit' : ''), 'marker-end': 'url(#g-arrow)' }, linkLayer);
+        // a link to a far row is drawn only to the edge of the window: a dashed path of tens of thousands of pixels cost 386 ms a frame
+        var lowY = first * ROW - 3 * ROW, highY = last * ROW + 3 * ROW, clamp = function (y) { return Math.max(lowY, Math.min(highY, y)); };
+        var ya = clamp(a * ROW + ROW / 2), yb = clamp(b * ROW + ROW / 2), reaches = b >= first - 3 && b <= last + 2, isCrit = st.crit && critical[ra.id] && critical[rb.id], out = ex + 7, into = sx - 9;
+        // room between the bars: one elbow; otherwise around, in the gap between the rows, and into the bar from its left side
+        var gap = yb > ya ? ya + ROW / 2 : ya - ROW / 2;
+        var d = into >= out ? 'M' + ex + ',' + ya + ' H' + out + ' V' + yb + ' H' + (sx - 1)
+          : 'M' + ex + ',' + ya + ' H' + out + ' V' + gap + ' H' + into + ' V' + yb + ' H' + (sx - 1);
+        var early = rb.k === 'bar' && ra.b && rb.a && rb.a <= ra.b && ra.s !== 'DONE';
+        var link = svg('path', { d: d, class: 'g-link' + (isCrit ? ' crit' : '') + (early ? ' early' : '') }, linkLayer);
+        if (reaches) link.setAttribute('marker-end', 'url(#g-arrow)');
+        svg('title', {}, link).textContent = rb.id + ' zależy od ' + ra.id + (early ? ' — plan startu ' + rb.a + ' nie później niż koniec poprzednika ' + ra.b : '');
         drawn++;
       }
     }
@@ -297,7 +322,7 @@
     }
     ['[data-filter-owner]', '[data-filter-tone]'].forEach(function (s) { $(s, card).addEventListener('change', onFilter); });
     $('[data-filter-text]', card).addEventListener('input', onFilter);
-    $('[data-show-links]', card).addEventListener('change', function (e) { st.links = e.target.checked; drawWindow(); });
+    $('[data-show-links]', card).addEventListener('change', function (e) { st.links = e.target.checked; render(); });
     $('[data-show-critical]', card).addEventListener('change', function (e) { st.crit = e.target.checked; drawWindow(); });
     $('[data-collapse-all]', card).addEventListener('click', function () { order.forEach(function (g) { st.collapsed[g] = true; }); render(); });
     $('[data-expand-all]', card).addEventListener('click', function () { st.collapsed = {}; render(); });
@@ -318,7 +343,7 @@
     var model = JSON.parse(dataEl.textContent);
     if (!model.nodes || !model.nodes.length) return;
     var pid = encodeURIComponent(box.dataset.project);
-    var W = 190, H = 54, GX = 96, GY = 18, PAD = 30;
+    var W = 190, H = 54, GX = 104, GY = 22, PAD = 24;
     var byId = {}, out = {}, inc = {};
     model.nodes.forEach(function (n) { byId[n.id] = n; out[n.id] = []; inc[n.id] = 0; });
     var edges = model.edges.filter(function (e) { return byId[e.s] && byId[e.t] && e.s !== e.t; });
@@ -345,17 +370,28 @@
     var root = svg('svg', { role: 'group', 'aria-label': 'Mapa powiązań' }, box);
     var defs = svg('defs', {}, root);
     ['done', 'planned', 'risk', 'late', 'waiting'].forEach(function (t) {
-      var m = svg('marker', { id: 'm-arr-' + t, viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 8, markerHeight: 8, orient: 'auto-start-reverse' }, defs);
+      var m = svg('marker', { id: 'm-arr-' + t, viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 11, markerHeight: 11, markerUnits: 'userSpaceOnUse', orient: 'auto' }, defs);
       svg('path', { d: 'M0,0 L10,5 L0,10 z', class: 'tone-' + t }, m);
     });
     var view = svg('g', {}, root), edgeLayer = svg('g', {}, view), nodeLayer = svg('g', {}, view);
-    var edgeEls = [], nodeEls = {};
+    var edgeEls = [], nodeEls = {}, pairs = {};
+    edges.forEach(function (e) { var k = e.s + '\u0001' + e.t; (pairs[k] = pairs[k] || []).push(e); });
     edges.forEach(function (e) {
       var a = pos[e.s], b = pos[e.t], tone = TONE[e.tone] || 'waiting';
-      var x1 = a.x + W, y1 = a.y + H / 2, x2 = b.x, y2 = b.y + H / 2;
-      if (x2 <= x1) { x1 = a.x + W / 2; y1 = a.y + H; x2 = b.x + W / 2; y2 = b.y; }
-      var cx = (x1 + x2) / 2;
-      var p = svg('path', { d: 'M' + x1 + ',' + y1 + ' C' + cx + ',' + y1 + ' ' + cx + ',' + y2 + ' ' + x2 + ',' + y2, class: 'm-edge ' + e.kind + ' tone-' + tone, 'marker-end': 'url(#m-arr-' + tone + ')' }, edgeLayer);
+      var same = pairs[e.s + '\u0001' + e.t], shift = (same.indexOf(e) - (same.length - 1) / 2) * 14;  // several relations of one pair: side by side
+      var x1 = a.x + W, y1 = a.y + H / 2 + shift, x2 = b.x, y2 = b.y + H / 2 + shift, d;
+      if (x2 > x1) {
+        var cx = (x1 + x2) / 2;
+        d = 'M' + x1 + ',' + y1 + ' C' + cx + ',' + y1 + ' ' + cx + ',' + y2 + ' ' + x2 + ',' + y2;
+      } else if (a.x === b.x) {  // the same column: around on the right side, into the node from the right
+        var bow = x1 + 34 + Math.min(40, Math.abs(y2 - y1) / 12);
+        d = 'M' + x1 + ',' + y1 + ' C' + bow + ',' + y1 + ' ' + bow + ',' + y2 + ' ' + x1 + ',' + y2;
+      } else {  // back to an earlier column (a cycle): below both nodes, into the node from the left
+        var low = Math.max(a.y, b.y) + H + 16 + Math.abs(shift), l = x2 - 26;
+        d = 'M' + x1 + ',' + y1 + ' C' + (x1 + 40) + ',' + y1 + ' ' + (x1 + 40) + ',' + low + ' ' + (x1 - 10) + ',' + low + ' H' + (x2 + 10)
+          + ' C' + l + ',' + low + ' ' + l + ',' + y2 + ' ' + x2 + ',' + y2;
+      }
+      var p = svg('path', { d: d, class: 'm-edge ' + e.kind + ' tone-' + tone, 'marker-end': 'url(#m-arr-' + tone + ')' }, edgeLayer);
       svg('title', {}, p).textContent = e.label || '';
       edgeEls.push({ el: p, e: e });
     });
@@ -365,7 +401,7 @@
       svg('rect', { class: 'm-box', width: W, height: H, rx: 8 }, g);
       svg('rect', { class: 'm-band tone-' + (TONE[n.tone] || 'waiting'), width: 5, height: H - 2, x: 1, y: 1, rx: 2 }, g);
       svg('text', { class: 'm-label', x: 14, y: 22 }, g).textContent = trunc(n.label, 22);
-      svg('text', { class: 'm-sub', x: 14, y: 40 }, g).textContent = trunc(n.sub, 30);
+      svg('text', { class: 'm-sub', x: 14, y: 40 }, g).textContent = trunc(n.sub, 27);
       svg('title', {}, g).textContent = n.label + (n.sub ? ' — ' + n.sub : '');
       g.addEventListener('click', function (ev) { ev.stopPropagation(); select(n.id); });
       g.addEventListener('keydown', function (ev) { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); select(n.id); } });
@@ -374,10 +410,11 @@
     var panel = $('.map-detail');
     var tf = { x: 0, y: 0, k: 1 };
     function apply() { view.setAttribute('transform', 'translate(' + tf.x + ' ' + tf.y + ') scale(' + tf.k + ')'); }
+    var width = PAD * 2 + Object.keys(cols).length * (W + GX) - GX, height = PAD * 2 + maxRows * (H + GY) - GY;
+    box.style.height = Math.max(260, Math.min(height * 1.1 + 20, Math.round(window.innerHeight * 0.62))) + 'px';  // a small map takes a small card
     function fit() {
       var cw = box.clientWidth || 800, ch = box.clientHeight || 500;
-      var width = PAD * 2 + Object.keys(cols).length * (W + GX) - GX, height = PAD * 2 + maxRows * (H + GY) - GY;
-      tf.k = Math.max(0.3, Math.min(1.2, Math.min(cw / width, ch / height)));
+      tf.k = Math.max(0.3, Math.min(1.1, Math.min(cw / width, ch / height)));
       tf.x = (cw - width * tf.k) / 2; tf.y = Math.max(0, (ch - height * tf.k) / 2);
       apply();
     }
@@ -412,8 +449,11 @@
       $('[data-map-hint]', panel).textContent = n.sub || '';
       var fields = Object.assign({}, n.detail || {});
       var ins = edges.filter(function (e) { return e.t === id; }), outs = edges.filter(function (e) { return e.s === id; });
-      if (ins.length) fields['Czeka na / wejścia'] = ins.map(function (e) { return byId[e.s].label; }).join(', ');
-      if (outs.length) fields['Na to czekają / wyjścia'] = outs.map(function (e) { return byId[e.t].label; }).join(', ');
+      var uniq = function (list) { return list.filter(function (x, i) { return list.indexOf(x) === i; }); };
+      if (ins.length) fields['Potrzebuje od'] = uniq(ins.map(function (e) { return byId[e.s].label; })).join(', ');
+      if (outs.length) fields['Czekają na to'] = uniq(outs.map(function (e) { return byId[e.t].label; })).join(', ');
+      var rel = ins.concat(outs).filter(function (e) { return e.tone === 'danger' || e.tone === 'warn'; }).map(function (e) { return e.label; });
+      if (rel.length) fields['Do wyjaśnienia'] = uniq(rel).slice(0, 4).join('; ');
       detailList($('[data-map-body]', panel), fields);
       var base = '/p/' + pid + '/flow';
       links($('[data-map-links]', panel), [
@@ -421,7 +461,14 @@
         n.kind === 'department' && n.focus ? ['Zadania działu', base + '?view=tasks&focus=' + encodeURIComponent(n.focus)] : ['', ''],
         (n.kind === 'document' || n.kind === 'device') && n.focus ? ['Pokaż powiązania', base + '?view=documents&focus=' + encodeURIComponent(n.focus)] : ['', '']]);
     }
-    root.addEventListener('click', function () { selected = null; paint(); });
+    function unselect() {
+      selected = null; paint();
+      if (!panel) return;
+      $('[data-map-title]', panel).textContent = 'Szczegóły';
+      $('[data-map-hint]', panel).textContent = 'Wybierz element mapy.';
+      clear($('[data-map-body]', panel)); clear($('[data-map-links]', panel));
+    }
+    root.addEventListener('click', unselect);
     box.addEventListener('wheel', function (e) { e.preventDefault(); var r = box.getBoundingClientRect(); zoom(e.deltaY < 0 ? 1.12 : 1 / 1.12, e.clientX - r.left, e.clientY - r.top); }, { passive: false });
     var drag = null;
     box.addEventListener('pointerdown', function (e) { if (e.target.closest('.m-node')) return; drag = { x: e.clientX, y: e.clientY, tx: tf.x, ty: tf.y }; box.setPointerCapture(e.pointerId); });
@@ -433,13 +480,14 @@
       if (moves[e.key]) { e.preventDefault(); tf.x += moves[e.key][0]; tf.y += moves[e.key][1]; apply(); }
       if (e.key === '+' || e.key === '=') zoom(1.15);
       if (e.key === '-') zoom(1 / 1.15);
-      if (e.key === 'Escape') { selected = null; paint(); }
+      if (e.key === 'Escape') unselect();
     });
     $$('[data-map-zoom]').forEach(function (b) {
       b.addEventListener('click', function () { var a = b.dataset.mapZoom; if (a === 'fit') fit(); else zoom(a === 'in' ? 1.2 : 1 / 1.2); });
     });
     var bo = $('[data-map-blocked]');
     if (bo) bo.addEventListener('change', function () { blockedOnly = bo.checked; paint(); });
+    $$('[data-map-reset]').forEach(function (b) { b.addEventListener('click', function () { if (bo) { bo.checked = false; blockedOnly = false; } unselect(); fit(); }); });
     fit();
     window.addEventListener('resize', fit);
   }

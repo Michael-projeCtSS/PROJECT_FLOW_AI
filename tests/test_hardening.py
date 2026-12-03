@@ -297,5 +297,10 @@ def test_source_failure_and_recovery_create_no_false_readiness_events(tmp_path):
 # --- C10: narrow screens --------------------------------------------------------------------------------------
 
 def test_forms_cannot_widen_the_page_on_phones():
-    css = (__import__('pathlib').Path(connect.__file__).parent / 'web' / 'static' / 'app.css').read_text(encoding='utf-8')
-    assert '.grid > *, .field { min-width: 0; }' in css and 'max-width: 100%' in css
+    import re
+    static = __import__('pathlib').Path(connect.__file__).parent / 'web' / 'static' / 'css'
+    css = ''.join(p.read_text(encoding='utf-8') for p in sorted(static.glob('*.css')))
+    for selector in ('.grid > *', '.field'):  # Sprint 12: the merged modules may write them in one rule or in two
+        rules = [body for sel, body in re.findall(r'([^{}]+)\{([^{}]*)\}', css) if selector in [x.strip() for x in sel.split(',')]]
+        assert any('min-width: 0' in body for body in rules), selector
+    assert 'max-width: 100%' in css

@@ -627,7 +627,11 @@ def _restore(lay: Layout, archive_path: Path, hook=None, pre_reason: str = 'PRE_
     recover_restore(lay)
     manifest = verify_backup(archive_path)
     now = clock()
-    staging = lay.home / f'restore-staging-{_stamp(now)}'
+    stamp, n = _stamp(now), 1
+    while (lay.home / f'pre-restore-{stamp}').exists():  # Sprint 12: a second restore in the same second never reuses the directory
+        n += 1
+        stamp = f'{_stamp(now)}-{n}'
+    staging = lay.home / f'restore-staging-{stamp}'
     shutil.rmtree(staging, ignore_errors=True)
     with zipfile.ZipFile(archive_path) as archive:
         manifest, infos = _checked_members(archive)  # the same contract again on the file actually unpacked
@@ -650,7 +654,7 @@ def _restore(lay: Layout, archive_path: Path, hook=None, pre_reason: str = 'PRE_
             conn.close()
     (staging / 'projects').mkdir(exist_ok=True)
     pre = backup(lay, pre_reason) if lay.data_db.exists() and lay.auth_db.exists() else None
-    journal = {'state': 'SWAPPING', 'staging': staging.name, 'previous': f'pre-restore-{_stamp(now)}', 'done': [], 'archive': archive_path.name,
+    journal = {'state': 'SWAPPING', 'staging': staging.name, 'previous': f'pre-restore-{stamp}', 'done': [], 'archive': archive_path.name,
                'pre_restore_backup': pre.name if pre else None}
     _atomic_write(lay.journal, json.dumps(journal))
     _swap(lay, journal, hook)
@@ -734,8 +738,11 @@ def _prepare(lay: Layout, home: Path, mode: str) -> tuple[Layout, dict]:
         raise OpsError('Bazy danych pochodzą z nowszej wersji aplikacji — uruchomienie wstrzymane (zgodność schematu).')
     previous = installed_version(lay)
     from .web.admin import APP_VERSION
+    restore_point = previous.get('pre_upgrade') if previous and previous['version'] == APP_VERSION else None
     if previous and previous['version'] != APP_VERSION and (current['data'] or current['control']):
-        backup(lay, 'PRE_UPGRADE')  # Sprint 10: a new program version starts on this data — recoverable state first
+        # Sprint 10: a new program version starts on this data — recoverable state first. Sprint 12: exactly this copy is the
+        # restore point of this upgrade, whatever other PRE_UPGRADE copies are made later
+        restore_point = backup(lay, 'PRE_UPGRADE').name
     elif 0 < current['data'] < expected['data'] or 0 < current['control'] < expected['control']:
         backup(lay, 'PRE_MIGRATION')
     from . import store
@@ -743,7 +750,7 @@ def _prepare(lay: Layout, home: Path, mode: str) -> tuple[Layout, dict]:
     store.connect(lay.data_db).close()
     auth.connect(lay.auth_db).close()
     _atomic_write(lay.home / 'app_version.json', json.dumps({'version': APP_VERSION, 'schema': expected_versions(),
-                                                             'previous': previous['version'] if previous else None,
+                                                             'previous': previous['version'] if previous else None, 'pre_upgrade': restore_point,
                                                              'at': clock().strftime('%Y-%m-%dT%H:%M:%SZ')}, indent=2))
     return lay, cfg
 
@@ -791,6 +798,8 @@ def rollback_upgrade(lay: Layout) -> dict:
 #   upgrade_decision.json          latest decision + history (CONFIRMED / ROLLBACK_REQUESTED), written atomically
 #   upgrade_rollback.request       a requested rollback: the launcher exits, Maintenance.exe performs it (also after a restart)
 #   upgrade_rollback.result.json   outcome written by Maintenance.exe
+#   app_version.json: pre_upgrade  the restore point of this upgrade — the copy made when this version first opened the data
+#   upgrade_decision.lock          one decision at a time (an OS file lock, never removed)
 DECISION_FILE, ROLLBACK_REQUEST, ROLLBACK_RESULT = 'upgrade_decision.json', 'upgrade_rollback.request', 'upgrade_rollback.result.json'
 
 
@@ -811,9 +820,44 @@ def _read_json(path: Path) -> dict | None:
         return None
 
 
-def _newest_pre_upgrade(lay: Layout) -> Path | None:
-    found = sorted(lay.backups.glob('pf-backup-*-pre_upgrade.zip')) if lay.backups.exists() else []
-    return found[-1] if found else None
+RESTORE_POINT_RE = re.compile(r'pf-backup-\d{8}T\d{6}Z(?:-\d{1,3})?-pre_upgrade\.zip')
+
+
+def _upgrade_identity(lay: Layout, current: str | None) -> str | None:
+    """The PRE_UPGRADE copy made when THIS program version first opened the data — it identifies the upgrade."""
+    app = installed_version(lay) or {}
+    return app.get('pre_upgrade') if app.get('version') == current else None
+
+
+def _restore_point(lay: Layout, current: str | None) -> Path | None:
+    """The copy a rollback of this upgrade restores: the recorded one (never another instead of it); before the first start
+    of the new version — the installer's copy, i.e. the newest one, as the data has not been opened since."""
+    name = _upgrade_identity(lay, current)
+    if name is None:
+        return next((p for p in _newest_first(lay) if RESTORE_POINT_RE.fullmatch(p.name)), None) if lay.backups.exists() else None
+    path = lay.backups / name if RESTORE_POINT_RE.fullmatch(name) else None
+    return path if path and path.exists() else None
+
+
+_DECISION_GUARD = threading.RLock()
+
+
+@contextlib.contextmanager
+def _decision_lock(lay: Layout):
+    """One decision about an upgrade at a time: the threads of the application and the console command."""
+    with _DECISION_GUARD, open(Path(lay.home) / 'upgrade_decision.lock', 'a+b') as handle:
+        for attempt in range(100):
+            try:
+                _os_lock(handle)
+                break
+            except OSError:
+                if attempt == 99:
+                    raise OpsError('Inna decyzja o aktualizacji jest właśnie zapisywana — spróbuj ponownie za chwilę.') from None
+                time.sleep(0.1)
+        try:
+            yield
+        finally:
+            _os_unlock(handle)
 
 
 def _archive_schema(path: Path) -> dict | None:
@@ -838,10 +882,13 @@ def upgrade_status(lay: Layout, install: Path | None) -> dict:
     result = _read_json(lay.home / ROLLBACK_RESULT)
     expected = expected_versions()
     schema = {'data': db_version(lay.data_db), 'control': db_version(lay.auth_db)}
-    archive = _newest_pre_upgrade(lay)
+    identity = _upgrade_identity(lay, current.get('version'))
+    archive = _restore_point(lay, current.get('version'))
     archive_schema = _archive_schema(archive) if archive else None
     previous_schema = (previous or {}).get('schema')
-    confirmed = bool(decision and decision.get('decision') == 'CONFIRMED' and decision.get('version') == current.get('version'))
+    # a confirmation counts only for the upgrade it was given for (the same version may be installed again later)
+    confirmed = bool(decision and decision.get('decision') == 'CONFIRMED' and decision.get('version') == current.get('version')
+                     and decision.get('pre_upgrade') == identity)
     pending = previous is not None and not confirmed
     checks = [
         ('Program i dane w tej samej wersji', app.get('version') == current.get('version'),
@@ -852,18 +899,19 @@ def upgrade_status(lay: Layout, install: Path | None) -> dict:
         ('Kopia PRE_UPGRADE zgodna z poprzednią wersją', bool(archive_schema and previous_schema and
                                                            {k: archive_schema.get(k) for k in ('data', 'control')} ==
                                                            {k: previous_schema.get(k) for k in ('data', 'control')}),
-         f"{archive.name if archive else 'brak kopii'} — schemat kopii {archive_schema or '?'}, poprzedniego programu {previous_schema or '?'}"),
+         f"{archive.name if archive else ('brak kopii tej aktualizacji: ' + identity) if identity else 'brak kopii'} — schemat kopii {archive_schema or '?'}, poprzedniego programu {previous_schema or '?'}"),
     ]
     return {'available': True, 'pending': pending, 'current': current.get('version'), 'previous': (previous or {}).get('version'),
             'opened_by': app.get('version'), 'checks': [{'name': n, 'ok': ok, 'detail': d} for n, ok, d in checks],
             'can_confirm': pending and request is None and checks[0][1] and checks[1][1],
             'can_rollback': pending and request is None and all(ok for _, ok, _ in checks[2:]),
-            'request': request, 'result': result, 'decision': decision, 'confirmed': confirmed}
+            'request': request, 'result': result, 'decision': decision, 'confirmed': confirmed, 'pre_upgrade': archive.name if archive else None,
+            'identity': identity}
 
 
 def _record_decision(lay: Layout, decision: str, status: dict, username: str, **extra) -> dict:
     old = _read_json(lay.home / DECISION_FILE) or {}
-    entry = {'decision': decision, 'version': status['current'], 'previous': status['previous'], 'by': username,
+    entry = {'decision': decision, 'version': status['current'], 'previous': status['previous'], 'pre_upgrade': status['identity'], 'by': username,
              'at': clock().strftime('%Y-%m-%dT%H:%M:%SZ'), **extra}
     _atomic_write(lay.home / DECISION_FILE, json.dumps({**entry, 'history': (old.get('history') or [])[-19:] + [entry]}, indent=2,
                                                        ensure_ascii=False))
@@ -872,6 +920,11 @@ def _record_decision(lay: Layout, decision: str, status: dict, username: str, **
 
 def confirm_upgrade(lay: Layout, install: Path | None, username: str) -> dict:
     """Conscious confirmation: the previous program is removed (rollback no longer possible); recovery points stay."""
+    with _decision_lock(lay):
+        return _confirm_upgrade(lay, install, username)
+
+
+def _confirm_upgrade(lay: Layout, install: Path | None, username: str) -> dict:
     st = upgrade_status(lay, install)
     if not st['available'] or not st['pending']:
         raise OpsError('Brak aktualizacji oczekującej na zatwierdzenie.')
@@ -883,7 +936,7 @@ def confirm_upgrade(lay: Layout, install: Path | None, username: str) -> dict:
         shutil.rmtree(previous_program(install))
     except OSError as exc:  # e.g. a file still open: Maintenance.exe /cleanup (run by the launcher) removes it later
         LOG.warning('previous program left for the launcher cleanup: %s', exc)
-    LOG.info('upgrade %s confirmed by %s', st['current'], username)
+    LOG.info('upgrade %s confirmed', st['current'])  # who decided: the audit and upgrade_decision.json — logins never go to the log
     return entry
 
 
@@ -915,6 +968,11 @@ def request_rollback(lay: Layout, install: Path | None, username: str, spawn=Non
     """Checks everything that can be checked while the application runs (versions, schemas, the PRE_UPGRADE copy fully
     verified), records the request and starts Maintenance.exe, which waits for the launcher to close, stops the
     application, backs up the CURRENT data (PRE_ROLLBACK), restores PRE_UPGRADE and puts the previous program back."""
+    with _decision_lock(lay):
+        return _request_rollback(lay, install, username, spawn)
+
+
+def _request_rollback(lay: Layout, install: Path | None, username: str, spawn=None) -> dict:
     st = upgrade_status(lay, install)
     if not st['available'] or not st['pending']:
         raise OpsError('Brak aktualizacji, którą można wycofać.')
@@ -922,11 +980,11 @@ def request_rollback(lay: Layout, install: Path | None, username: str, spawn=Non
         raise OpsError('Wycofanie zostało już zlecone — trwa albo czeka na zamknięcie launchera.')
     if not st['can_rollback']:
         raise OpsError('Nie można wycofać aktualizacji: ' + ', '.join(c['name'] for c in st['checks'][2:] if not c['ok']) + '.')
-    archive = _newest_pre_upgrade(lay)
+    archive = lay.backups / st['pre_upgrade']
     verify_backup(archive)  # the whole archive, not only its manifest
     log = lay.logs / f"rollback-{clock().strftime('%Y%m%dT%H%M%SZ')}.log"
     request = {'from': st['current'], 'to': st['previous'], 'by': username, 'at': clock().strftime('%Y-%m-%dT%H:%M:%SZ'),
-               'pre_upgrade': archive.name, 'log': str(log)}
+               'pre_upgrade': archive.name, 'pre_upgrade_sha256': _sha256(archive), 'log': str(log)}
     _atomic_write(lay.home / ROLLBACK_REQUEST, json.dumps(request, indent=2, ensure_ascii=False))
     (lay.home / ROLLBACK_RESULT).unlink(missing_ok=True)
     args = [str(install / 'Maintenance.exe'), '/rollback', '/S', '/WAITLAUNCHER', f'/DATA={lay.home}', f'/LOG={log}']
@@ -937,25 +995,41 @@ def request_rollback(lay: Layout, install: Path | None, username: str, spawn=Non
     if failure:
         raise OpsError(failure[0])
     _record_decision(lay, 'ROLLBACK_REQUESTED', st, username, log=str(log))
-    LOG.info('rollback of %s to %s requested by %s', st['current'], st['previous'], username)
+    LOG.info('rollback of %s to %s requested', st['current'], st['previous'])
     return request
 
 
-def rollback_prepare(lay: Layout, previous_dir: Path) -> dict:
-    """Run by Maintenance.exe with the CURRENT program before the directories are swapped: the newest PRE_UPGRADE copy
-    must have exactly the previous program's schema; the current data is backed up as PRE_ROLLBACK and the copy is
-    restored (journaled). The previous program never has to open data of a newer schema."""
+def rollback_prepare(lay: Layout, previous_dir: Path, expected_archive: str = '') -> dict:
+    """Run by Maintenance.exe with the CURRENT program before the directories are swapped: the PRE_UPGRADE copy of this
+    upgrade (the requested one, with the checksum recorded at the request) must have exactly the previous program's
+    schema; the current data is backed up as PRE_ROLLBACK and the copy is restored (journaled). The previous program
+    never has to open data of a newer schema. Repeating it after an interruption restores the same copy again."""
+    from .web.admin import APP_VERSION
     previous = _read_json(Path(previous_dir) / 'release.json')
     if not previous or not previous.get('schema'):
         raise OpsError('Brak poprzedniej wersji programu (release.json) — wycofanie przerwane, nic nie zmieniono.')
-    archive = _newest_pre_upgrade(lay)
+    request = _read_json(lay.home / ROLLBACK_REQUEST)
+    if request and request.get('pre_upgrade'):
+        name = str(request['pre_upgrade'])
+        archive = lay.backups / name if RESTORE_POINT_RE.fullmatch(name) else None
+        if archive is None or not archive.exists():
+            raise OpsError('Brak kopii PRE_UPGRADE wskazanej w zleceniu — wycofanie przerwane, nic nie zmieniono.')
+        if request.get('pre_upgrade_sha256') and _sha256(archive) != request['pre_upgrade_sha256']:
+            raise OpsError('Kopia PRE_UPGRADE zmieniła się od zlecenia wycofania — wycofanie przerwane, nic nie zmieniono.')
+    else:  # no request, or one naming no copy (0.3.0-beta.1 format, recorded by hand): as Setup.cs, the copy of this upgrade
+        archive = _restore_point(lay, APP_VERSION)
     if archive is None:
         raise OpsError('Brak kopii PRE_UPGRADE — wycofanie przerwane, nic nie zmieniono.')
+    if expected_archive and archive.name != expected_archive:
+        raise OpsError('Narzędzie wycofania sprawdziło inną kopię PRE_UPGRADE niż przypisana do tej aktualizacji — wycofanie przerwane, nic nie zmieniono.')
     manifest = verify_backup(archive)
     want = {k: previous['schema'][k] for k in ('data', 'control')}
     if {k: manifest['schema'][k] for k in ('data', 'control')} != want:
         raise OpsError(f"Kopia PRE_UPGRADE ma schemat {manifest['schema']}, a poprzedni program {want} — wycofanie przerwane, nic nie zmieniono.")
     result = restore(lay, archive, pre_reason='PRE_ROLLBACK')
+    # the data belongs to the previous version again: its next upgrade makes and records its own copy
+    _atomic_write(lay.home / 'app_version.json', json.dumps({'version': previous.get('version'), 'schema': want, 'previous': None,
+                                                             'at': clock().strftime('%Y-%m-%dT%H:%M:%SZ')}, indent=2))
     return {'restored': archive.name, 'schema': manifest['schema'], 'pre_rollback_backup': result.get('pre_restore_backup'),
             'previous_version': previous.get('version')}
 
@@ -1103,7 +1177,7 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == 'rollback-prepare':  # 0.3.0: run by the CURRENT program before the swap (Maintenance.exe /rollback)
             if args.previous_program is None:
                 raise OpsError('Podaj --previous-program.')
-            print(json.dumps(rollback_prepare(lay, args.previous_program), ensure_ascii=False, default=str))
+            print(json.dumps(rollback_prepare(lay, args.previous_program, args.archive.name if args.archive else ''), ensure_ascii=False, default=str))
         elif args.command == 'upgrade-status':
             print(json.dumps(upgrade_status(lay, install_dir()), indent=2, ensure_ascii=False, default=str))
         elif args.command == 'confirm-upgrade':  # IT at the OS console: an ACTIVE administrator account is named and audited

@@ -22,6 +22,6 @@
 {% else %}{{ empty('Brak zadań', 'Zadania domyślne powstają przy starcie aplikacji.', 'calendar') }}{% endif %}</section>
 <section class="card"><div class="card-head"><h2>{{ icon('clock') }}Ostatnie wykonania</h2></div>
 {% if runs %}<div class="table-wrap"><table class="table"><thead><tr><th>Start (UTC)</th><th>Zadanie</th><th>Wyzwalacz</th><th>Wynik</th><th>Szczegóły</th></tr></thead>
-  <tbody>{% for r in runs %}<tr><td>{{ r.started_at }}</td><td>{{ r.job_key }}</td><td>{{ r.trigger }}</td><td><span class="badge {{ 'ok' if r.outcome == 'OK' else 'warn' if r.outcome == 'RUNNING' else 'danger' }}">{{ r.outcome }}</span></td><td class="faint">{{ r.error or r.result_json[:160] }}</td></tr>{% endfor %}</tbody></table></div>
+  <tbody>{% for r in runs %}<tr><td class="nowrap">{{ r.started_at }}</td><td>{{ r.job_key }}</td><td>{{ r.trigger }}</td><td><span class="badge {{ 'ok' if r.outcome == 'OK' else 'warn' if r.outcome == 'RUNNING' else 'danger' }}">{{ r.outcome }}</span></td><td class="faint">{{ r.error or r.result_json[:160] }}</td></tr>{% endfor %}</tbody></table></div>
 {% else %}{{ empty('Brak wykonań', '', 'clock') }}{% endif %}</section>
 {% endblock %}

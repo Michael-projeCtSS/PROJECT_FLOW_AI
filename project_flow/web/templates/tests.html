@@ -2,8 +2,8 @@
 {% block title %}FAT/SAT{% endblock %}
 {% block content %}
 {% set p = '/p/' ~ access.project_id %}{% set s = view.summary %}
-<header class="ws-head"><div><h1>Testy FAT/SAT <span class="ws-sub">· {{ access.project_id }}</span></h1>
-  <p class="faint">Lista testów ze źródła rozruchu (tylko do odczytu — wynik zmienia się w pliku źródłowym). Testy urządzeń z Twoich kart pokazane w zakresie pól współdzielonych.</p></div>
+<header class="ws-head"><div><h1>Testy FAT/SAT</h1>
+  <p class="faint">Wyniki z listy testów rozruchu (tylko do odczytu). Zaliczenie testów nie jest odbiorem — odbiór zatwierdza uprawniona osoba.</p></div>
   <div class="actions"><a class="btn" href="{{ p }}/assistant?q=Kt%C3%B3re%20testy%20FAT%2FSAT%20s%C4%85%20jeszcze%20otwarte%3F">{{ icon('message', 'i-sm') }}Zapytaj o otwarte testy</a></div></header>
 {{ source_banner(source) }}
 {% if view.all %}
@@ -31,12 +31,12 @@
     <tbody>{% for r in view.rows %}<tr id="test-{{ r.test_id }}">
       <td><div class="cell-title"><strong>{{ r.test_id }}</strong><span>{{ r.test_type or 'rodzaj: brak danych' }}{% if r.shared %} · udostępniony przez relację{% endif %}</span></div><span class="ws-fact">źródło: {{ r.origin }}</span></td>
       <td>{% if r.card %}<a href="{{ p }}/cards#card-{{ r.device }}">{{ r.device }}</a>{% else %}{{ r.device or '—' }}{% endif %}</td>
-      <td>{{ r.planned_date or 'brak danych' }}{% if r.overdue %} <span class="badge warn plain">po terminie</span>{% endif %}</td>
+      <td class="nowrap">{{ r.planned_date or 'brak danych' }}{% if r.overdue %} <span class="badge warn plain">po terminie</span>{% endif %}</td>
       <td><span class="badge {{ {'PASSED': 'ok', 'FAILED': 'danger', 'BLOCKED': 'danger', 'NOT_RUN': 'info', 'NO_DATA': 'neutral', 'UNRECOGNISED': 'warn'}[r.state] }}">{{ states[r.state] }}</span>{% if r.result_text and r.state in ('UNRECOGNISED', 'NOT_RUN') %}<span class="ws-fact">w źródle: „{{ r.result_text }}”</span>{% endif %}</td>
       <td class="hide-sm">{% if r.extra %}<dl class="ws-kv">{% for k, v in r.extra.items() %}<dt>{{ {'performed_by': 'Wykonawca', 'executed_date': 'Data wykonania', 'remarks': 'Uwagi', 'protocol': 'Protokół', 'nonconformity': 'Niezgodności'}[k] }}</dt><dd>{{ v }}</dd>{% endfor %}</dl>{% else %}<span class="faint">—</span>{% endif %}</td>
       <td class="hide-sm">{% for d in r.documents %}<a href="{{ p }}/documents#doc-{{ d }}">{{ d }}</a>{% if not loop.last %}, {% endif %}{% else %}<span class="faint">—</span>{% endfor %}</td></tr>{% endfor %}
     </tbody></table></div>
   {% else %}{{ empty('Brak testów dla wybranych filtrów' if view.all else 'Brak testów FAT/SAT w Twoim zakresie', 'Testy pochodzą ze źródła typu „Commissioning” (lista testów FAT/SAT).', 'shield') }}{% endif %}
 </section>
-<p class="ws-note">Decyzje wymagające akceptacji (np. odbiór z uwagami) prowadź w <a href="/approvals">Zatwierdzeniach</a>. Stany: zaliczony, niezaliczony, zablokowany, nieprzeprowadzony, brak danych; tekst wyniku, którego system nie rozpoznaje, jest pokazany dosłownie. Klasyfikacja wyników: {{ ('słownik organizacji v' ~ view.dictionary_version ~ ' + wartości wbudowane') if view.dictionary_version else 'wartości wbudowane' }}.</p>
+<p class="ws-note">Testy urządzeń z innych działów są pokazane w zakresie pól współdzielonych. Decyzje wymagające akceptacji (np. odbiór z uwagami) prowadź w <a href="/approvals">Zatwierdzeniach</a>. Stany: zaliczony, niezaliczony, zablokowany, nieprzeprowadzony, brak danych; tekst wyniku, którego system nie rozpoznaje, jest pokazany dosłownie. Klasyfikacja wyników: {{ ('słownik organizacji v' ~ view.dictionary_version ~ ' + wartości wbudowane') if view.dictionary_version else 'wartości wbudowane' }}.</p>
 {% endblock %}

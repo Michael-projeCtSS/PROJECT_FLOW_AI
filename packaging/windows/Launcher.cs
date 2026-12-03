@@ -448,7 +448,7 @@ namespace ProjectFlow
 
         public MainForm()
         {
-            Text = "ProjectFlow AI";
+            Text = "ProjectFlow";
             Font = new Font("Segoe UI", 9.5f);
             Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             FormBorderStyle = FormBorderStyle.FixedSingle; MaximizeBox = false;
@@ -457,7 +457,7 @@ namespace ProjectFlow
             Panel head = new Panel(); head.BackColor = Navy; head.Dock = DockStyle.Top; head.Height = 84;
             PictureBox logo = new PictureBox(); logo.Image = new Icon(Icon, 48, 48).ToBitmap(); logo.SizeMode = PictureBoxSizeMode.CenterImage;
             logo.SetBounds(18, 18, 48, 48);
-            Label title = new Label(); title.Text = "ProjectFlow AI"; title.ForeColor = Color.White; title.Font = new Font("Segoe UI Semibold", 16f);
+            Label title = new Label(); title.Text = "ProjectFlow"; title.ForeColor = Color.White; title.Font = new Font("Segoe UI Semibold", 16f);
             title.SetBounds(78, 14, 300, 32);
             Label tag = new Label(); tag.Text = "Engineering. Connected.  ·  wersja " + Settings.Version(); tag.ForeColor = Color.FromArgb(0xBA, 0xC6, 0xD9);
             tag.SetBounds(80, 48, 440, 22);
@@ -480,7 +480,7 @@ namespace ProjectFlow
             demo.Click += delegate { StartDemo(); };
             more.Click += delegate { MoreMenu().Show(more, new Point(0, more.Height)); };
 
-            tray.Icon = Icon; tray.Text = "ProjectFlow AI"; tray.Visible = true;
+            tray.Icon = Icon; tray.Text = "ProjectFlow"; tray.Visible = true;
             ContextMenu menu = new ContextMenu();
             menu.MenuItems.Add("Otwórz ProjectFlow AI", delegate { if (url != null) Process.Start(url); else StartLocal(); });
             menu.MenuItems.Add("Pokaż okno launchera", delegate { Show(); WindowState = FormWindowState.Normal; Activate(); });
@@ -519,9 +519,9 @@ namespace ProjectFlow
                     psi.UseShellExecute = false; psi.CreateNoWindow = true;
                     Process.Start(psi);
                 }
-                catch (Exception ex) { MessageBox.Show("Nie udało się dokończyć wycofania aktualizacji: " + ex.Message, "ProjectFlow AI"); return; }
+                catch (Exception ex) { MessageBox.Show("Nie udało się dokończyć wycofania aktualizacji: " + ex.Message, "ProjectFlow"); return; }
             }
-            tray.BalloonTipTitle = "ProjectFlow AI";
+            tray.BalloonTipTitle = "ProjectFlow";
             tray.BalloonTipText = "Wycofywanie aktualizacji — launcher zamyka się. Uruchom ProjectFlow AI ponownie za 1–2 minuty.";
             tray.ShowBalloonTip(5000);
             exiting = true;
@@ -562,7 +562,7 @@ namespace ProjectFlow
             m.Items.Add("Resetuj demonstrację", null, delegate { ResetDemo(); });
             m.Items.Add("Informacje o wersji", null, delegate {
                 MessageBox.Show("ProjectFlow AI " + Settings.Version() + "\nProgram: " + Paths.InstallDir + "\nDane: " + local.DataDir +
-                    "\nWersja działającej aplikacji: " + (local.ServerVersion() ?? "—"), "ProjectFlow AI", MessageBoxButtons.OK, MessageBoxIcon.Information); });
+                    "\nWersja działającej aplikacji: " + (local.ServerVersion() ?? "—"), "ProjectFlow", MessageBoxButtons.OK, MessageBoxIcon.Information); });
             return m;
         }
 
@@ -586,10 +586,10 @@ namespace ProjectFlow
             Busy("Uruchamianie…");
             string u = local.Start(setupCode, 120);
             Cursor = Cursors.Default;
-            if (u == null) { MessageBox.Show(local.LastError, "ProjectFlow AI", MessageBoxButtons.OK, MessageBoxIcon.Warning); Refresh_(); return; }
+            if (u == null) { MessageBox.Show(local.LastError, "ProjectFlow", MessageBoxButtons.OK, MessageBoxIcon.Warning); Refresh_(); return; }
             Refresh_();
             if (firstRun) MessageBox.Show("Pierwsze uruchomienie. W przeglądarce podaj kod:\n\n" + setupCode +
-                "\n\nKod jest widoczny także w tym oknie. Utworzysz konto administratora i organizację.", "ProjectFlow AI", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                "\n\nKod jest widoczny także w tym oknie. Utworzysz konto administratora i organizację.", "ProjectFlow", MessageBoxButtons.OK, MessageBoxIcon.Information);
             Process.Start(u);
         }
 
@@ -598,7 +598,7 @@ namespace ProjectFlow
             Busy("Zatrzymywanie…");
             bool ok = local.Stop(60);
             Cursor = Cursors.Default;
-            if (!ok) MessageBox.Show(local.LastError, "ProjectFlow AI", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            if (!ok) MessageBox.Show(local.LastError, "ProjectFlow", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             setupCode = null;
             Refresh_();
         }
@@ -637,7 +637,7 @@ namespace ProjectFlow
                 MessageBox.Show(p.ExitCode == 0
                     ? "Utworzono administratora " + dlg.Username + " (konsola systemu — niezależny od administratorów aplikacji). Rozdział obowiązków przejdzie w tryb ENFORCED."
                     : "Nie utworzono konta — szczegóły w dzienniku (" + Path.Combine(local.DataDir, "logs") + ").",
-                    "ProjectFlow AI", MessageBoxButtons.OK, p.ExitCode == 0 ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+                    "ProjectFlow", MessageBoxButtons.OK, p.ExitCode == 0 ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
             }
         }
 
@@ -656,7 +656,7 @@ namespace ProjectFlow
             if (!exiting && e.CloseReason == CloseReason.UserClosing && local.ReadyUrl() != null)
             {
                 DialogResult r = MessageBox.Show("Aplikacja nadal działa.\n\nTak — zatrzymaj aplikację i zamknij launcher.\nNie — zostaw aplikację działającą (ikona w zasobniku).",
-                    "ProjectFlow AI", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+                    "ProjectFlow", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
                 if (r == DialogResult.Cancel) { e.Cancel = true; return; }
                 if (r == DialogResult.No) { e.Cancel = true; Hide(); return; }
                 local.Stop(60);

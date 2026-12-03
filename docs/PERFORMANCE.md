@@ -82,3 +82,44 @@ Harmonogram przy ≈5000 zadań (`--tasks 5000 --rounds 10 --users 4 --page sche
 **Wnioski:** przy ~2000 zadań i 4 użytkownikach wszystkie nowe strony mieszczą się w progu pilotażowym p95 < 500 ms (najwolniej Statystyki w trakcie importów). Przegląd projektu (pulpit) bez regresji względem Sprintu 10 (p95 223 ms vs 218 ms). Przy ~5000 zadań harmonogram w trakcie importów przekracza próg (p95 530 ms) — zgodnie ze Sprintem 10 nie deklarujemy pojemności powyżej ~2000 zadań / 4 użytkowników.
 
 **Przeglądarka (Chrome headless, 1366×768, 5008 zadań):** strona harmonogramu gotowa po ~160 ms (`loadEventEnd`), w DOM 31 wierszy i 517 elementów (wirtualizacja — rysowane tylko widoczne wiersze), przewinięcie 40 klatek w 0,66 s (~16 ms/klatkę), bez błędów JavaScript.
+
+## Sprint 12 — wszystkie podstawowe strony, renderowanie w przeglądarce — 2026-12-03
+
+`$env:PYTHONPATH='.'; .\.venv\Scripts\python.exe tools\bench_http.py --tasks 2000 --rounds 20 --users 4 --page <strona>` (nowe strony: `tasks`, `projects`, `search`). Wartości: mediana / p95 / maks. [ms], ten sam komputer, bez innego obciążenia.
+
+| Strona (≈2000 zadań) | 1 użytkownik | 4 użytkowników | podczas importów | podczas kopii |
+|---|---:|---:|---:|---:|
+| Przegląd projektu `/p/DEMO-C/dashboard` | 42 / 44 / 44 | 173 / 198 / 199 | 163 / 224 / 229 | 57 / 62 / 70 |
+| Pulpit `/home` | 32 / 33 / 33 | 115 / 125 / 127 | 132 / 223 / 239 | 45 / 51 / 53 |
+| Moje zadania `/tasks` | 30 / 31 / 34 | 166 / 179 / 180 | 121 / 182 / 218 | 45 / 48 / 49 |
+| Projekty `/projects` — przed poprawką O-01 | 28 / 29 / 29 | 442 / **507** / 514 | 128 / 186 / 207 | 42 / 50 / 53 |
+| Projekty `/projects` — po poprawce | 36 / 40 / 40 | 123 / 138 / 144 | 157 / 258 / 260 | 46 / 53 / 54 |
+| Statystyki `/stats` | 51 / 66 / 72 | 196 / 199 / 217 | 223 / 311 / 338 | 78 / 82 / 86 |
+| Harmonogram `/p/DEMO-C/schedule` | 45 / 56 / 62 | 129 / 148 / 149 | 137 / 226 / 305 | 62 / 77 / 85 |
+| Powiązania `/p/DEMO-C/flow` | 30 / 31 / 31 | 108 / 121 / 124 | 123 / 185 / 198 | 42 / 48 / 48 |
+| Wyszukiwarka `/search` — przed poprawką O-01 | 29 / 30 / 32 | 449 / **500** / 504 | 118 / 181 / 227 | 41 / 45 / 45 |
+| Wyszukiwarka `/search` — po poprawce | 31 / 34 / 35 | 102 / 116 / 127 | 108 / 212 / 227 | 40 / 44 / 52 |
+
+**O-01:** Projekty i Wyszukiwarka budowały projekcje projektów poza wspólną kolejką widoków (PF-008), więc przy czterech równoczesnych użytkownikach przekraczały próg. Teraz korzystają z tej samej kolejki (`test_edge_cases.py::test_o01_…`). Po poprawce wszystkie strony przy ~2000 zadań i 4 użytkownikach mają p95 < 500 ms (najwolniej Statystyki podczas importów: 311 ms).
+
+**≈5000 zadań** (`--tasks 5000 --rounds 10`):
+
+| Strona | 1 użytkownik | 4 użytkowników | podczas importów | podczas kopii |
+|---|---:|---:|---:|---:|
+| `/home` | 60 / 61 / 61 | 223 / 236 / 237 | 310 / 423 / 423 | 87 / 92 / 92 |
+| `/p/DEMO-C/schedule` | 95 / 110 / 110 | 281 / 298 / 303 | 363 / **506** / 506 | 123 / 155 / 155 |
+| `/stats` | 107 / 119 / 119 | 429 / 488 / 496 | 517 / **666** / 666 | 161 / 178 / 178 |
+| `/tasks` | 56 / 57 / 57 | 341 / 351 / 352 | 318 / 417 / 417 | 83 / 89 / 89 |
+
+Przy ~5000 zadań harmonogram i statystyki w trakcie importów przekraczają 500 ms — bez zmian względem Sprintu 11. Nie deklarujemy pojemności powyżej ~2000 zadań i 4 użytkowników.
+
+**Renderowanie harmonogramu w przeglądarce** (Chrome headless, 1366×768, plan z datami i zależnościami; pomiar wykonano dwukrotnie):
+
+| Zadań | Dane JSON | Pierwsze narysowanie | Wiersze w DOM | Klatka przewijania (śr. / maks.) | Filtr | Zwinięcie grup |
+|---:|---:|---:|---:|---:|---:|---:|
+| 20 | 10 kB | 12–22 ms | 26 | 16,7 / 17,6 ms | 16 ms | 16 ms |
+| 200 | 94 kB | 24 ms | 31 | 16,7 / 17,7 ms | 17 ms | 15 ms |
+| 2000 | 942 kB | 26–30 ms | 31 | 16,6 / 18,0 ms | 17 ms | 14 ms |
+| 5000 | 2,3 MB | 47–56 ms | 31 | 16,4 / 17,8 ms | 17 ms | 12 ms |
+
+16,6 ms = 60 klatek/s (granica odświeżania ekranu). **F-05:** pierwsza wersja poprawionych strzałek (trasa wokół nakładających się zadań, linie przerywane) dawała przy 2000 zadań 386 ms na klatkę, a przy 5000 zawieszała przewijanie, bo przerywane linie biegły przez dziesiątki tysięcy pikseli. Po przycięciu linii do widocznego okna wyniki są jak w tabeli. Dla porównania wersja wyjściowa `3b1d7fa` tą samą metodą: 2000 zadań 21 / 41 ms, 5000 zadań 19 / 35 ms.

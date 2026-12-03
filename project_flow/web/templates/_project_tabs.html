@@ -1,12 +1,12 @@
-{# Sprint 11: tabs of the current project — only tabs the role may open and that have data in this project (app.project_nav). #}
+{# Tabs of the current project — only tabs the role may open and that have data in this project (app.project_nav). #}
 {% set p = '/p/' ~ access.project_id %}
 {% set more_keys = more_nav|map(attribute=0)|list %}
-<nav class="ptabs" aria-label="Zakładki projektu {{ access.project_id }}">
-  <a class="ptabs-project" href="{{ p }}/dashboard" title="Przegląd projektu"><strong>{{ access.project_id }}</strong><span>{{ access.role|label }}</span></a>
+<nav class="ptabs" aria-label="Zakładki projektu {{ access.project_id }}" data-project="{{ access.project_id }}">
+  <a class="ptabs-project" href="{{ p }}/dashboard" title="Przegląd projektu · Twoja rola: {{ access.role|label }}"><strong>{{ access.project_id }}</strong></a>
   <div class="ptabs-list">
     {% for key, label, ico in project_nav(access.entry) %}<a href="{{ p }}/{{ key }}" {% if active == key %}aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}
     <details class="ptabs-more">
-      <summary {% if active in more_keys %}aria-current="page"{% endif %}>Więcej {{ icon('chevron', 'i-sm') }}</summary>
+      <summary {% if active in more_keys %}aria-current="page"{% endif %}>{% for key, label, ico in more_nav if active == key %}{{ label }}{% else %}Więcej{% endfor %} {{ icon('chevron', 'i-sm') }}</summary>
       <div class="menu" role="menu">{% for key, label, ico in more_nav %}<a role="menuitem" href="{{ p }}/{{ key }}" {% if active == key %}aria-current="page"{% endif %}>{{ icon(ico, 'i-sm') }}{{ label }}</a>{% endfor %}</div>
     </details>
   </div>

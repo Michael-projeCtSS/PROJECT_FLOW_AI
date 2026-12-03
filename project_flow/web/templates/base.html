@@ -6,13 +6,8 @@
   <title>{% block title %}ProjectFlow{% endblock %} · ProjectFlow</title>
   <link rel="icon" href="/static/brand-mark.svg" type="image/svg+xml">
   <link rel="preload" href="/static/fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/static/app.css">
-  <link rel="stylesheet" href="/static/ui-refresh.css">
-  <link rel="stylesheet" href="/static/brand-02.css">
-  <link rel="stylesheet" href="/static/workspace-03.css">
-  <link rel="stylesheet" href="/static/workspace-09.css">
-  <link rel="stylesheet" href="/static/sprint-11.css">
-  <script src="/static/theme.js"></script>
+  {% for css in ('tokens', 'base', 'components', 'layout', 'views', 'visuals', 'utilities') %}<link rel="stylesheet" href="/static/css/{{ css }}.css?v={{ app_version }}">
+  {% endfor %}  <script src="/static/theme.js"></script>
 </head>
 <body>
 <a class="skip-link" href="#content">Przejdź do treści</a>
@@ -54,8 +49,8 @@
   <div class="main">
     <header class="topbar">
       <button class="icon-btn mobile-only" type="button" data-action="nav-toggle" aria-label="Otwórz menu">{{ icon('menu') }}</button>
-      <form class="search" action="/search" role="search">
-        {{ icon('search') }}<input name="q" value="{{ q|default('') }}" placeholder="Szukaj projektu, zadania, urządzenia, dokumentu…" aria-label="Szukaj projektu, zadania, urządzenia lub dokumentu" autocomplete="off"><kbd>/</kbd>
+      <form class="search" action="/search" role="search" title="Projekt, zadanie, urządzenie lub dokument (skrót: /)">
+        {{ icon('search') }}<input name="q" value="{{ q|default('') }}" placeholder="Szukaj: zadanie, TAG, dokument…" aria-label="Szukaj projektu, zadania, urządzenia lub dokumentu" autocomplete="off"><kbd>/</kbd>
       </form>
       <div class="topbar-right">
         {% if user and user.projects %}
@@ -68,7 +63,7 @@
           <noscript><button class="btn" type="submit">Przejdź</button></noscript>
         </form>
         {% endif %}
-        {% if source %}<span class="pill {{ tone(source.status) }}" data-tip="Ostatnia poprawna walidacja: {{ source.last_valid_as_of or 'brak' }}"><span class="tone-dot {{ tone(source.status) }}"></span>{{ source.status|label }}</span>{% endif %}
+        {% if source %}<span class="pill {{ tone(source.status) }}" data-tip="Ostatni poprawny odczyt: {{ source.last_valid_as_of or 'brak' }}"><span class="tone-dot {{ tone(source.status) }}"></span>{{ source.status|label }}</span>{% endif %}
         <a class="icon-btn mobile-only" href="/search" aria-label="Szukaj">{{ icon('search') }}</a>
         {% if user and user.projects %}<a class="icon-btn" href="/info" aria-label="Informacje" data-tip="Informacje i powiadomienia">{{ icon('bell') }}</a>{% endif %}
         <button class="icon-btn" type="button" data-action="theme" aria-label="Przełącz jasny lub ciemny motyw" data-tip="Motyw jasny / ciemny">{{ icon('moon', 'theme-moon') }}{{ icon('sun', 'theme-sun') }}</button>
@@ -99,8 +94,8 @@
 <dialog id="confirm"><form method="dialog"><h2>Potwierdź</h2><p data-confirm-text></p>
   <div class="actions"><button class="btn" value="cancel">Anuluj</button><button class="btn btn-primary" value="ok">Potwierdź</button></div></form></dialog>
 {% endblock %}
-<script src="/static/app.js" defer></script>
-<script src="/static/workspace-03.js" defer></script>
+<script src="/static/app.js?v={{ app_version }}" defer></script>
+<script src="/static/views.js?v={{ app_version }}" defer></script>
 {% block scripts %}{% endblock %}
 </body>
 </html>

@@ -18,7 +18,7 @@ from collections import defaultdict, deque
 from datetime import date, timedelta
 
 from .workflow import _cycle_members
-from .web.i18n import t as label
+from .web.i18n import plural, t as label
 from .workspace import TEST_STATES, Workspace, test_state
 
 TONES = {'planned': 'Zaplanowane', 'done': 'Zakończone', 'late': 'Po terminie', 'risk': 'Zagrożone', 'waiting': 'Oczekujące'}
@@ -54,6 +54,10 @@ def _deps(ws: Workspace) -> list[tuple[str, str]]:
     tasks = ws.of('Task')
     pairs = {(f.get('depends_on_task_id', ''), f.get('task_id', '')) for f in ws.of('Dependency').values()}
     return sorted((a, b) for a, b in pairs if a in tasks and b in tasks)
+
+
+def _handoff_label(status) -> str:
+    return 'do potwierdzenia' if status == 'READY' else label(status or '').lower()
 
 
 def cycles(ws: Workspace) -> list[str]:
@@ -189,7 +193,8 @@ def milestones(ws: Workspace) -> list[dict]:
 CPM_VARIANT = ('CPM sieci zależności: zależności koniec→start bez opóźnień i wyprzedzeń; zadanie startuje nie wcześniej niż '
                'w planowanym dniu startu (ograniczenie „start nie wcześniej niż”) i nie wcześniej niż po zakończeniu poprzedników; '
                'dni kalendarzowe; kamień milowy = zdarzenie o zerowym czasie trwania. Ścieżka krytyczna = zadania z zerowym zapasem.')
-CPM_LIMITS = ('kalendarz dni roboczych, urlopy i przestoje nie są uwzględniane (źródła ich nie zawierają)',
+CPM_LIMITS = ('obliczenie opiera się na datach planu — daty rzeczywiste i postęp zadań nie są uwzględniane',
+              'kalendarz dni roboczych, urlopy i przestoje nie są uwzględniane (źródła ich nie zawierają)',
               'tylko zależności koniec→start; inne typy i opóźnienia między zadaniami nie są obsługiwane',
               'zadania bez zależności nie tworzą ścieżki — wymienione osobno, jeśli kończą się po końcu sieci',
               'konflikt dat (plan startu przed końcem poprzednika) jest pokazany; obliczenie przesuwa start, plan nie jest zmieniany')
@@ -416,14 +421,15 @@ def map_departments(ws: Workspace) -> dict:
         own = [t for t, f in tasks.items() if f.get('department') == d and f.get('status') != 'DONE']
         blocked = sum(1 for t in own if ws.state.get(('Readiness', t), {}).get('readiness') == 'BLOCKED' or tasks[t].get('status') == 'BLOCKED')
         late = sum(1 for t in own if (tasks[t].get('due_date') or '9999') < ws.today.isoformat())
-        nodes.append({'id': d, 'label': d, 'sub': (f'{len(own)} otwartych · {blocked} zablokowanych' if counted else 'dział powiązany'),
+        nodes.append({'id': d, 'label': d, 'sub': (f"{len(own)} {plural(len(own), 'otwarte', 'otwarte', 'otwartych')} · {blocked} {plural(blocked, 'zablokowane', 'zablokowane', 'zablokowanych')}"
+                              if counted else 'dział powiązany'),
                       'tone': ('danger' if blocked or late else 'info') if counted else 'neutral', 'kind': 'department',
                       'mine': d in ws.scope.departments, 'focus': d,
                       'detail': {'Otwarte zadania': len(own), 'Zablokowane': blocked, 'Po terminie': late} if counted else {}})
     edges = []
     for hid, h in sorted(ws.of('HandoffState').items()):
         edges.append({'s': h['from_department'], 't': h['to_department'], 'kind': 'handoff', 'tone': _tone_of_status(h.get('status', '')),
-                      'label': f"{hid}: {h.get('doc_id') or h.get('source_task_id', '')} ({h.get('status', '')})"})
+                      'label': f"{hid}: {h.get('doc_id') or h.get('source_task_id', '')} ({_handoff_label(h.get('status'))})"})
     grouped: dict[tuple[str, str], list[tuple[str, str]]] = defaultdict(list)
     for a, b in _deps(ws):
         da, db = tasks[a].get('department', ''), tasks[b].get('department', '')
@@ -435,7 +441,7 @@ def map_departments(ws: Workspace) -> dict:
         edges.append({'s': da, 't': db, 'kind': 'dependency', 'tone': 'danger' if blocked else 'warn' if waiting else 'ok',
                       'label': f"{len(pairs)} {'zależność' if len(pairs) == 1 else 'zależności'} zadań: " + ', '.join(f'{a}→{b}' for a, b in pairs[:4])})
     return {'view': 'departments', 'nodes': nodes, 'edges': edges, 'truncated': False,
-            'hint': 'Wybierz dział, aby zobaczyć jego zadania i powiązania z innymi działami.'}
+            'hint': 'Wybierz dział, aby zobaczyć, od kogo potrzebuje wyników i kto na niego czeka.'}
 
 
 def map_tasks(ws: Workspace, department: str, today: date | None = None) -> dict:
@@ -459,7 +465,7 @@ def map_tasks(ws: Workspace, department: str, today: date | None = None) -> dict
                       'group': f.get('department', ''), 'mine': f.get('department') in ws.scope.departments,
                       'href': ws.href('project', f'task-{t}'), 'impact': ws.href('impact') + f'?kind=task&key={t}',
                       'detail': {'Nazwa': f.get('title', ''), 'Dział': f.get('department', ''), 'Odpowiedzialny': f.get('owner', '') or 'brak',
-                                 'Status': f.get('status', ''), 'Gotowość': r, 'Termin': f.get('due_date') or 'brak',
+                                 'Status': label(f.get('status', '')), 'Gotowość': label(r), 'Termin': f.get('due_date') or 'brak',
                                  **({'Błąd danych': 'zadanie w cyklu zależności'} if t in in_cycle else {})}})
     edges = [{'s': a, 't': b, 'kind': 'dependency', 'label': f'{b} zależy od {a}',
               'tone': 'danger' if ws.state.get(('Readiness', b), {}).get('readiness') == 'BLOCKED' else
@@ -490,7 +496,7 @@ def map_documents(ws: Workspace, focus: str = '') -> dict:
         nodes.append({'id': f'doc:{d}', 'label': d, 'sub': (f.get('title') or 'dokument spoza rejestru')[:48], 'kind': 'document', 'focus': d,
                       'tone': 'ok' if f.get('status') == 'APPROVED' else 'warn' if f else 'neutral', 'href': ws.href('documents', f'doc-{d}'),
                       'impact': ws.href('impact') + f'?kind=document&key={d}',
-                      'detail': {'Tytuł': f.get('title', '') or 'brak w rejestrze', 'Rewizja': f.get('revision', '') or '—', 'Status': f.get('status', '') or '—'}})
+                      'detail': {'Tytuł': f.get('title', '') or 'brak w rejestrze', 'Rewizja': f.get('revision', '') or '—', 'Status': label(f.get('status', '')) or '—'}})
     shown = {n['id'] for n in nodes}
     for dev in sorted(keep_dev)[:MAP_LIMIT // 2 if truncated else None]:
         f = devices.get(dev, {})
@@ -505,7 +511,7 @@ def map_documents(ws: Workspace, focus: str = '') -> dict:
             if f'dept:{dept}' not in shown:
                 nodes.append({'id': f'dept:{dept}', 'label': dept, 'sub': 'odbiorca dokumentacji', 'kind': 'department', 'tone': 'neutral', 'detail': {}})
                 shown.add(f'dept:{dept}')
-            edges.append({'s': f'doc:{d}', 't': f'dept:{dept}', 'kind': 'handoff', 'tone': _tone_of_status(status), 'label': f'przekazanie ({status})'})
+            edges.append({'s': f'doc:{d}', 't': f'dept:{dept}', 'kind': 'handoff', 'tone': _tone_of_status(status), 'label': f'przekazanie ({_handoff_label(status)})'})
     return {'view': 'documents', 'nodes': nodes, 'edges': edges, 'truncated': truncated, 'focus': focus,
             'hint': 'Za dużo elementów — wybierz dokument lub urządzenie.' if truncated else
             ('' if nodes else 'Brak dokumentów lub listy I/O łączącej dokumenty z urządzeniami w Twoim zakresie.')}
@@ -517,7 +523,7 @@ def map_impact(ws: Workspace, kind: str, key: str) -> dict:
         return {'view': 'impact', 'nodes': [], 'edges': [], 'truncated': False, 'hint': 'Wybierz problem do analizy.'}
     o = result['origin']
     nodes = [{'id': f'origin:{o["key"]}', 'label': o['key'], 'sub': o['title'][:48], 'kind': 'origin', 'tone': 'danger', 'href': o['href'],
-              'detail': dict(o['facts'])}]
+              'detail': {k: label(v) for k, v in o['facts']}}]
     edges = []
     count = 0
     for depth, lvl in enumerate(result['levels']):

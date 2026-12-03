@@ -19,7 +19,7 @@
   {% else %}
   <thead><tr><th>Rekord</th><th>Projekt</th><th>Dział</th>{% if result.kind == 'tasks' %}<th>Osoba</th>{% endif %}<th>Status</th><th>Termin</th>{% if result.metric in ('done', 'timeliness') %}<th>Data wykrycia zakończenia (nie data wykonania)</th>{% endif %}</tr></thead>
   <tbody>{% for r in result.rows %}<tr><td><div class="cell-title"><a href="{{ r.href }}"><strong>{{ r.title }}</strong></a><span>{{ r.id }}</span></div></td><td>{{ r.project }}</td><td>{{ r.department }}</td>
-    {% if result.kind == 'tasks' %}<td>{{ r.owner or '—' }}</td>{% endif %}<td>{{ badge(r.status) }}</td><td>{{ r.due or '—' }}</td>{% if result.metric in ('done', 'timeliness') %}<td>{{ r.done_at or 'brak wykrycia (zakończone przed pierwszym importem)' }}</td>{% endif %}</tr>{% endfor %}</tbody>
+    {% if result.kind == 'tasks' %}<td>{{ r.owner or '—' }}</td>{% endif %}<td>{{ badge(r.status) }}</td><td class="nowrap">{{ r.due or '—' }}</td>{% if result.metric in ('done', 'timeliness') %}<td class="nowrap">{{ r.done_at or 'brak wykrycia (zakończone przed pierwszym importem)' }}</td>{% endif %}</tr>{% endfor %}</tbody>
   {% endif %}
 </table></div>
 {% if result.truncated %}<p class="faint q-pad">Pokazano 1000 pierwszych rekordów — zawęź filtry.</p>{% endif %}

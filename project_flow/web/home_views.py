@@ -60,7 +60,7 @@ def home_model(pairs: list, user: dict, app_tasks: list[dict], today: date) -> d
         for hid, h in sorted(ws.of('HandoffState').items()):
             if h.get('to_department') in ws.scope.departments and h.get('status') == 'READY':
                 case = workspace.handoff_case(ws, hid)
-                todo['handoffs'].append(_item(ws, 'warn', f"{hid} · {h.get('doc_id') or h.get('source_task_id', '')} rew. {h.get('revision') or '—'}",
+                todo['handoffs'].append(_item(ws, 'warn', f"{hid} · {h.get('doc_id') or h.get('source_task_id', '')}" + (f" rew. {h['revision']}" if h.get('revision') else ''),
                                               f"od: {h.get('from_department', '')} — potwierdź odbiór lub odrzuć",
                                               f"/approvals/{quote(case['case_key'])}" if case else ws.href('documents')))
         for c in ws.cases:
@@ -90,6 +90,40 @@ def home_model(pairs: list, user: dict, app_tasks: list[dict], today: date) -> d
             'todo_total': sum(len(v) for v in todo.values()), 'is_pm': any(ws.is_pm for _, ws in pairs)}
 
 
+TASK_GROUPS = (('overdue', 'Po terminie'), ('today', 'Na dzisiaj'), ('week', 'Najbliższe 7 dni'), ('blocked', 'Zablokowane i oczekujące'),
+               ('rest', 'Pozostałe'), ('closed', 'Zakończone'))
+
+
+def task_groups(rows: list[dict], app_tasks: list[dict], today: date, me: str, kind: str = '') -> list[dict]:
+    """Sprint 12: one list of the engineer's work, in the order it should be looked at; tasks of the schedules and of the
+    application together (the latter marked). A task is in exactly one group."""
+    iso, week = today.isoformat(), (today + timedelta(days=7)).isoformat()
+    items = []
+    if kind != 'app':
+        items += [{'kind': 'source', 'id': r['task_id'], 'title': r['title'], 'href': r['href'], 'project': r['project'], 'who': r['department'],
+                   'status': r['status'], 'readiness': r['readiness'], 'due': r['due_date'] or '', 'why': r['why'], 'impact': r['impact'],
+                   'confirm': r.get('business_age_days') if r.get('needs_confirmation') else None, 'high': False} for r in rows]
+    if kind != 'source':
+        items += [{'kind': 'app', 'id': t['task_key'], 'title': t['title'], 'project': t['project_id'] or '', 'status': t['status'], 'readiness': '',
+                   'href': f"/p/{quote(t['project_id'])}/extra-tasks/{quote(t['task_key'])}" if t['project_id'] else f"/tasks/{quote(t['task_key'])}",
+                   'who': 'Ja' if t['assignee'] == me else t['assignee'], 'due': t.get('due_date') or '', 'why': '', 'impact': '', 'confirm': None,
+                   'high': t['priority'] == 'HIGH'} for t in app_tasks]
+
+    def group(i):
+        if i['status'] in ('DONE', 'CANCELLED'):
+            return 'closed'
+        if i['due'] and i['due'] < iso:
+            return 'overdue'
+        if i['due'] == iso:
+            return 'today'
+        if i['due'] and i['due'] <= week:
+            return 'week'
+        return 'blocked' if i['status'] == 'BLOCKED' or i['readiness'] in ('BLOCKED', 'AT_RISK', 'WAITING') else 'rest'
+    items.sort(key=lambda i: (i['due'] or '9999', not i['high'], i['project'], i['id']))
+    found = {key: [i for i in items if group(i) == key] for key, _ in TASK_GROUPS}
+    return [{'key': key, 'label': label, 'items': found[key]} for key, label in TASK_GROUPS if found[key]]
+
+
 def assignable(aconn, user: dict, pairs: list) -> list[dict]:
     """People the quick task form offers (the server checks the choice again for the chosen project)."""
     me = user['username']
@@ -112,13 +146,8 @@ def stats_charts(model: dict, f: manager_stats.Filters) -> dict:
     """Chart geometry for the statistics page; every mark links to /stats/records with the same filters."""
     from . import charts
 
-    def link(metric, project=None, fmt='{key}'):
-        def href(value, key):
-            extra = {'metric': metric, 'value': fmt.format(value=value, key=key) if key else value}
-            if project is not None:
-                extra['project'] = project(value)
-            return '/stats/records?' + f.query(**extra)
-        return href
+    def link(metric):
+        return lambda value, key: '/stats/records?' + f.query(metric=metric, value=value, part=key)
     series = lambda keys, tones: [(k, LABELS.get(k, manager_stats.TEST_STATES.get(k, k)), tones[k]) for k in keys]
     status = series(manager_stats.STATUSES, manager_stats.STATUS_TONE)
     from .. import workspace as ws_module
@@ -128,11 +157,11 @@ def stats_charts(model: dict, f: manager_stats.Filters) -> dict:
                                  lambda value, key: '/stats/records?' + f.query(metric='status' if key else 'project', value=key or value, project=value)),
         'status': charts.hbars([('Wszystkie zadania', model['status'], '')], status, lambda value, key: '/stats/records?' + f.query(metric='status', value=key)),
         'people': charts.hbars([(r['name'], {'source': r['source'], 'app': r['app']}, r['name']) for r in model['people']],
-                               [('source', 'z harmonogramu', 'planned'), ('app', 'zadania w aplikacji', 'waiting')], link('person', fmt='{value}')),
+                               [('source', 'z harmonogramu', 'planned'), ('app', 'zadania w aplikacji', 'waiting')], link('person')),
         'departments': charts.hbars([(r['name'], r['counts'], r['name']) for r in model['departments']], series(manager_stats.READINESS, manager_stats.READINESS_TONE),
-                                    link('department', fmt='{value}:{key}')),
+                                    link('department')),
         'timeliness': charts.hbars([('Zakończone zadania', model['timeliness'], '')], series(manager_stats.TIMELINESS, manager_stats.TIMELINESS_TONE),
-                                   lambda value, key: '/stats/records?' + f.query(metric='timeliness', value=key or 'on_time')),
+                                   lambda value, key: '/stats/records?' + f.query(metric='timeliness', value=key)),
         'materials': charts.hbars([(r['project'], r['counts'], r['project']) for r in model['materials']], series(manager_stats.MATERIAL, manager_stats.MATERIAL_TONE),
                                   lambda value, key: '/stats/records?' + f.query(metric='materials', value=key, project=value)),
         'tests': charts.hbars([(k, v, k) for k, v in sorted(model['tests'].items())], tests,
@@ -194,7 +223,7 @@ def install(app, cfg, dbs, user_of, render, gate) -> None:
         return RedirectResponse(f'{back}?created={quote(key)}#quick-task', status_code=303)
 
     @app.get('/tasks')
-    def my_tasks(request: Request, project: str = '', show: str = '', created: str = '', error: str = ''):
+    def my_tasks(request: Request, project: str = '', show: str = '', created: str = '', error: str = '', kind: str = ''):
         with gate, dbs() as (dconn, aconn):
             user = user_of(request, aconn)
             pairs = workspaces(dconn, aconn, user)
@@ -213,7 +242,8 @@ def install(app, cfg, dbs, user_of, render, gate) -> None:
             app_tasks = [t for t in local_tasks.assigned_everywhere(dconn, user, list(user['projects']), include_closed=show == 'all')
                          if not project or t['project_id'] == project]
             ctx = form_context(aconn, user, pairs)
-        return render(request, 'tasks.html', {'active': 'tasks', 'rows': rows, 'app_tasks': app_tasks, 'project': project, 'show': show,
+        return render(request, 'tasks.html', {'active': 'tasks', 'groups': task_groups(rows, app_tasks, today, user['username'], kind), 'kind': kind,
+                                              'source_count': len(rows), 'app_count': len(app_tasks), 'project': project, 'show': show,
                                               'projects': [a.project_id for a, _ in pairs], 'today': today.isoformat(),
                                               'created': created[:40], 'error': error[:200], 'next': '/tasks', **ctx})
 
@@ -319,22 +349,24 @@ def install(app, cfg, dbs, user_of, render, gate) -> None:
             inputs = stats_inputs(dconn, aconn, user, [f.project] if f.project else managed, f)
             today = reports.warsaw(cfg.clock()).date()
             model = manager_stats.build(inputs, f, today)
+            unavailable = [s for s in ({'project': p.ws.project_id, **data.source_of_ws(p.ws)} for p in inputs) if s['status'] != 'AVAILABLE']
             every = [t for p in inputs for t in p.ws.of('Task').values()]
             options = {'departments': sorted({t.get('department') for t in every if t.get('department')}),
                        'people': sorted({t.get('owner') for t in every if t.get('owner')} | {x['assignee_name'] for p in inputs for x in p.extra})}
         return render(request, 'stats.html', {'active': 'stats', 'model': model, 'f': f, 'managed': managed, 'options': options,
-                                              'charts': stats_charts(model, f), 'labels': LABELS,
+                                              'charts': stats_charts(model, f), 'labels': LABELS, 'unavailable': unavailable,
                                               'periods': manager_stats.PERIODS, 'today': today.isoformat()})
 
     @app.get('/stats/records')
-    def stats_records(request: Request, metric: str = '', value: str = '', project: str = '', department: str = '', person: str = '', period: str = '30'):
+    def stats_records(request: Request, metric: str = '', value: str = '', project: str = '', department: str = '', person: str = '', period: str = '30',
+                      part: str = ''):
         if metric not in manager_stats.METRICS:
             raise HTTPException(404)
         with gate, dbs() as (dconn, aconn):
             user = user_of(request, aconn)
             managed, f = stats_filters(user, project, department, person, period)
             inputs = stats_inputs(dconn, aconn, user, [f.project] if f.project else managed, f)
-            result = manager_stats.records(inputs, f, metric, value[:120], reports.warsaw(cfg.clock()).date())
+            result = manager_stats.records(inputs, f, metric, value[:120], reports.warsaw(cfg.clock()).date(), part[:20])
         return render(request, 'stats_records.html', {'active': 'stats', 'result': result, 'f': f, 'labels': LABELS})
 
     # --- help ---
@@ -350,10 +382,14 @@ def install(app, cfg, dbs, user_of, render, gate) -> None:
     @app.get('/help/{topic_id}')
     def help_topic(request: Request, topic_id: str):
         with dbs() as (_, aconn):
-            user_of(request, aconn)
+            user = user_of(request, aconn)
         topic = help_content.topic(topic_id)
         if topic is None:
             raise HTTPException(404)
+        # Sprint 12 (A-03): no button to a place the reader may not open (the text of the topic stays)
+        may = {'/admin': user['system_role'] == 'ADMIN', '/stats': PM in user['projects'].values()}
+        topic['links'] = [(label, href) for label, href in topic['links']
+                          if all(ok for prefix, ok in may.items() if href == prefix or href.startswith(prefix + '/'))]
         shot = topic['shot'] if topic['shot'] and (STATIC / 'help' / f"{topic['shot']}.jpg").exists() else None
         related = [t for t in help_content.topics(topic['section']) if t['id'] != topic_id]
         return render(request, 'help_topic.html', {'active': 'help', 'topic': topic, 'shot': shot, 'related': related})

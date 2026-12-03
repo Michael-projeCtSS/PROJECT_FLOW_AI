@@ -1,7 +1,7 @@
 {% extends 'base.html' %}{% from '_ui.html' import icon, empty, source_banner, page_head, task_table, badge, dept %}
 {% block title %}Projekt {{ access.project_id }}{% endblock %}
 {% block content %}
-{% call page_head('Projekt ' ~ access.project_id, (('Projekty', '/projects'), (access.project_id, '')),
+{% call page_head('Zadania', (),
                    'Wszystkie zadania projektu, ich terminy, działy i gotowość.' if access.is_pm else 'Zadania Twojego działu oraz zadania z nimi powiązane.') %}
   <a class="btn" href="/p/{{ access.project_id }}/history">{{ icon('clock', 'i-sm') }}Historia</a>
 {% endcall %}

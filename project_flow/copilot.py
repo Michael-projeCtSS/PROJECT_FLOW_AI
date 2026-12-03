@@ -23,6 +23,8 @@ from decimal import Decimal, InvalidOperation
 from datetime import date, datetime, timedelta
 
 from . import acl, connect, control, core, dictionaries, reports, store
+from .reports import local_text
+from .web.i18n import column, t as label
 from .ai import contract as ai_contract
 from .ai import policy as ai_policy
 from .ai import service as ai_service
@@ -151,6 +153,26 @@ def classify(question: str) -> str:
     return 'unknown'
 
 
+COMPLETENESS = {'FULL': 'pełne', 'PARTIAL': 'częściowe', 'STALE': 'nieaktualne', 'UNAVAILABLE': 'niedostępne', 'NOT_INGESTED': 'jeszcze nie wczytane'}
+
+
+def _l(value) -> str:
+    """Sprint 12 (K): the label the whole interface uses for a code (IN_PROGRESS -> W realizacji)."""
+    return label(value) if value else ''
+
+
+def _h(status) -> str:
+    return 'Do potwierdzenia' if status == 'READY' else _l(status)  # a handoff that is READY waits for its confirmation
+
+
+def _event(e: dict) -> str:
+    text = _l(e['type'])
+    if e['field'] and (e['old'] or e['new']):
+        show = _h if e['kind'] in ('HandoffState', 'Handoff') else _l
+        text += f" ({column(e['field']).lower()}: {show(e['old']) or '—'} → {show(e['new']) or '—'})"
+    return text
+
+
 class DeterministicProvider(Provider):
     name = 'deterministic'
     label = 'Lokalny asystent regułowy (bez modelu LLM)'
@@ -161,7 +183,7 @@ class DeterministicProvider(Provider):
         lines, actions = handler(ctx, question) if handler else ([LIMITATION], [])
         notes = []
         if ctx.completeness != 'FULL':
-            notes.append(f'Dane niepełne (stan: {ctx.completeness}) — brak pozycji w odpowiedzi nie oznacza braku problemu.')
+            notes.append(f'Dane niepełne (stan: {COMPLETENESS.get(ctx.completeness, ctx.completeness)}) — brak pozycji w odpowiedzi nie oznacza braku problemu.')
         return Answer(self.name, intent, lines, sorted(ctx.evidence, key=lambda e: int(e[1:])), actions, notes)
 
     # helpers
@@ -173,10 +195,10 @@ class DeterministicProvider(Provider):
     def _task_line(self, ctx: Context, tid: str, extra: str = '') -> str:
         t = ctx.state.get(('Task', tid), {})
         r = ctx.state.get(('Readiness', tid), {})
-        eid = ctx.cite('Task', tid, f"{t.get('status', '')} · termin {t.get('due_date') or 'brak'} · {t.get('department', '')}")
-        rid = ctx.cite('Readiness', tid, r.get('readiness', '')) if r else None
-        return (f"{tid} {t.get('title', '')} — {t.get('status', '')}, termin {t.get('due_date') or 'brak'}, gotowość "
-                f"{r.get('readiness', 'brak danych')}{extra} [{eid}{', ' + rid if rid else ''}]")
+        eid = ctx.cite('Task', tid, f"{_l(t.get('status'))} · termin {t.get('due_date') or 'brak'} · {t.get('department', '')}")
+        rid = ctx.cite('Readiness', tid, _l(r.get('readiness'))) if r else None
+        return (f"{tid} {t.get('title', '')} — {_l(t.get('status')).lower()}, termin {t.get('due_date') or 'brak'}, gotowość: "
+                f"{_l(r.get('readiness')).lower() or 'brak danych'}{extra} [{eid}{', ' + rid if rid else ''}]")
 
     def _mine(self, ctx: Context) -> list[str]:
         return [t for t, f in ctx.of('Task').items() if ctx.scope.is_pm or f.get('department') in ctx.scope.departments]
@@ -186,8 +208,8 @@ class DeterministicProvider(Provider):
         rows = sorted((f.get('due_date') or '9999', t) for t in self._mine(ctx) for f in [ctx.state[('Task', t)]]
                       if f.get('status') != 'DONE' and (f.get('due_date') or '9999') <= horizon)
         own = [t for t in ctx.extra if t['assignee'] == ctx.username]
-        extra = [f"{t['task_key']} {t['title']} — zadanie w aplikacji (nie z harmonogramu), {t['status']}, termin {t['due_date'] or 'brak'}, "
-                 f"priorytet {t['priority']} [{ctx.cite('LocalTask', t['task_key'], t['status'] + ' · ' + (t['due_date'] or 'bez terminu'))}]"
+        extra = [f"{t['task_key']} {t['title']} — zadanie w aplikacji (nie z harmonogramu), {_l(t['status']).lower()}, termin {t['due_date'] or 'brak'}, "
+                 f"priorytet {_l(t['priority']).lower()} [{ctx.cite('LocalTask', t['task_key'], _l(t['status']) + ' · ' + (t['due_date'] or 'bez terminu'))}]"
                  for t in own]
         if not rows and not extra:
             return [self._none('zadań z terminem do 3 dni ani zadań dodatkowych', ctx)], []
@@ -207,16 +229,16 @@ class DeterministicProvider(Provider):
             kind, _, key = item.partition(':')
             if kind == 'material' and ('Material', key) in ctx.state:
                 m = ctx.state[('Material', key)]
-                eid = ctx.cite('Material', key, f"{m.get('status', '')} · ETA {m.get('eta') or 'brak'}")
-                out.append(f"materiał {key} {m.get('description', '')}: {m.get('status', '')}, ETA {m.get('eta') or 'brak'} [{eid}]")
+                eid = ctx.cite('Material', key, f"{_l(m.get('status'))} · ETA {m.get('eta') or 'brak'}")
+                out.append(f"materiał {key} {m.get('description', '')}: {_l(m.get('status')).lower()}, ETA {m.get('eta') or 'brak'} [{eid}]")
             elif kind == 'handoff' and ('HandoffState', key) in ctx.state:
                 h = ctx.state[('HandoffState', key)]
-                eid = ctx.cite('HandoffState', key, f"{h.get('status')} · {h.get('doc_id', '')} rew. {h.get('revision', '')}")
-                out.append(f"przekazanie {key} od {h.get('from_department')}: {h.get('status')} [{eid}]")
+                eid = ctx.cite('HandoffState', key, f"{_h(h.get('status'))} · {h.get('doc_id', '')} rew. {h.get('revision', '')}")
+                out.append(f"przekazanie {key} od {h.get('from_department')}: {_h(h.get('status')).lower()} [{eid}]")
             elif kind == 'task' and ('Task', key) in ctx.state:
                 t = ctx.state[('Task', key)]
-                eid = ctx.cite('Task', key, f"{t.get('status', '')} · termin {t.get('due_date') or 'brak'}")
-                out.append(f"zadanie {key} ({t.get('department', '')}): {t.get('status', '')}, termin {t.get('due_date') or 'brak'} [{eid}]")
+                eid = ctx.cite('Task', key, f"{_l(t.get('status'))} · termin {t.get('due_date') or 'brak'}")
+                out.append(f"zadanie {key} ({t.get('department', '')}): {_l(t.get('status')).lower()}, termin {t.get('due_date') or 'brak'} [{eid}]")
             else:
                 out.append('pozycja poza Twoim zakresem danych (bez szczegółów)')
         return out
@@ -238,12 +260,12 @@ class DeterministicProvider(Provider):
         rows = []
         for mid, m in sorted(ctx.of('Material').items()):
             due = tasks.get(m.get('task_id', ''), {}).get('due_date') or ''
-            reason = ('brak (SHORTAGE)' if m.get('status') == 'SHORTAGE' else 'ETA po terminie zadania' if m.get('eta') and due and m['eta'] > due
+            reason = ('brak materiału' if m.get('status') == 'SHORTAGE' else 'ETA po terminie zadania' if m.get('eta') and due and m['eta'] > due
                       else 'ETA minęła' if m.get('eta') and m['eta'] < ctx.today.isoformat() and m.get('status') != 'DELIVERED'
                       else 'brak ETA' if not m.get('eta') and m.get('status') != 'DELIVERED' else '')
             if reason:
                 task = f" · zadanie {m['task_id']}" if m.get('task_id') else ''  # empty when the task is outside the scope
-                eid = ctx.cite('Material', mid, f"{m.get('status', '')} · ETA {m.get('eta') or 'brak'}{task}")
+                eid = ctx.cite('Material', mid, f"{_l(m.get('status'))} · ETA {m.get('eta') or 'brak'}{task}")
                 link = f", zadanie {m['task_id']} termin {due or 'brak'}" if m.get('task_id') else ''
                 rows.append(f"{mid} {m.get('description', '')}: {reason} (ETA {m.get('eta') or 'brak'}{link}) [{eid}]")
         return (['Materiały wymagające uwagi:'] + rows) if rows else [self._none('braków materiałowych', ctx)], []
@@ -254,7 +276,7 @@ class DeterministicProvider(Provider):
         rows = []
         for k in sorted(named or items)[:20]:
             e = items[k]
-            eid = ctx.cite('Equipment', k, ', '.join(f'{f}={v}' for f, v in sorted(e.items())))
+            eid = ctx.cite('Equipment', k, ', '.join(f'{column(f)}: {v}' for f, v in sorted(e.items()) if v))
             ios = [io for io, f in ctx.of('IOPoint').items() if f.get('device') == k]
             rows.append(f"{k} {e.get('name', e.get('description', ''))} — szafa {e.get('cabinet', 'brak')}; sygnały I/O: {', '.join(sorted(ios)) or 'brak'} [{eid}]")
         return (['Urządzenia:'] + rows) if rows else [self._none('urządzeń', ctx)], []
@@ -262,7 +284,7 @@ class DeterministicProvider(Provider):
     def _io(self, ctx: Context, q: str):
         rows = []
         for k, f in sorted(ctx.of('IOPoint').items())[:40]:
-            eid = ctx.cite('IOPoint', k, ', '.join(f'{n}={v}' for n, v in sorted(f.items())))
+            eid = ctx.cite('IOPoint', k, ', '.join(f'{column(n)}: {v}' for n, v in sorted(f.items()) if v))
             rows.append(f"{k}: urządzenie {f.get('device', 'brak')}, {f.get('signal', '')} {f.get('cabinet', '')} kanał {f.get('channel', '')} [{eid}]")
         return (['Lista I/O:'] + rows) if rows else [self._none('punktów listy I/O', ctx)], []
 
@@ -271,8 +293,8 @@ class DeterministicProvider(Provider):
         for hid, h in sorted(ctx.of('HandoffState').items()):
             if (ctx.scope.is_pm or h.get('to_department') in ctx.scope.departments) and h.get('status') != 'ACCEPTED':
                 doc = ctx.state.get(('Document', h.get('doc_id', '')), {})
-                eid = ctx.cite('HandoffState', hid, f"{h.get('status')} · {h.get('doc_id', '')} rew. {h.get('revision', '')}")
-                rows.append(f"{h.get('doc_id') or h.get('source_task_id')} {doc.get('title', '')} od {h.get('from_department')}: {h.get('status')}"
+                eid = ctx.cite('HandoffState', hid, f"{_h(h.get('status'))} · {h.get('doc_id', '')} rew. {h.get('revision', '')}")
+                rows.append(f"{h.get('doc_id') or h.get('source_task_id')} {doc.get('title', '')} od {h.get('from_department')}: {_h(h.get('status')).lower()}"
                             f"{' rew. ' + h['revision'] if h.get('revision') else ''} [{eid}]")
         return (['Dokumentacja, na którą czekasz:'] + rows) if rows else [self._none('oczekujących przekazań dokumentacji', ctx)], []
 
@@ -282,8 +304,8 @@ class DeterministicProvider(Provider):
         rows = []
         for hid, h in sorted(ctx.of('HandoffState').items()):
             if (ctx.scope.is_pm or h.get('from_department') in ctx.scope.departments) and h.get('status') != 'ACCEPTED':
-                eid = ctx.cite('HandoffState', hid, f"{h.get('status')} → {h.get('to_department')}")
-                rows.append(f"{h.get('to_department')} czeka na {h.get('doc_id') or h.get('source_task_id')} ({h.get('status')}) [{eid}]")
+                eid = ctx.cite('HandoffState', hid, f"{_h(h.get('status'))} → {h.get('to_department')}")
+                rows.append(f"{h.get('to_department')} czeka na {h.get('doc_id') or h.get('source_task_id')} ({_h(h.get('status')).lower()}) [{eid}]")
         mine = set(self._mine(ctx))
         for dep in ctx.of('Dependency').values():
             t = dep.get('task_id')
@@ -295,9 +317,9 @@ class DeterministicProvider(Provider):
         rows = []
         for s in ctx.sources:
             ok = s.get('status') == 'AVAILABLE' and s.get('usable', True)
-            rows.append(f"{s.get('name') or s['source_id']}: {'aktualne' if ok else s.get('status')}"
+            rows.append(f"{s.get('name') or s['source_id']}: {'aktualne' if ok else _l(s.get('status')).lower()}"
                         f"{' (' + s['error_code'] + ')' if s.get('error_code') else ''}, ostatnia walidacja {s.get('last_valid_as_of') or 'brak'}")
-        return [f'Kompletność danych projektu: {ctx.completeness}.'] + rows, []
+        return [f'Kompletność danych projektu: dane {COMPLETENESS.get(ctx.completeness, ctx.completeness)}.'] + rows, []
 
     def _changes(self, ctx: Context, q: str):
         if not ctx.events:
@@ -305,14 +327,14 @@ class DeterministicProvider(Provider):
         last = ctx.events[0]['at'][:10]
         rows = []
         for e in [e for e in ctx.events if e['at'][:10] == last][:25]:
-            eid = ctx.cite(e['kind'], e['key'], f"{e['type']} {e['field']}: {e['old']} → {e['new']}")
-            rows.append(f"{e['at']} {e['type']} {e['kind']} {e['key']}{' ' + e['field'] + ': ' + e['old'] + ' → ' + e['new'] if e['field'] else ''} [{eid}]")
+            eid = ctx.cite(e['kind'], e['key'], _event(e))
+            rows.append(f"{local_text(e['at'])} {_event(e)} — {_l(e['kind']).lower()} {e['key']} [{eid}]")
         return [f'Zmiany z ostatniego dnia aktualizacji ({last}):'] + rows, []
 
     def _manager_report(self, ctx: Context, q: str):
         tasks = ctx.of('Task')
         readiness = [r.get('readiness') for r in ctx.of('Readiness').values()]
-        lines = [f'Raport ({"pełny zakres projektu" if ctx.scope.is_pm else "zakres Twojej roli"}), {ctx.today.isoformat()}, dane: {ctx.completeness}.',
+        lines = [f'Raport ({"pełny zakres projektu" if ctx.scope.is_pm else "zakres Twojej roli"}), {ctx.today.isoformat()}, dane: {COMPLETENESS.get(ctx.completeness, ctx.completeness)}.',
                  f"Zadania: {len(tasks)}, ukończone {sum(f.get('status') == 'DONE' for f in tasks.values())}, zablokowane {readiness.count('BLOCKED')}, "
                  f"zagrożone {readiness.count('AT_RISK')}, oczekujące {readiness.count('WAITING')}."]
         for title, (part, _) in (('Opóźnienia', self._overdue(ctx, q)), ('Materiały', self._materials(ctx, q)), ('Blokady', self._blocks(ctx, q))):
@@ -333,14 +355,14 @@ class DeterministicProvider(Provider):
         pending = sorted({f.get('doc_id') for f in ctx.of('IOPoint').values() if f.get('doc_id')})
         for did in pending:
             if did in docs and docs[did].get('status') != 'APPROVED':
-                eid = ctx.cite('Document', did, f"{docs[did].get('status')} rew. {docs[did].get('revision', '')}")
-                lines.append(f"Dokumentacja {did} {docs[did].get('title', '')}: {docs[did].get('status')} (wskazana w liście I/O) [{eid}]")
+                eid = ctx.cite('Document', did, f"{_l(docs[did].get('status'))} rew. {docs[did].get('revision', '')}")
+                lines.append(f"Dokumentacja {did} {docs[did].get('title', '')}: {_l(docs[did].get('status')).lower()} (wskazana w liście I/O) [{eid}]")
         changes = {}
         for key, f in ctx.of('Change').items():  # record rule (A06: the relation exception exists on device cards only)
             if f.get('status') not in ('IMPLEMENTED', 'REJECTED'):
-                changes[key] = (f, ctx.cite('Change', key, f"{f.get('status')} · {f.get('device', '')}"))
+                changes[key] = (f, ctx.cite('Change', key, f"{_l(f.get('status'))} · {f.get('device', '')}"))
         for key, (f, eid) in sorted(changes.items()):
-            lines.append(f"Otwarta zmiana {key} {f.get('title', '')}: {f.get('status')} — może wpływać na program [{eid}]")
+            lines.append(f"Otwarta zmiana {key} {f.get('title', '')}: {_l(f.get('status')).lower()} — może wpływać na program [{eid}]")
         return lines, [{'type': 'OPEN_VIEW', 'label': 'Moje zadania', 'href': f'/p/{ctx.project_id}/my-tasks'}]
 
     def _no_signals(self, ctx: Context, q: str):
@@ -351,7 +373,7 @@ class DeterministicProvider(Provider):
                     'które urządzenia nie mają sygnałów. Sygnały urządzeń Twojego działu widać na kartach „Urządzenia i I/O”.'], \
                 [{'type': 'OPEN_VIEW', 'label': 'Urządzenia i I/O', 'href': f'/p/{ctx.project_id}/cards'}]
         used = {f.get('device') for f in signals.values()}
-        rows = [(k, ctx.cite('Equipment', k, f"{e.get('name', '')} · brak rekordu w liście I/O z device={k}"))
+        rows = [(k, ctx.cite('Equipment', k, f"{e.get('name', '')} · brak sygnału urządzenia {k} w liście I/O"))
                 for k, e in sorted(devices.items()) if k not in used]
         if not rows:
             return [self._none('urządzeń bez sygnałów I/O', ctx)], []
@@ -363,8 +385,8 @@ class DeterministicProvider(Provider):
         rows = []
         for e in ctx.events:
             if e['kind'] in ('Document', 'HandoffState', 'Handoff') and e['at'][:10] >= since:
-                eid = ctx.cite(e['kind'], e['key'], f"{e['type']} {e['field']}: {e['old']} → {e['new']}")
-                rows.append(f"{e['at']} {e['type']} {e['key']}{' ' + e['field'] + ': ' + e['old'] + ' → ' + e['new'] if e['field'] else ''} [{eid}]")
+                eid = ctx.cite(e['kind'], e['key'], _event(e))
+                rows.append(f"{local_text(e['at'])} {_event(e)} — {_l(e['kind']).lower()} {e['key']} [{eid}]")
         if not rows:
             return [self._none(f'zmian w dokumentacji od {since}', ctx)], []
         return [f'Zmiany w dokumentacji od {since}:'] + rows[:25], [{'type': 'OPEN_VIEW', 'label': 'Dokumentacja', 'href': f'/p/{ctx.project_id}/documents'}]
@@ -393,18 +415,18 @@ class DeterministicProvider(Provider):
         week = [e for e in ctx.events if e['at'][:10] >= since]
         done = [e for e in week if e['type'] == 'TASK_STATUS_CHANGED' and e['new'] == 'DONE']
         risks = [e for e in week if e['type'] == 'TASK_READINESS_CHANGED' and e['new'] in ('AT_RISK', 'BLOCKED')]
-        lines = [f'Podsumowanie tygodnia {since} – {ctx.today.isoformat()} ({"cały projekt" if ctx.scope.is_pm else "zakres Twojej roli"}, dane: {ctx.completeness}).']
+        lines = [f'Podsumowanie tygodnia {since} – {ctx.today.isoformat()} ({"cały projekt" if ctx.scope.is_pm else "zakres Twojej roli"}, dane: {COMPLETENESS.get(ctx.completeness, ctx.completeness)}).']
         lines.append('Zakończone w tym tygodniu:' if done else 'Zakończone w tym tygodniu: brak zarejestrowanych zakończeń.')
-        lines += [f"  {e['key']} [{ctx.cite(e['kind'], e['key'], 'status → DONE ' + e['at'])}]" for e in done]
+        lines += [f"  {e['key']} [{ctx.cite(e['kind'], e['key'], 'status → ' + _l('DONE') + ', ' + local_text(e['at']))}]" for e in done]
         lines.append('Nowe zagrożenia i blokady:' if risks else 'Nowe zagrożenia i blokady: brak.')
-        lines += [f"  {e['key']}: {e['new']} [{ctx.cite(e['kind'], e['key'], 'gotowość → ' + e['new'] + ' ' + e['at'])}]" for e in risks]
+        lines += [f"  {e['key']}: {_l(e['new']).lower()} [{ctx.cite(e['kind'], e['key'], 'gotowość → ' + _l(e['new']) + ', ' + local_text(e['at']))}]" for e in risks]
         overdue, _ = self._overdue(ctx, q)
         materials, _ = self._materials(ctx, q)
         lines += ['Opóźnienia na dziś:'] + [f'  {x}' for x in overdue[1:] or overdue]
         lines += ['Materiały:'] + [f'  {x}' for x in materials[1:] or materials]
         decisions = [(k, f) for k, f in ctx.of('Change').items() if f.get('status') == 'PROPOSED']
-        lines.append('Decyzje do podjęcia:' if decisions else 'Decyzje do podjęcia: brak zmian ze statusem PROPOSED.')
-        lines += [f"  {k} {f.get('title', '')} [{ctx.cite('Change', k, 'PROPOSED')}]" for k, f in sorted(decisions)]
+        lines.append('Decyzje do podjęcia:' if decisions else 'Decyzje do podjęcia: brak zmian czekających na decyzję.')
+        lines += [f"  {k} {f.get('title', '')} [{ctx.cite('Change', k, _l('PROPOSED'))}]" for k, f in sorted(decisions)]
         open_extra = [t for t in ctx.extra if t['status'] in ('OPEN', 'IN_PROGRESS')]
         if open_extra:
             lines.append(f'Zadania dodatkowe w aplikacji (otwarte): {len(open_extra)}.')
@@ -480,7 +502,7 @@ def validate(answer: Answer, ctx: Context) -> Answer:
         if tokens and not cited:
             raise ValueError('CLAIM_WITHOUT_EVIDENCE')
     if ctx.completeness != 'FULL' and not any(FRESHNESS_NOTE in n for n in answer.notes):
-        answer.notes.append(f'{FRESHNESS_NOTE} (stan: {ctx.completeness}) — brak pozycji w odpowiedzi nie oznacza braku problemu.')
+        answer.notes.append(f'{FRESHNESS_NOTE} (stan: {COMPLETENESS.get(ctx.completeness, ctx.completeness)}) — brak pozycji w odpowiedzi nie oznacza braku problemu.')
     actions = []
     for a in answer.actions:
         if not isinstance(a, dict):

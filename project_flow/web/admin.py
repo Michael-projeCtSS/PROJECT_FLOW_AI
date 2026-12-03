@@ -7,14 +7,14 @@ import platform
 import sqlite3
 from urllib.parse import parse_qs, quote
 
-from fastapi import Request
+from fastapi import Query, Request
 from fastapi.responses import RedirectResponse
 
 from .. import connect, control, ops, reports
 from ..workflow import ROLES
 from . import auth, data
 
-APP_VERSION = '0.3.0-beta.1'
+APP_VERSION = '0.3.0-beta.2'
 
 
 def install(app, cfg, dbs, user_of, render) -> None:
@@ -323,13 +323,18 @@ def install(app, cfg, dbs, user_of, render) -> None:
     # --- audit ---
 
     @app.get('/admin/audit')
-    def admin_audit(request: Request, project: str = '', actor: str = '', action: str = '', since: str = '', until: str = ''):
+    def admin_audit(request: Request, project: str = '', actor: str = '', action: str = '', since: str = '', until: str = '', number: str = Query('1', alias='page')):
+        size, number = 50, max(1, min(int(number), 100_000)) if number.isdigit() else 1  # Sprint 12 (A-05): pages instead of one list of 500 rows
         with dbs() as (_, aconn):
             admin_of(request, aconn)
             filters = {'project_id': project[:32], 'actor': actor[:40], 'action': action[:60], 'since': since[:20], 'until': until[:20]}
-            entries = control.audit_entries(aconn, **filters)
+            entries = control.audit_entries(aconn, **filters, limit=size + 1, offset=(number - 1) * size)
             actions = [a for (a,) in aconn.execute('SELECT DISTINCT action FROM audit_log ORDER BY action')]
-        return page(request, 'audit.html', {'active': 'admin-audit', 'entries': entries, 'filters': filters, 'actions': actions})
+        from urllib.parse import urlencode
+        query = {'project': filters['project_id'], **{k: filters[k] for k in ('actor', 'action', 'since', 'until')}}
+        link = lambda n: '/admin/audit?' + urlencode({**{k: v for k, v in query.items() if v}, 'page': n})
+        return page(request, 'audit.html', {'active': 'admin-audit', 'entries': entries[:size], 'filters': filters, 'actions': actions, 'number': number,
+                                            'prev': link(number - 1) if number > 1 else '', 'next': link(number + 1) if len(entries) > size else ''})
 
     # --- organisation dashboard (managers, only their projects) ---
 

@@ -24,6 +24,10 @@ Stara wersja nie jest usuwana przed decyzją administratora. Kolejna aktualizacj
 
 IT, bez interfejsu: `ProjectFlowAI-Setup-x64.exe /S /D=<katalog programu> /LOG=<plik>`. Kody wyjścia: 0 OK, 2 błąd, 3 dane z nowszego programu, 4 aplikacja/launcher działa albo pliki w użyciu, 5 brak miejsca, 6 integralność pakietu, 7 nieprawidłowy katalog, 8 ścieżka za długa.
 
+## Aktualizacja 0.3.0-beta.1 → 0.3.0-beta.2
+
+Bez migracji (dane v13, kontrola v23). Instalator robi kopię PRE_UPGRADE; pierwsze uruchomienie 0.3.0-beta.2 zapisuje ją jako kopię tej aktualizacji. Aktualizacja czeka na decyzję administratora jak dotąd. Jeśli 0.3.0-beta.1 sama czeka jeszcze na decyzję, instalator odmawia (kod 4) — najpierw zatwierdź albo wycofaj poprzednią aktualizację.
+
 ## Aktualizacja 0.2.0-beta.1 → 0.3.0-beta.1
 
 - Schemat danych **v12 → v13** (nowy rodzaj rekordu `TaskPlan` — daty planu ze źródła Excel „Harmonogram”); schemat kontrolny bez zmian (v23). Migracja przy pierwszym starcie nowej wersji, po kopii PRE_UPGRADE; historia (`entities`) kopiowana bez zmian.
@@ -47,9 +51,10 @@ Panel w **Administracja → Centrum diagnostyki** (tylko administrator; każda d
 
 `Maintenance.exe /rollback` w katalogu programu (to nie jest „Odinstaluj”; IT: `Maintenance.exe /rollback /S /LOG=<plik>`; z aplikacji: z `/WAITLAUNCHER` — czeka do 3 min na zamknięcie launchera):
 
-1. Poprzedni program sprawdza kopię PRE_UPGRADE (`ops verify`) **zanim** cokolwiek zostanie zmienione. Brak lub błąd kopii → wycofanie przerwane, nic nie zmienione.
+0. **Którą kopię (od 0.3.0-beta.2):** kopię tej aktualizacji, czyli wykonaną, gdy nowa wersja pierwszy raz otworzyła dane (`app_version.json: pre_upgrade`). Zlecenie z Centrum diagnostyki zapisuje jej nazwę i sumę SHA-256; zlecenie bez nazwy kopii (np. zapisane przez 0.3.0-beta.1) oznacza kopię zapisaną dla tej aktualizacji. Narzędzie nigdy nie bierze innej kopii zamiast niej: późniejsza kopia PRE_UPGRADE, podmieniona treść albo brak pliku przerywają wycofanie bez zmian. Zatwierdzona aktualizacja nie może zostać wycofana, a zatwierdzenie i wycofanie się wykluczają (jedna decyzja naraz).
+1. Poprzedni program sprawdza tę kopię (`ops verify`) **zanim** cokolwiek zostanie zmienione. Brak lub błąd kopii → wycofanie przerwane, nic nie zmienione.
 2. **Bieżący** program (`ops rollback-prepare`): kopia PRE_UPGRADE musi mieć dokładnie schemat poprzedniego programu; bieżące dane są zapisywane w kopii **PRE_ROLLBACK** (punkt odzyskiwania, nie podlega rotacji), potem kopia PRE_UPGRADE jest odtwarzana (z dziennikiem). Poprzedni program nigdy nie otwiera danych nowszego schematu.
-3. Zamiana katalogów: bieżący → `ProjectFlow AI.failed`, poprzedni → `ProjectFlow AI`; poprzedni program potwierdza zgodność danych (`ops check-upgrade`).
+3. Zamiana katalogów: bieżący → `ProjectFlow AI.failed`, poprzedni → `ProjectFlow AI`; poprzedni program potwierdza zgodność danych (`ops check-upgrade`). Dane należą od tej chwili do poprzedniej wersji (`app_version.json`), więc kolejna aktualizacja wykona i zapisze własną kopię. Przerwane wycofanie można powtórzyć: odtworzona zostanie ta sama kopia, a każda kopia PRE_ROLLBACK zostaje.
 4. Starszy program nigdy nie startuje na nowszej bazie (kontrola przy starcie i w instalatorze).
 
 ## Przetestowane scenariusze (pakiet zbudowany, nie kod źródłowy)

@@ -1,14 +1,14 @@
 {% extends 'base.html' %}{% from '_ui.html' import icon, badge, empty, source_banner %}
 {% block title %}Źródła danych{% endblock %}
 {% block content %}
-<header class="ws-head"><div><h1>Źródła danych <span class="ws-sub">· {{ access.project_id }}</span></h1>
+<header class="ws-head"><div><h1>Źródła danych</h1>
   <p class="faint">Pliki, z których aplikacja czyta dane projektu (tylko odczyt). Liczba rekordów i zmian — w Twoim zakresie dostępu.</p></div></header>
 {{ source_banner(source) }}
 <section class="card">
   {% if rows %}<div class="table-wrap"><table class="table">
     <thead><tr><th>Źródło</th><th>Właściciel</th><th>Stan odczytu</th><th class="hide-sm">Ostatni poprawny odczyt</th><th>Aktualność biznesowa</th><th class="hide-sm">Rekordy</th><th class="hide-sm">Zmiany (7 dni)</th></tr></thead>
     <tbody>{% for r in rows %}<tr>
-      <td><div class="cell-title"><strong>{% if r.admin_href %}<a href="{{ r.admin_href }}">{{ r.name }}</a>{% else %}{{ r.name }}{% endif %}</strong><span>{{ 'harmonogram (źródło główne)' if r.primary else r.type }}</span></div>{% if r.error %}<span class="ws-fact">{{ r.error }}</span>{% endif %}</td>
+      <td><div class="cell-title"><strong>{% if r.admin_href %}<a href="{{ r.admin_href }}">{{ r.name }}</a>{% else %}{{ r.name }}{% endif %}</strong><span>{{ 'harmonogram (źródło główne)' if r.primary else r.type }}</span></div>{% if r.error %}<span class="ws-fact">{{ r.error }}</span>{% endif %}{% if r.deferred %}<span class="ws-fact c-warn-text">{{ r.deferred }}</span>{% endif %}</td>
       <td>{{ r.owner }}</td><td>{{ badge(r.status) }}</td>
       <td class="hide-sm">{{ r.last_read|local or 'brak' }}{% if r.last_valid %}<span class="ws-fact">walidacja: {{ r.last_valid }}</span>{% endif %}</td>
       <td>{% if r.business_state == 'OLD' %}<span class="badge warn plain">sprzed {{ r.business_age }} dni — potwierdź u właściciela</span>{% elif r.business_state == 'NO_BUSINESS_DATE' %}<span class="faint">brak daty aktualizacji w pliku</span>{% elif r.business_updated %}{{ r.business_updated }}{% else %}<span class="faint">brak danych</span>{% endif %}</td>

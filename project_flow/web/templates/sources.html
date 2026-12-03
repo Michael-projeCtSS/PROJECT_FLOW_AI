@@ -3,7 +3,7 @@
 {% block content %}
 {% call page_head('Źródła danych · ' ~ project.project_id, (('Administracja', '/admin'), ('Źródła danych', '/admin/sources'), (project.project_id, '')), 'Każde źródło jest wczytywane osobno: awaria jednego nie zatrzymuje pozostałych, a jego starsze dane nie są pokazywane jako aktualne.') %}
   <form method="post" action="/admin/projects/{{ project.project_id }}/refresh"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn btn-primary" type="submit">{{ icon('clock', 'i-sm') }}Odśwież źródła monitorowane</button></form>
-  <a class="btn" href="/p/{{ project.project_id }}/cards">Karty urządzeń</a>
+  {% if project.project_id in user.projects %}<a class="btn" href="/p/{{ project.project_id }}/cards">Karty urządzeń</a>{% endif %}
 {% endcall %}
 {% if message %}<div class="banner info" role="status">{{ icon('check') }}<div><strong>{{ message }}</strong></div></div>{% endif %}
 {% if error %}<div class="banner danger" role="alert">{{ icon('alert') }}<div><strong>{{ error }}</strong></div></div>{% endif %}
@@ -13,7 +13,7 @@
     <tbody>{% for s in rows %}<tr><td><div class="cell-title"><strong>{{ s.name }}</strong><span>{{ s.source_id }}</span></div></td><td>{{ s.type }}{% if s.is_primary %} <span class="badge info plain">główne</span>{% endif %}</td>
       <td>{{ s.owner or '—' }}</td><td>{% if s.path %}<code>{{ s.path }}</code>{% else %}<span class="faint">tylko import pliku</span>{% endif %}</td><td>{{ '—' if s.is_primary else s.priority }}</td>
       <td>{% if s.is_primary %}kontrakt P00/P02{% elif s.config %}v{{ s.mapping_version }}{% else %}<span class="badge warn">brak</span>{% endif %}</td>
-      <td>{% if not s.active %}<span class="badge neutral">wyłączone</span>{% else %}{{ badge(s.status) }}{% if s.error_code %}<div class="faint">{{ s.error_code }}</div>{% endif %}{% endif %}</td>
+      <td>{% if not s.active %}<span class="badge neutral">wyłączone</span>{% else %}{{ badge(s.status) }}{% if s.error_code %}<div class="faint" title="{{ s.error_code }}">{{ s.error_code|errtext }}</div>{% endif %}{% if s.deferred %}<div class="faint c-warn-text">ostatnia próba odroczona: {{ s.deferred|errtext }}</div>{% endif %}{% endif %}</td>
       <td class="u-right"><a class="btn" href="/admin/sources/{{ s.source_id|urlencode }}">Szczegóły</a></td></tr>{% endfor %}</tbody></table></div>
 </section>
 <div class="grid grid-2">

@@ -12,8 +12,9 @@ from test_uat import PID, plant  # noqa: F401
 def ask(plant, user, question):
     page = plant['users'][user].post(f'/p/{PID}/assistant', {'question': question}, follow_redirects=True).text
     assert 'Odpowiedź odrzucona' not in page, (user, question)
-    text = html.unescape(re.sub(r'<[^>]+>', ' ', page)).split('Twoje pytanie', 1)[0]  # the conversation, before the form
-    return re.sub(r'\s+', ' ', text.rsplit(question, 1)[1])  # the newest answer follows the newest question
+    block = page.split('<div class="pf-chat" id="last">', 1)[1].split('<div class="pf-chat"', 1)[0]  # Sprint 12: the newest answer is first
+    text = html.unescape(re.sub(r'<[^>]+>', ' ', block))
+    return re.sub(r'\s+', ' ', text.split(question, 1)[1])
 
 
 def test_devices_without_signals_respect_the_scope(plant):

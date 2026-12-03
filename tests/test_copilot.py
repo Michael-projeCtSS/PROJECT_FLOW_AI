@@ -25,7 +25,7 @@ def ask(ws, username, question, project='DEMO-D'):
 
 def test_blockers_of_assembly_are_explained_with_evidence(dws):
     answer, ctx, text = ask(dws, 'kierownik', 'Co blokuje montaż?')
-    assert answer.intent == 'blocks' and 'D-AS-01' in text and '004712' in text and 'AT_RISK' in text
+    assert answer.intent == 'blocks' and 'D-AS-01' in text and '004712' in text and 'gotowość: zagrożone' in text and 'AT_RISK' not in text
     ids = re.findall(r'\[(E\d+(?:, E\d+)*)\]', text)
     assert ids and all(e in ctx.evidence for group in ids for e in group.split(', '))
     material = next(e for e in ctx.evidence.values() if e['kind'] == 'Material')

@@ -54,7 +54,7 @@
   {% else %}<p class="faint">Brak wywołań modeli w tym miesiącu.</p>{% endif %}
   <h2 class="h3">Historia błędów</h2>
   {% if errors %}<div class="table-wrap"><table class="table"><thead><tr><th>Czas (UTC)</th><th>Dostawca</th><th>Cel</th><th>Wynik</th><th>Kod</th><th>Próby</th><th>ID żądania</th></tr></thead>
-  <tbody>{% for e in errors %}<tr><td>{{ e.at }}</td><td>{{ e.provider }} {{ e.model }}</td><td>{{ e.purpose }}</td><td><span class="badge {{ 'warn' if e.outcome in ('BLOCKED', 'REJECTED') else 'danger' }}">{{ e.outcome }}</span></td><td title="{{ error_labels.get(e.error_code, '') }}">{{ e.error_code }}</td><td>{{ e.attempts }}</td><td class="faint">{{ e.request_id or '—' }}</td></tr>{% endfor %}</tbody></table></div>
+  <tbody>{% for e in errors %}<tr><td class="nowrap">{{ e.at }}</td><td>{{ e.provider }} {{ e.model }}</td><td>{{ e.purpose }}</td><td><span class="badge {{ 'warn' if e.outcome in ('BLOCKED', 'REJECTED') else 'danger' }}">{{ e.outcome }}</span></td><td title="{{ error_labels.get(e.error_code, '') }}">{{ e.error_code }}</td><td>{{ e.attempts }}</td><td class="faint">{{ e.request_id or '—' }}</td></tr>{% endfor %}</tbody></table></div>
   {% else %}<p class="faint">Brak błędów.</p>{% endif %}
   <p class="faint">Rejestr wywołań zawiera użycie, kody błędów i identyfikatory żądań — nigdy treści pytań, odpowiedzi ani kluczy.</p>
 </div></section>

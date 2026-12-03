@@ -15,7 +15,7 @@
 </div>
 <section class="card ws-section"><div class="card-head"><h2>{{ icon('database') }}Rejestr dostępów awaryjnych</h2></div>
   {% if emergency %}<div class="table-wrap"><table class="table"><thead><tr><th>Osoba</th><th>Projekt / rola</th><th>Okres</th><th>Stan</th><th>Przegląd</th></tr></thead><tbody>
-  {% for g in emergency %}<tr><td>{{ g.username }}</td><td>{{ g.project_id }} · {{ g.role|label }}</td><td>{{ g.granted_at|local }} – {{ g.expires_at|local }}{% if g.legacy_policy %} <span class="badge warn plain">wcześniejsza polityka</span>{% endif %}</td>
+  {% for g in emergency %}<tr><td>{{ g.username }}</td><td>{{ g.project_id }} · {{ g.role|label }}</td><td class="nowrap">{{ g.granted_at|local }} – {{ g.expires_at|local }}{% if g.legacy_policy %} <span class="badge warn plain">wcześniejsza polityka</span>{% endif %}</td>
     <td>{{ 'aktywny' if not g.ended_at else g.end_reason }}</td><td>{% if g.reviewed_at %}{{ g.reviewed_by }} · {{ g.reviewed_at|local }}{% elif g.ended_at %}<a href="/admin#admin-attention">do przeglądu</a>{% else %}—{% endif %}</td></tr>{% endfor %}
   </tbody></table></div>{% else %}<p class="ws-empty">Brak dostępów awaryjnych.</p>{% endif %}</section>
 {% endblock %}

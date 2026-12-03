@@ -1,22 +1,21 @@
 {% extends 'base.html' %}{% from '_ui.html' import icon, empty, page_head, badge %}
 {% block title %}Historia{% endblock %}
 {% block content %}
-{{ page_head('Historia', ((access.project_id, '/p/' ~ access.project_id ~ '/dashboard'), ('Historia', '')),
-             'Zmiany biznesowe, aktywacje snapshotów i błędy źródeł. Dane są tylko dopisywane — historia nie jest nadpisywana.') }}
+{{ page_head('Historia zmian', (), 'Zmiany w projekcie i odczyty plików. Historia jest tylko dopisywana — nic nie jest nadpisywane.') }}
 <div class="grid grid-2">
   <section class="card">
     <div class="card-head"><h2>{{ icon('clock') }}Zmiany w projekcie</h2><span class="faint">{{ events|length }}</span></div>
     {% if events %}<ol class="timeline">{% for e in events %}
-      <li><div class="title">{{ e.event_type|label }}</div><div class="faint">{{ e.entity_kind }} {{ e.entity_key }}{% if e.old or e.new %} · {{ e.old|label or '—' }} → {{ e.new|label or '—' }}{% endif %}</div><div class="when">{{ e.at_local }}</div></li>{% endfor %}
+      <li><div class="title">{{ e.event_type|label }}</div><div class="faint">{{ e.entity_kind|label }} {{ e.entity_key }}{% set ct = change_text(e.event_type, e.old, e.new) %}{% if ct %} · {{ ct }}{% endif %}</div><div class="when">{{ e.at_local }}</div></li>{% endfor %}
     </ol>{% else %}{{ empty('Brak zmian widocznych dla Twojej roli') }}{% endif %}
   </section>
   <section class="card" data-table>
-    <div class="card-head"><h2>{{ icon('database') }}Odczyty źródła i aktywacje</h2><span class="faint">{{ checks|length }}</span></div>
+    <div class="card-head"><h2>{{ icon('database') }}Odczyty pliku z zadaniami</h2><span class="faint">{{ checks|length }}</span></div>
     <div class="table-wrap"><table class="table">
-      <thead><tr><th data-sort>Czas</th><th data-sort>Wynik</th><th>Data biznesowa</th><th>Snapshot</th></tr></thead>
+      <thead><tr><th data-sort>Czas</th><th data-sort>Wynik</th><th>Dane na dzień</th><th>Wersja danych</th></tr></thead>
       <tbody>{% for c in checks %}
         <tr><td data-value="{{ c.checked_at }}">{{ c.at_local }}</td>
-          <td>{{ badge(c.outcome) }}{% if c.recovered %} <span class="badge ok plain">odzyskano</span>{% endif %}{% if c.error_code %}<div class="faint">{{ c.error_code }}</div>{% endif %}</td>
+          <td>{{ badge(c.outcome) }}{% if c.recovered %} <span class="badge ok plain">odzyskano</span>{% endif %}{% if c.error_code %}<div class="faint" title="{{ c.error_code }}">{{ c.error_code|errtext }}</div>{% endif %}</td>
           <td>{{ c.as_of }}</td>
           <td class="faint">{% if c.snapshot_id %}#{{ c.snapshot_id }}{% if c.activation_id %} · aktywacja #{{ c.activation_id }}{% endif %}{% else %}—{% endif %}</td></tr>{% endfor %}
       </tbody></table>

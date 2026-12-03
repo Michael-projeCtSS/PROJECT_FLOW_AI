@@ -1,3 +1,32 @@
+# ProjectFlow — v0.3.0-beta.2 (propozycja kandydata, Sprint 12)
+
+**Engineering. Connected.** — autor: Michał Gomółka.
+
+**Propozycja numeru:** `0.3.0-beta.2`. Zakres zmian to dopracowanie i poprawki błędów bez nowych modułów i bez zmian schematów danych (dane v13, kontrola v23), więc to kolejna beta tej samej wersji. Gałąź `feature/sprint-12-polish` (z kandydata `release/v0.3.0-beta.1` @ `3b1d7fa`). Kandydat 0.3.0-beta.1 i jego gałąź pozostają bez zmian. **Nie jest to wydanie opublikowane** — scalenie, tag i dystrybucja wymagają decyzji PO. Szczegóły: [SPRINT_12_REPORT.md](SPRINT_12_REPORT.md), audyt: [docs/PRODUCT_POLISH_AUDIT.md](docs/PRODUCT_POLISH_AUDIT.md).
+
+## Co zmienia względem v0.3.0-beta.1
+
+- **Bezpieczeństwo aktualizacji:** wycofanie przywraca dokładnie kopię PRE_UPGRADE tej aktualizacji (zapisaną przy pierwszym starcie i związaną ze zleceniem sumą SHA-256), nigdy nowszą. Zatwierdzenie i wycofanie się wykluczają. Zatwierdzenie wcześniejszej aktualizacji nie zatwierdza kolejnej. Przerwane wycofanie można powtórzyć i dokończyć, także gdy zlecenie nie wskazuje kopii. Pakiet diagnostyczny nie zawiera fragmentów ścieżek ani loginów.
+- **Wygląd:** jeden system projektowy (siedem modułów CSS zamiast sześciu nakładających się arkuszy), zwarty układ na 1366×768, wspólny nagłówek stron, poprawny kontrast w obu motywach.
+- **Ekrany:** Pulpit z zadaniami na pierwszym ekranie i skrótami do 6 ostatnio używanych projektów. „Moje zadania” to jedna lista w grupach (po terminie, na dzisiaj, najbliższe 7 dni, zablokowane, pozostałe), razem z zadaniami dodatkowymi. Projekty mają status, kierownika, koniec planu i zagrożenia. Dokumentacja to tabela z odbiorem przez działy. Urządzenia to przeszukiwalna lista (TAG, nazwa, sygnał, szafa). Analiza wpływu zaczyna się od listy bieżących problemów. Asystent odpowiada po polsku, z czasem lokalnym i zwiniętymi szczegółami technicznymi.
+- **Statystyki:** każda liczba odpowiada liście rekordów po kliknięciu. Zakończone i wstrzymane projekty nie trafiają do bieżących zaległości. Projekty bez aktualnych danych są wskazane. Każdy niezaliczony test jest zagrożeniem.
+- **Harmonogram i mapa:** strzałki zawsze wchodzą w następnika; zależności do ukrytych wierszy są policzone; zwinięta grupa pokazuje zakres dat. Na mapie relacje nie nakładają się, a krawędzie cykli omijają węzły. Przewijanie 60 kl./s przy 5000 zadań.
+- **Excel:** zera wiodące z formatu komórki, nagłówki z łamaniem wiersza i twarde spacje w liczbach są obsługiwane. Scalone komórki w danych i nowe kolumny są zgłaszane. „nan” i „inf” są odrzucane. Każdy błąd źródła jest opisany słowami, ze sposobem naprawy.
+- **Błędy:** HTTP 500 w raporcie działowym, martwe odnośniki na stronie źródła administratora, odnośniki do niedostępnych stron w pomocy, podwójne zadania po podwójnym kliknięciu, okno potwierdzenia przyjmujące poprzednią odpowiedź po Esc, Projekty i Wyszukiwarka powyżej 500 ms przy 4 użytkownikach.
+
+## Migracje i zgodność
+
+Bez nowych migracji (dane v13, kontrola v23). `app_version.json` dostaje pole `pre_upgrade` (kopia tej aktualizacji). Starsze pliki bez tego pola działają jak dotąd. Aktualizacja z 0.3.0-beta.1 i z 0.2.0-beta.1 — [docs/UPGRADE.md](docs/UPGRADE.md).
+
+## Znane ograniczenia
+
+- **Badanie z 3–5 pracownikami nie zostało jeszcze przeprowadzone**; oceny i liczby kroków pochodzą z symulowanych ścieżek i pomiarów.
+- Wydajność deklarowana dla ~2000 zadań i 4 użytkowników; przy ~5000 zadań harmonogram i statystyki w trakcie importów przekraczają 500 ms.
+- Formuły w plikach Excel nadal blokują import (aplikacja nie przelicza formuł) — komunikat wskazuje komórkę.
+- Pozostałe jak w v0.3.0-beta.1 (poniżej).
+
+---
+
 # ProjectFlow — v0.3.0-beta.1 (kandydat)
 
 **Engineering. Connected.** — autor: Michał Gomółka.

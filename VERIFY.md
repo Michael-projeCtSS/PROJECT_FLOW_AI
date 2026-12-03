@@ -1,5 +1,21 @@
 # Raport weryfikacyjny
 
+## 2026-12-03 — Sprint 12: Final Product Polish & Engineering Validation, propozycja 0.3.0-beta.2 (`feature/sprint-12-polish` @ `b23dcbf`)
+
+| Obszar | Test | Wynik |
+|---|---|---|
+| Audyt i poprawki (61 znalezisk: P0 1, P1 16, P2 34, P3 11) | `test_upgrade_restore_point.py`, `test_sprint12_audit.py`, `test_excel_practice.py`, `test_engineering_scenarios.py`, `test_edge_cases.py` — każdy test najpierw nieudany na stanie wyjściowym ([docs/PRODUCT_POLISH_AUDIT.md](docs/PRODUCT_POLISH_AUDIT.md)) | PASS |
+| Regresja | Windows `python -X warn_default_encoding -m pytest -q` @ `5cd30a5` (kod = `b23dcbf`) | **946 passed, 26 skipped** (5 live, 4 przeglądarkowe, 17 pakietowych — bramkowane) |
+| Przeglądarka | `PF_BROWSER_TESTS=1 tests/test_browser_smoke.py` @ `b23dcbf` | **4 passed** |
+| Macierz przeglądarkowa | 910 widoków: 1920×1080, 1366×768, 1280×720, 1366×768 przy 125% i 150%, tablet, 390 px; oba motywy | 0 błędów JS/CSP, 0 przewijania w poziomie, 0 nakładania |
+| Wydajność | `tools/bench_http.py`, 2000 zadań, 4 użytkowników | wszystkie podstawowe strony p95 < 500 ms ([docs/PERFORMANCE.md](docs/PERFORMANCE.md)) |
+| `pip check`, DEMO z README | DEMO, DEMO-D (×3), DEMO-E, DEMO-F | bez błędów, kod 0 |
+| Pakiet — pierwszy build | `dist\0.3.0-beta.2\` z `820c331`, SHA-256 `9d7864ea…cb6c9e` | **15 passed, 2 failed** — wykryta regresja M-09: przerwanego wycofania 0.2.0-beta.1 ← 0.3.0-beta.2 nie dało się dokończyć (`rollback-prepare`: „Brak kopii PRE_UPGRADE wskazanej w zleceniu”, nic nie zmieniono); drugi błąd (okno launchera, kod 4) był skutkiem pierwszego. Build wycofany |
+| Poprawka M-09 | `test_upgrade_restore_point.py::test_a_request_without_a_named_copy_uses_the_restore_point_of_this_upgrade` — nieudany przed, przechodzi po (`5cd30a5`) | PASS |
+| Pakiet końcowy | `dist\0.3.0-beta.2\ProjectFlowAI-Setup-x64.exe` z `b23dcbf` (`dirty_sources: false`), SHA-256 `9acdf953066d99498dbf6ff3762d670c9a9c5d673ef7127e37262ea1dc333a98`: `test_windows_installer` (→ 9.9.9 z tego samego commita), `test_windows_upgrade_previous` (0.2.0-beta.1 → 0.3.0-beta.2 z migracją, wycofaniem, dokończeniem przerwanego zlecenia, zatwierdzeniem i odmową starszego programu), okno launchera (`PF_INSTALLER_GUI=1`), nowy `test_windows_upgrade_candidate` (0.3.0-beta.1 → 0.3.0-beta.2: wycofanie przywraca kopię tej aktualizacji mimo późniejszej kopii PRE_UPGRADE) | **17 passed** (41 min 33 s); bez pozostałości po teście |
+| Pakiet 0.3.0-beta.1 | `dist\ProjectFlowAI-Setup-x64.exe` | nienadpisany, SHA-256 `eca8178b…a775` |
+| CI | GitHub Actions po wypchnięciu `feature/sprint-12-polish` | wynik w szkicu PR Sprintu 12 |
+
 ## 2026-12-02 — Ręczne potwierdzenie aktualizacji, 0.3.0-beta.1 (`2fad326`, draft PR #37)
 
 | Obszar | Test | Wynik |

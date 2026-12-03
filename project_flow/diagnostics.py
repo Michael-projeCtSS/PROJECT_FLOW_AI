@@ -23,7 +23,9 @@ from pathlib import Path
 
 from . import control, integrations, ops
 
-PATH_RE = re.compile(r'(?i)(?:[a-z]:[\\/]|\\\\|/(?:home|users|tmp|var|mnt|srv|opt)/)[^\s"\'<>|]*')
+# Sprint 12: directory names may contain spaces (C:\Users\Jan Kowalski\…) — every directory up to the last separator belongs
+# to the path; the old pattern stopped at the first space and left the rest (a surname, a project folder) in the package
+PATH_RE = re.compile(r'(?i)(?:\b[a-z]:[\\/]+|\\\\+|/(?:home|users|tmp|var|mnt|srv|opt)/)(?:[^"\'<>|:\r\n\\/]+[\\/]+)*[^\s"\'<>|]*')
 EMAIL_RE = re.compile(r'[\w.+-]+@[\w-]+(?:\.[\w-]+)+')
 URL_RE = re.compile(r'(?i)\b(?:https?|ftp|file)://[^\s"\'<>]+')
 TOKEN_RE = re.compile(r'\b[A-Za-z0-9_\-+/=]{24,}\b')

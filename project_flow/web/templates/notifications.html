@@ -1,8 +1,8 @@
 {% extends 'base.html' %}{% from '_ui.html' import icon, empty, page_head, badge %}
 {% block title %}Centrum informacji{% endblock %}
 {% block content %}
-<header class="ws-head"><div><h1>Centrum informacji <span class="ws-sub">· {{ access.project_id }}</span></h1>
-  <p class="faint">Co się zmieniło, dlaczego Cię to dotyczy, czy musisz coś zrobić, do kiedy, kto odpowiada i skąd pochodzi informacja. Powtarzające się zdarzenia o tym samym rekordzie są zgrupowane.</p></div></header>
+<header class="ws-head"><div><h1>Centrum informacji</h1>
+  <p class="faint">Co się zmieniło, czy musisz coś zrobić i do kiedy. Powtarzające się zdarzenia o tym samym rekordzie są zgrupowane.</p></div></header>
 <nav class="ws-summary" aria-label="Kategorie">
   <a class="ws-counter {{ 'info' if not category else 'quiet' }}" href="?"><strong>{{ counts.values()|sum }}</strong><span>wszystkie</span></a>
   {% for key, name in categories.items() %}<a class="ws-counter {{ ('danger' if key == 'DEADLINE' else 'warn' if key in ('ACTION', 'WARNING') else 'info') if counts[key] else 'quiet' }}" href="?category={{ key }}" {% if category == key %}aria-current="true"{% endif %}><strong>{{ counts[key] }}</strong><span>{{ name }}</span></a>{% endfor %}
@@ -10,7 +10,7 @@
 <section class="card" aria-label="Informacje">
   {% if groups %}<ul class="list ws-list">{% for g in groups %}
     <li><span class="attention-mark {{ g.tone }}"></span><div class="grow">
-      <div class="title"><span class="badge {{ g.tone }} plain">{{ g.label }}</span> {% if g.href %}<a href="{{ g.href }}">{{ g.subject }}</a>{% else %}{{ g.subject }}{% endif %}{% if g.count > 1 %} <span class="faint">· {{ g.count }} zdarzenia</span>{% endif %}</div>
+      <div class="title"><span class="badge {{ g.tone }} plain">{{ g.label }}</span> {% if g.href %}<a href="{{ g.href }}">{{ g.subject }}</a>{% else %}{{ g.subject }}{% endif %}{% if g.count > 1 %} <span class="faint">· {{ g.count }} {{ plural(g.count, 'zdarzenie', 'zdarzenia', 'zdarzeń') }}</span>{% endif %}</div>
       <div class="sub"><strong>Co:</strong> {{ g.what|join('; ') }}</div>
       <div class="sub"><strong>Dlaczego Ty:</strong> {{ g.why }}{% if g.step %} · <strong>Do zrobienia:</strong> {{ g.step }}{% else %} · nie wymaga działania{% endif %}</div>
       <div class="ws-origin">{% if g.deadline %}do {{ g.deadline }} · {% endif %}{% if g.who %}odpowiada: {{ g.who }} · {% endif %}źródło: {{ g.origin }}{% if g.at %} · {{ g.at }}{% endif %}</div>

@@ -70,7 +70,7 @@ def main(argv=None) -> int:
     p.add_argument('--rounds', type=int, default=20)
     p.add_argument('--users', type=int, default=4, help='Sprint 10: concurrent users (sessions of the four role accounts, cycled)')
     p.add_argument('--markdown', type=Path)
-    p.add_argument('--page', default='dashboard', choices=('dashboard', 'schedule', 'flow', 'home', 'stats'),
+    p.add_argument('--page', default='dashboard', choices=('dashboard', 'schedule', 'flow', 'home', 'stats', 'tasks', 'projects', 'search'),
                    help='Sprint 11: the measured page (Gantt, relation map, Pulpit, statistics)')
     args = p.parse_args(argv)
     base_dir = Path(tempfile.mkdtemp(prefix='pf-bench-'))
@@ -86,7 +86,7 @@ def main(argv=None) -> int:
     threading.Thread(target=server.run, daemon=True).start()
     while not server.started:
         time.sleep(0.05)
-    url = {'home': '/home', 'stats': '/stats'}.get(args.page, f'/p/{demo.PROJECT}/{args.page}')
+    url = {'home': '/home', 'stats': '/stats', 'tasks': '/tasks', 'projects': '/projects', 'search': '/search?q=B-01'}.get(args.page, f'/p/{demo.PROJECT}/{args.page}')
     base = f'http://127.0.0.1:{port}'
     results = {}
     pm = login(base, 'kierownik')

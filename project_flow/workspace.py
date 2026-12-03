@@ -344,14 +344,14 @@ def panel_attention(ws):
     items += handoffs(ws, incoming=False)
     items += material_items(ws, ('SHORTAGE', 'ETA_PASSED'))
     return _p('attention', 'Wymaga reakcji', 'alert', items[:10], 'Brak opóźnień, blokad i braków materiałowych.', ws.href('project'),
-              'Harmonogram projektu')
+              'Zadania projektu')
 
 
 def panel_decisions(ws):
     s = ws.report.get('sections', {})
     items = [item('info', f"{c['case_key']} · {c['title']}", f"{c['type_label']} · decyzja w aplikacji", f"/approvals/{quote(c['case_key'])}",
                   'Zatwierdzenia') for c in ws.cases if not c.get('handoff_id')]
-    items += [item('info', f"{d['id']} · {d.get('title') or ''}".strip(' ·'), 'Zmiana projektowa ze statusem PROPOSED',
+    items += [item('info', f"{d['id']} · {d.get('title') or ''}".strip(' ·'), 'proponowana zmiana czeka na decyzję',
                    ws.href('changes', f"chg-{d['id']}"), ws.source_of('Change', d['id'])) for d in s.get('decisions_required', [])]
     return _p('decisions', 'Decyzje do podjęcia', 'check', items, 'Brak oczekujących decyzji.', '/approvals', 'Zatwierdzenia')
 
@@ -371,7 +371,7 @@ def panel_cross_blockers(ws):
                           + (f" · termin poprzednika {p['due_date']}" if p.get('due_date') else ''),
                           ws.href('project', f'task-{pre}'), ws.source_of('Task', pre), 'wniosek systemu: zależność między zadaniami'))
     return _p('cross_blockers', 'Blokady między działami', 'flow', items[:5], 'Żaden dział nie czeka na inny.', ws.href('flow'),
-              'Przepływ informacji')
+              'Powiązania')
 
 
 def panel_freshness(ws):
@@ -402,7 +402,7 @@ def panel_incoming(ws, title='Przekazania do potwierdzenia'):
 
 def panel_outgoing(ws):
     return _p('outgoing', 'Oczekujące przekazania', 'handoff', handoffs(ws, incoming=False), 'Wszystkie Twoje przekazania potwierdzone.',
-              ws.href('flow'), 'Przepływ informacji')
+              ws.href('flow'), 'Powiązania')
 
 
 def _doc_item(ws, did, d, why=''):

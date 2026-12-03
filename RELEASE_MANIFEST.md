@@ -1,4 +1,46 @@
-# Manifest wydania — ProjectFlow 0.3.0-beta.1
+# Manifest wydania — ProjectFlow 0.3.0-beta.2 (propozycja kandydata, Sprint 12)
+
+**Status:** propozycja do decyzji PO — bez tagu, bez publikacji, bez scalania. Kandydat 0.3.0-beta.1 pozostaje bez zmian (gałąź `release/v0.3.0-beta.1`, pakiet `dist\ProjectFlowAI-Setup-x64.exe` nienadpisany, opis niżej).
+
+| Pole | Wartość |
+|---|---|
+| Wersja aplikacji | `0.3.0-beta.2` (propozycja; dopracowanie i poprawki bez nowych modułów) |
+| Gałąź | `feature/sprint-12-polish` (z `release/v0.3.0-beta.1` @ `3b1d7fa`) |
+| Zweryfikowane drzewo kodu (SHA) | `b23dcbffbdd0fdb7e43552664eed2e59d910b1c4` |
+| Schemat danych / kontroli | v13 / v23 — **bez migracji** względem 0.3.0-beta.1 |
+| Lock zależności (SHA-256) | `7e4a1ff6ebbab37d0ed0766c53cfa281521157c4dbc37a092bc30a654c4415b7` (bez zmian) |
+| Python / SQLite | 3.12.10 / 3.49.1 |
+| Identyfikatory techniczne | bez zmian: `ProjectFlowAI-Setup-x64.exe`, katalog i skrót „ProjectFlow AI”, dane `%LOCALAPPDATA%\ProjectFlowAI`, `/healthz` (`app: ProjectFlow AI`); widoczne podpisy launchera: „ProjectFlow” |
+
+## Pakiet Windows 0.3.0-beta.2 (nieopublikowany, niepodpisany)
+
+| Pole | Wartość |
+|---|---|
+| Plik | `ProjectFlowAI-Setup-x64.exe` (lokalnie `dist\0.3.0-beta.2\`, nie jest częścią repozytorium ani wydania) |
+| SHA-256 | `9acdf953066d99498dbf6ff3762d670c9a9c5d673ef7127e37262ea1dc333a98` |
+| Rozmiar | 39 901 696 B |
+| Zbudowany z | `b23dcbf` (`dirty_sources: false`), `tools/build_windows.py --out dist/0.3.0-beta.2` |
+| Ładunek | 14 327 plików (104 177 047 B przed kompresją), `payload.zip` SHA-256 `3665522da348b2b4c6540f6cdc6f2c584e6893415ecb04f5889a7ce4577fa3e4` |
+| Pakiet testowy aktualizacji | `dist-next\0.3.0-beta.2\` — 9.9.9-upgrade-test z tego samego commita, SHA-256 `decb5a978d8baed8fba5003e3b71d6e03d49a3b75b7abf44fc940452cf026638` (tylko do testów) |
+| Kompilator C# | Roslyn `/deterministic` |
+| Podpis | **brak** (`signed: false`) — decyzja IT przed pilotażem |
+| Zastąpiony build | `9d7864eaefb0355a72e85657d6b9cdc32364a33fdb22ddb04d6a7ff792cb6c9e` z `820c331` — nieprzekazany; test pakietu wykrył M-09 (przerwanego wycofania nie dało się dokończyć), poprawione w `5cd30a5` |
+
+## Wyniki testów 0.3.0-beta.2
+
+| Środowisko | Wynik |
+|---|---|
+| Windows 11, regresja (`python -X warn_default_encoding -m pytest -q`) @ `5cd30a5` (kod identyczny z `b23dcbf`; `b23dcbf` zmienia tylko dokumentację) | **946 passed, 26 skipped** (5 live, 4 przeglądarkowe, 17 pakietowych — bramkowane) |
+| Windows 11, przeglądarka (`PF_BROWSER_TESTS=1`) | **4 passed** @ `b23dcbf` (w tym test zachowania Sprintu 12: strzałki Gantta, zależności ukryte, filtr urządzeń, okno potwierdzenia) |
+| Windows 11, zbudowany pakiet (ten sam plik co wyżej): instalator → 9.9.9, aktualizacja z 0.2.0-beta.1 (migracja v12 → v13, wycofanie, dokończenie przerwanego zlecenia, zatwierdzenie, odmowa starszego programu), okno launchera, **0.3.0-beta.1 → 0.3.0-beta.2** (ten sam schemat: wycofanie do kopii tej aktualizacji mimo późniejszej kopii PRE_UPGRADE) | **17 passed** (41 min 33 s; `PF_INSTALLER_TESTS=1`, `PF_INSTALLER_GUI=1`, pakiety 0.2.0-beta.1 z `dist\0.2.0-beta.1\` i 0.3.0-beta.1 z `dist\`); po przebiegu bez pozostałości (rejestr, procesy, `launcher.ini`) |
+| `pip check`, scenariusze DEMO, DEMO-D (×3), DEMO-E, DEMO-F z README | bez błędów; wszystkie zakończone kodem 0 (raporty poza repozytorium) |
+| GitHub Actions | uruchamiane po wypchnięciu gałęzi; wynik w szkicu PR Sprintu 12 |
+
+Ograniczenia 0.3.0-beta.2: jak dla 0.3.0-beta.1 (niżej); dodatkowo testy aktualizacji z poprzednich wydań i okna launchera wykonano lokalnie (wymagają pakietów 0.2.0-beta.1 i 0.3.0-beta.1 oraz pulpitu Windows), a wydajność potwierdzono do ok. 2000 zadań i 4 równoczesnych użytkowników ([docs/PERFORMANCE.md](docs/PERFORMANCE.md)). Badanie z 3–5 pracownikami — nieprzeprowadzone.
+
+---
+
+# Poprzedni kandydat — ProjectFlow 0.3.0-beta.1 (bez zmian)
 
 | Pole | Wartość |
 |---|---|
