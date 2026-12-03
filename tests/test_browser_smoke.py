@@ -150,7 +150,7 @@ def test_sprint12_screens_schedule_devices_and_dialogs_in_a_real_browser(tmp_pat
             assert smoke.login(b, base, 'f-kierownik', demo_f.accounts()['f-kierownik'])
             b.goto(base + f'/p/{demo_f.PROJECT}/schedule')
             b.js("new Promise(r => setTimeout(r, 300))")
-            ends = b.js("[...document.querySelectorAll('.g-link[marker-end]')].map(p => { const n = p.getAttribute('d').match(/-?[\d.]+/g).map(Number); "
+            ends = b.js("[...document.querySelectorAll('.g-link[marker-end]')].map(p => { "
                         "const h = p.getAttribute('d').split(/(?=[MHV])/).filter(s => s[0] === 'H').map(s => +s.slice(1)); return h[h.length - 1] - h[h.length - 2]; })")
             assert ends and all(step > 0 for step in ends), ends  # the last segment goes right: the arrow enters the bar from the left
             b.js("document.querySelector('[data-collapse-all]').click()")
