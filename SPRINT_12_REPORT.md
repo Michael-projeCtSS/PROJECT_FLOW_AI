@@ -3,7 +3,7 @@
 **Product Owner:** Michał Gomółka · **Gałąź:** `feature/sprint-12-polish` (z kandydata `release/v0.3.0-beta.1` @ `3b1d7fa`) · **Data:** 2026-12-02/03
 **Audyt:** [docs/PRODUCT_POLISH_AUDIT.md](docs/PRODUCT_POLISH_AUDIT.md) · **Walidacja inżynierska:** [docs/ENGINEERING_VALIDATION.md](docs/ENGINEERING_VALIDATION.md) · **Zrzuty przed/po:** [docs/screenshots/sprint12/](docs/screenshots/sprint12/) · **Wydajność:** [docs/PERFORMANCE.md](docs/PERFORMANCE.md) · **System projektowy:** [DESIGN.md](DESIGN.md)
 
-Zasada sprintu: *skomplikowany ma być silnik, a nie obsługa aplikacji.* Pracę zaczęto od audytu całego produktu w prawdziwej przeglądarce: 15 kont, 954 widoki. Każde potwierdzone znalezisko najpierw odtworzono testem, potem poprawiono. Wynik: **60 znalezisk naprawionych** (P0: 1, P1: 15, P2: 34, P3: 11), 0 zostawionych jako blocker.
+Zasada sprintu: *skomplikowany ma być silnik, a nie obsługa aplikacji.* Pracę zaczęto od audytu całego produktu w prawdziwej przeglądarce: 15 kont, 954 widoki. Każde potwierdzone znalezisko najpierw odtworzono testem, potem poprawiono. Wynik: **61 znalezisk naprawionych** (P0: 1, P1: 16, P2: 34, P3: 11), 0 zostawionych jako blocker. Jedno z nich (M-09) wykrył dopiero test zbudowanego instalatora na końcu sprintu: była to regresja własnej poprawki P0.
 
 ## Punkt startowy
 
@@ -11,7 +11,7 @@ CI kandydata `3b1d7fa` (feature/sprint-11, push i `pull_request`): **zielone** (
 
 ## Najważniejsze ustalenia
 
-1. **P0 — wycofanie aktualizacji mogło przywrócić niewłaściwe dane.** Narzędzie brało najnowszą kopię PRE_UPGRADE, nie kopię tej aktualizacji. Między wersjami o tym samym schemacie po cichu przywracało dane już po aktualizacji. Hipotezy PO z etapu M potwierdziły się w czterech miejscach (M-01…M-04), a jedna dodatkowa usterka wyszła przy ponawianiu (M-05). Odtworzone 21 nieudanymi testami, naprawione: kopia jest związana z aktualizacją i ze zleceniem (SHA-256), decyzje się wykluczają.
+1. **P0 — wycofanie aktualizacji mogło przywrócić niewłaściwe dane.** Narzędzie brało najnowszą kopię PRE_UPGRADE, nie kopię tej aktualizacji. Między wersjami o tym samym schemacie po cichu przywracało dane już po aktualizacji. Hipotezy PO z etapu M potwierdziły się w czterech miejscach (M-01…M-04), a jedna dodatkowa usterka wyszła przy ponawianiu (M-05). Odtworzone 21 nieudanymi testami, naprawione: kopia jest związana z aktualizacją i ze zleceniem (SHA-256), decyzje się wykluczają. Test pierwszego zbudowanego instalatora wykazał, że po tej poprawce przerwanego wycofania nie dało się dokończyć (M-09; dane bez zmian). Poprawiono to, a instalator zbudowano i przetestowano ponownie.
 2. **Statystyki nie zawsze były prawdziwe.** Część liczb nie odpowiadała liście rekordów po kliknięciu. Zakończone projekty zawyżały zaległości, a projekt bez danych wyglądał na „0 po terminie” (S-01…S-04). Teraz test sprawdza **każdą** liczbę strony statystyk obu demonstracji.
 3. **Excel z prawdziwego biura:** indeks 004712 zapisany jako liczba z formatem był czytany jako 4712. Scalone komórki dawały po cichu puste pola, a „nan” przechodził jako liczba (J-01…J-03).
 4. **Wydajność:** Projekty i Wyszukiwarka przekraczały 500 ms przy 4 użytkownikach (O-01). Własna regresja sprintu w Gantcie (F-05) została złapana pomiarem w przeglądarce i naprawiona przed końcem.
@@ -32,8 +32,8 @@ CI kandydata `3b1d7fa` (feature/sprint-11, push i `pull_request`): **zielone** (
 | Scenariusze inżynierskie sprawdzone | spełnione | E01–E10 (`test_engineering_scenarios.py`), ENGINEERING_VALIDATION.md |
 | Krytyczne błędy naprawione | spełnione | P0 i wszystkie P1 naprawione |
 | Dowody testów przeglądarkowych | spełnione | macierz N, `test_browser_smoke.py` (nowy test Sprintu 12), zrzuty |
-| Finalny instalator przetestowany | patrz „Wyniki testów” | |
-| CI zielone | patrz „Wyniki testów” | |
+| Finalny instalator przetestowany | spełnione | pakiet z `b23dcbf`, SHA-256 `9acdf953…3a98`: 17 passed (instalacja, aktualizacje z 0.2.0-beta.1 i 0.3.0-beta.1, wycofanie, okno launchera) |
+| CI zielone | po wypchnięciu | wynik w szkicu PR Sprintu 12 (w chwili zapisu uruchamiane) |
 | Ograniczenia udokumentowane | spełnione | sekcja „Ograniczenia” |
 
 ## Co zrobiono — według etapów
@@ -104,7 +104,20 @@ Ocena opiera się na testach, pomiarach i przeglądzie ekranów. **Nie jest wyni
 
 ## Wyniki testów
 
-*(uzupełniane po rzeczywistych przebiegach — patrz niżej)*
+Wszystkie poniższe przebiegi zakończyły się kodem 0, chyba że zaznaczono inaczej. Szczegóły: [VERIFY.md](VERIFY.md), [RELEASE_MANIFEST.md](RELEASE_MANIFEST.md).
+
+| Test | Commit | Wynik |
+|---|---|---|
+| Regresja `python -X warn_default_encoding -m pytest -q` (Windows 11) | `5cd30a5` (kod = `b23dcbf`) | **946 passed, 26 skipped** (bramkowane: 5 live, 4 przeglądarkowe, 17 pakietowych) |
+| Przeglądarka `PF_BROWSER_TESTS=1` | `b23dcbf` | **4 passed** |
+| `pip check`; DEMO, DEMO-D ×3, DEMO-E, DEMO-F z README | `820c331` (do `b23dcbf` w kodzie zmieniła się tylko funkcja wycofania `ops.rollback_prepare`, której demonstracje nie używają) | bez błędów |
+| Pakiet — pierwszy build (`820c331`, `9d7864ea…`) | `820c331` | **15 passed, 2 failed** → M-09, build wycofany |
+| Pakiet końcowy 0.3.0-beta.2 (`dist\0.3.0-beta.2\`, SHA-256 `9acdf953066d99498dbf6ff3762d670c9a9c5d673ef7127e37262ea1dc333a98`) | `b23dcbf`, `dirty_sources: false` | **17 passed** (41 min): instalator → 9.9.9, 0.2.0-beta.1 → 0.3.0-beta.2 (migracja, wycofanie, dokończenie przerwanego zlecenia, zatwierdzenie, odmowa starszego programu), okno launchera, 0.3.0-beta.1 → 0.3.0-beta.2 (wycofanie do kopii tej aktualizacji) |
+| Macierz przeglądarkowa (etap N) | po poprawkach | 910 widoków, 0 błędów JS/CSP, 0 przewijania w poziomie |
+| Wydajność (etap O) | `558bae7` | p95 < 500 ms przy 2000 zadań i 4 użytkownikach |
+| GitHub Actions | `b23dcbf` + dokumentacja wyników | uruchamiane po wypchnięciu; wynik w szkicu PR |
+
+Pakiet 0.3.0-beta.1 (`dist\ProjectFlowAI-Setup-x64.exe`, `eca8178b…a775`) nie został nadpisany. Propozycja numeru kolejnego kandydata: **0.3.0-beta.2** — decyzja PO.
 
 ## Co Product Owner powinien sprawdzić sam przed pilotażem (ok. 30 minut, konto testowe Windows, dane syntetyczne)
 
