@@ -7,16 +7,14 @@
 {% if case.effect_state == 'PENDING' %}<div class="banner warn" role="status">{{ icon('clock') }}<div><strong>Skutek decyzji oczekuje na zapis w danych projektu</strong><p>Decyzja jest zapisana; jej zastosowanie dokończy utrzymanie (odzyskiwanie). Do tego czasu gotowość zadań się nie zmienia.</p></div></div>{% endif %}
 {% if message %}<div class="banner info" role="status">{{ icon('check') }}<div><strong>{{ message }}</strong></div></div>{% endif %}
 {% if error %}<div class="banner danger" role="alert">{{ icon('alert') }}<div><strong>{{ error }}</strong></div></div>{% endif %}
-<div class="banner warn" role="note">{{ icon('info') }}<div><strong>Zatwierdzenie nie wysyła wiadomości i nie wykonuje operacji.</strong><p>Decyzja dotyczy wersji v{{ case.version }} (skrót powiązania <code>{{ v.binding_hash[:12] }}</code>): treści, odbiorców, projektu, wartości dowodów, konfiguracji i polityki {{ v.binding.policy }}. Zmiana któregokolwiek z nich unieważnia akceptację.</p></div></div>
+<div class="banner info" role="note">{{ icon('info') }}<div><strong>Zatwierdzenie nie wysyła wiadomości i nie wykonuje operacji.</strong><p>Decyzja dotyczy tej treści, odbiorców i danych źródłowych (wersja {{ case.version }}). Ich zmiana unieważnia decyzję.</p><details class="faint"><summary>Szczegóły techniczne</summary>Skrót powiązania: <code>{{ v.binding_hash[:12] }}</code> · polityka: {{ v.binding.policy }} · operacja: <code>{{ v.proposal.operation.type }}</code> · pochodzenie: {{ case.origin }}</details></div></div>
 <div class="grid grid-2">
   <section class="card">
-    <div class="card-head"><h2>{{ icon('file') }}Proponowana operacja</h2><span class="badge {{ 'danger' if case.priority == 'HIGH' else 'info' }} plain">{{ case.priority }}</span></div>
+    <div class="card-head"><h2>{{ icon('file') }}Proponowana operacja</h2><span class="badge {{ 'danger' if case.priority == 'HIGH' else 'info' }} plain">priorytet: {{ case.priority|label|lower }}</span></div>
     <div class="card-body"><dl class="kv kv-160">
-      <dt class="faint">Operacja</dt><dd><code>{{ v.proposal.operation.type }}</code></dd>
       <dt class="faint">Odbiorcy</dt><dd>{{ v.proposal.recipients|join(', ') or '—' }}</dd>
       <dt class="faint">Decydują role</dt><dd>{{ case.approver_roles|map('label')|join(', ') }}</dd>
-      <dt class="faint">Źródło sprawy</dt><dd>{{ case.origin }}</dd>
-      <dt class="faint">Ważna do</dt><dd>{{ case.expires_at or '—' }}</dd>
+      <dt class="faint">Ważna do</dt><dd>{{ case.expires_at|local or '—' }}</dd>
     </dl>
     <p class="pf-pre">{{ v.proposal.body or '—' }}</p>
     {% if v.rationale %}<p class="faint">Uzasadnienie: {{ v.rationale }}</p>{% endif %}</div>
@@ -24,7 +22,7 @@
   <section class="card">
     <div class="card-head"><h2>{{ icon('database') }}Dowody i dane źródłowe</h2></div>
     {% if v.evidence %}<div class="table-wrap"><table class="table"><thead><tr><th>ID</th><th>Rekord</th><th>Pole</th><th>Wartość</th><th>Źródło</th></tr></thead>
-      <tbody>{% for e in v.evidence %}<tr><td>{{ e.id }}</td><td>{{ e.kind }} {{ e.key }}</td><td>{{ e.field }}</td><td>{% if e.hidden %}<span class="faint">ukryte — poza Twoim zakresem</span>{% else %}{{ e.value if e.value is not none else 'brak informacji' }}{% endif %}</td><td class="faint">{{ e.source_id }}{% if e.snapshot_id %} · snapshot {{ e.snapshot_id }}{% endif %}</td></tr>{% endfor %}</tbody></table></div>
+      <tbody>{% for e in v.evidence %}<tr><td>{{ e.id }}</td><td>{{ e.kind|label }} {{ e.key }}</td><td>{{ column(e.field) }}</td><td>{% if e.hidden %}<span class="faint">ukryte — poza Twoim zakresem</span>{% else %}{{ e.value if e.value is not none else 'brak informacji' }}{% endif %}</td><td class="faint">{{ e.source_id }}{% if e.snapshot_id %} · wersja danych {{ e.snapshot_id }}{% endif %}</td></tr>{% endfor %}</tbody></table></div>
     {% else %}{{ empty('Brak dowodów', '', 'database') }}{% endif %}
   </section>
 </div>

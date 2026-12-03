@@ -63,7 +63,7 @@
           <noscript><button class="btn" type="submit">Przejdź</button></noscript>
         </form>
         {% endif %}
-        {% if source %}<span class="pill {{ tone(source.status) }}" data-tip="Ostatnia poprawna walidacja: {{ source.last_valid_as_of or 'brak' }}"><span class="tone-dot {{ tone(source.status) }}"></span>{{ source.status|label }}</span>{% endif %}
+        {% if source %}<span class="pill {{ tone(source.status) }}" data-tip="Ostatni poprawny odczyt: {{ source.last_valid_as_of or 'brak' }}"><span class="tone-dot {{ tone(source.status) }}"></span>{{ source.status|label }}</span>{% endif %}
         <a class="icon-btn mobile-only" href="/search" aria-label="Szukaj">{{ icon('search') }}</a>
         {% if user and user.projects %}<a class="icon-btn" href="/info" aria-label="Informacje" data-tip="Informacje i powiadomienia">{{ icon('bell') }}</a>{% endif %}
         <button class="icon-btn" type="button" data-action="theme" aria-label="Przełącz jasny lub ciemny motyw" data-tip="Motyw jasny / ciemny">{{ icon('moon', 'theme-moon') }}{{ icon('sun', 'theme-sun') }}</button>

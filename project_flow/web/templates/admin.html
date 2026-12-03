@@ -39,7 +39,7 @@
 <div class="grid grid-2">
   <section class="card span-2" id="sources">
     <div class="card-head"><h2>{{ icon('database') }}Źródła danych</h2></div>
-    <div class="table-wrap"><table class="table"><thead><tr><th>Projekt</th><th>Źródło</th><th>Typ</th><th>Ścieżka</th><th>Stan</th><th>Ostatnia walidacja</th></tr></thead>
+    <div class="table-wrap"><table class="table"><thead><tr><th>Projekt</th><th>Źródło</th><th>Typ</th><th>Ścieżka</th><th>Stan</th><th>Ostatni poprawny odczyt</th></tr></thead>
       <tbody>{% for s in sources %}<tr><td>{{ s.project_id }}</td><td>{{ s.name }}</td><td>{{ s.type }}</td><td><code>{{ s.path }}</code></td><td>{{ badge(s.status) }}{% if s.error_code %}<div class="faint" title="{{ s.error_code }}">{{ s.error_code|errtext }}</div>{% endif %}</td><td class="nowrap">{{ s.last_valid_as_of or '—' }}</td></tr>{% endfor %}</tbody></table>
       {% if not sources %}{{ empty('Brak skonfigurowanych źródeł', '', 'database') }}{% endif %}</div>
   </section>

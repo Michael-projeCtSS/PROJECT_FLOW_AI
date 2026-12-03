@@ -68,7 +68,7 @@
 .ws-counter.warn { border-color: var(--warn); }
 .ws-counter.warn strong { color: var(--warn); }
 .ws-counter.info strong { color: var(--info); }
-.ws-counter.quiet { opacity: .75; }
+.ws-counter.quiet, .ws-counter.quiet strong { color: var(--text-3); }
 .ws-counter:hover { border-color: var(--accent); }
 .ws-steps { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; padding: 0; margin: 0 0 12px; font-size: var(--fs-xs); }
 .ws-steps li { padding: 5px 10px; border: 1px solid var(--border); border-radius: var(--r-full); color: var(--text-3); background: var(--surface); }

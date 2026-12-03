@@ -27,9 +27,9 @@
   {{ icon('alert') }}
   <div>
     {% if source.status == 'UNAVAILABLE' %}<strong>Źródło danych niedostępne</strong>
-    <p>Ostatni odczyt arkusza nie powiódł się{% if source.error_code %}: {{ source.error_code|errtext }} <span class="faint">({{ source.error_code }})</span>{% endif %}. Starsze dane nie są pokazywane jako aktualne. Ostatnia poprawna walidacja: {{ source.last_valid_as_of or 'brak' }}.</p>
+    <p>Ostatni odczyt arkusza nie powiódł się{% if source.error_code %}: {{ source.error_code|errtext }} <span class="faint">({{ source.error_code }})</span>{% endif %}. Starsze dane nie są pokazywane jako aktualne. Ostatni poprawny odczyt: {{ source.last_valid_as_of or 'brak' }}.</p>
     {% elif source.status == 'STALE' %}<strong>Dane źródłowe nieaktualne</strong>
-    <p>Arkusz nie został zwalidowany na dzisiejszą datę (ostatnio: {{ source.last_valid_as_of }}). Wczytaj go ponownie, aby zobaczyć bieżący stan.</p>
+    <p>Plik nie został dziś poprawnie odczytany (ostatnio: {{ source.last_valid_as_of }}). Widok pokaże bieżący stan po ponownym odczycie.</p>
     {% else %}<strong>Źródło nie zostało jeszcze wczytane</strong><p>Brak danych projektu do wyświetlenia.</p>{% endif %}
   </div>
 </div>

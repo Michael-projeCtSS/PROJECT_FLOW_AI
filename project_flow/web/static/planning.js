@@ -242,13 +242,16 @@
         var ex = ra.k === 'bar' ? X(ra.b) + px : ra.b ? X(ra.b) + px / 2 + 6 : null;
         var sx = rb.k === 'bar' ? X(rb.a) : rb.b ? X(rb.b) + px / 2 - 7 : null;
         if (ex === null || sx === null) continue;
-        var ya = a * ROW + ROW / 2, yb = b * ROW + ROW / 2, isCrit = st.crit && critical[ra.id] && critical[rb.id], out = ex + 7, into = sx - 9;
+        // a link to a far row is drawn only to the edge of the window: a dashed path of tens of thousands of pixels cost 386 ms a frame
+        var lowY = first * ROW - 3 * ROW, highY = last * ROW + 3 * ROW, clamp = function (y) { return Math.max(lowY, Math.min(highY, y)); };
+        var ya = clamp(a * ROW + ROW / 2), yb = clamp(b * ROW + ROW / 2), reaches = b >= first - 3 && b <= last + 2, isCrit = st.crit && critical[ra.id] && critical[rb.id], out = ex + 7, into = sx - 9;
         // room between the bars: one elbow; otherwise around, in the gap between the rows, and into the bar from its left side
         var gap = yb > ya ? ya + ROW / 2 : ya - ROW / 2;
         var d = into >= out ? 'M' + ex + ',' + ya + ' H' + out + ' V' + yb + ' H' + (sx - 1)
           : 'M' + ex + ',' + ya + ' H' + out + ' V' + gap + ' H' + into + ' V' + yb + ' H' + (sx - 1);
         var early = rb.k === 'bar' && ra.b && rb.a && rb.a <= ra.b && ra.s !== 'DONE';
-        var link = svg('path', { d: d, class: 'g-link' + (isCrit ? ' crit' : '') + (early ? ' early' : ''), 'marker-end': 'url(#g-arrow)' }, linkLayer);
+        var link = svg('path', { d: d, class: 'g-link' + (isCrit ? ' crit' : '') + (early ? ' early' : '') }, linkLayer);
+        if (reaches) link.setAttribute('marker-end', 'url(#g-arrow)');
         svg('title', {}, link).textContent = rb.id + ' zależy od ' + ra.id + (early ? ' — plan startu ' + rb.a + ' nie później niż koniec poprzednika ' + ra.b : '');
         drawn++;
       }
