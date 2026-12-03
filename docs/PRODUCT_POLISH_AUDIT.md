@@ -16,7 +16,7 @@ Priorytety: **P0** bezpieczeństwo, utrata danych, awaria krytyczna · **P1** b�
 | Priorytet | Znalezisk | Naprawione | Udokumentowane jako ograniczenie |
 |---|---:|---:|---:|
 | P0 | 1 | 1 | 0 |
-| P1 | 15 | 15 | 0 |
+| P1 | 16 | 16 | 0 |
 | P2 | 34 | 34 | 0 |
 | P3 | 11 | 11 | 0 |
 
@@ -38,6 +38,7 @@ Kolumna „Test” wskazuje test, który przed poprawką nie przechodził, a po 
 | M-06 | P1 | Pakiet diagnostyczny: ścieżki ze spacjami ucinane po pierwszej spacji, np. pozostawało nazwisko z `C:\Users\Jan Kowalski\…`. Loginy z dziennika decyzji o aktualizacji trafiały do wyciągu dziennika. | `scrub(r'C:\Users\Jan Kowalski\…')` | Dane osobowe w pakiecie dla wsparcia IT | Cała ścieżka usuwana; dziennik bez loginów (kto zdecydował — audyt i `upgrade_decision.json`) | nieudany → przechodzi | `…::test_paths_with_spaces_are_removed_whole`, `…::test_decisions_leave_no_login_in_the_log` |
 | M-07 | — | Hipotezy bez błędu: dane PRE_ROLLBACK zachowane (rotacja ich nie usuwa), historia decyzji poprawna, zwykły użytkownik bez dostępu do operacji | testy | — | bez zmian | potwierdzone | `test_upgrade_confirmation.py`, `…::test_after_the_rollback_the_data_belongs_to_the_previous_version` |
 | M-08 | P2 | Po wycofaniu `app_version.json` wskazywał wersję wycofaną, więc ponowna aktualizacja nie wykonywała własnej kopii przy starcie | Wycofanie → ponowna aktualizacja bez uruchamiania poprzedniej wersji | Stary punkt przywrócenia | Po odtworzeniu dane należą do poprzedniej wersji | nieudany → przechodzi | `…::test_after_the_rollback_the_data_belongs_to_the_previous_version` |
+| M-09 | P1 | **Regresja poprawki M-01/M-02, znaleziona testem zbudowanego pakietu (etap Q).** Zlecenie wycofania bez nazwy kopii (format 0.3.0-beta.1 albo zapisane ręcznie przed awarią) było odrzucane przez `ops rollback-prepare`, choć `Maintenance.exe` sprawdził już kopię tej aktualizacji | Pakiet 0.2.0-beta.1 → 0.3.0-beta.2, zlecenie zapisane przed „awarią”, `Maintenance.exe /rollback /S` | Przerwanego wycofania nie dało się dokończyć (bez zmian w danych i programie — odmowa „nic nie zmieniono”) | Zlecenie bez nazwy kopii → kopia zapisana dla tej aktualizacji, tak jak w `Maintenance.exe`; zlecenie z nieprawidłową lub podmienioną kopią nadal odrzucane | pakiet z `820c331`: kod 2 → pakiet z poprawką: patrz `VERIFY.md` | `…::test_a_request_without_a_named_copy_uses_the_restore_point_of_this_upgrade`, `test_windows_upgrade_previous.py` (pakiet) |
 
 ### A — błędy i ślepe zaułki znalezione przez przejście wszystkich widoków
 
