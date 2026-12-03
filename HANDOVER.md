@@ -1,4 +1,4 @@
-# Przekazanie — ProjectFlow v0.3.0-beta.1
+# Przekazanie — ProjectFlow v0.3.0-beta.1 (propozycja kolejnego kandydata: 0.3.0-beta.2, Sprint 12)
 
 **Autor:** Michał Gomółka (Product Owner) · stan na 1 grudnia 2026
 
@@ -32,6 +32,8 @@ Dokument dla osoby, która przejmuje produkt, przegląda kandydata (np. przez Gi
 Z kodu źródłowego: [docs/INSTALL.md](docs/INSTALL.md) §5, `pytest -q` (oczekiwany wynik w [VERIFY.md](VERIFY.md)).
 
 ## Co Product Owner powinien sprawdzić samodzielnie przed pilotażem
+
+**Po Sprincie 12 (propozycja 0.3.0-beta.2):** krótka lista w [SPRINT_12_REPORT.md](SPRINT_12_REPORT.md) → „Co Product Owner powinien sprawdzić sam przed pilotażem”; poniższe punkty nadal obowiązują.
 
 Na stanowisku Windows (konto testowe), na danych syntetycznych; każdy punkt to kilka minut. Wynik zapisz w formularzach [docs/pilot/](docs/pilot/).
 

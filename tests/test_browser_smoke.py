@@ -122,3 +122,55 @@ def test_management_demo_accounts_log_in_in_a_real_browser(tmp_path):
         srv.should_exit = True
         thread.join(10)
     check_demo_logins(report, {'admin': 'Administrator', **{u: spec[0] for u, spec in demo_f.USERS.items()}, demo_f.OPERATOR: 'Operator danych'})
+
+
+def test_sprint12_screens_schedule_devices_and_dialogs_in_a_real_browser(tmp_path):
+    """Sprint 12 (DEMO-F): the main screens at 1366, 1280, 1366 at 150% and 390 px in both themes without errors, overflow or
+    clipped labels; schedule arrows enter their successor from the left; hidden relations are counted; the device list
+    filters; Esc in the confirmation dialog never confirms (logout stays undone)."""
+    from project_flow import demo_f, ops
+    from project_flow.web.app import WebConfig, create_app
+    home = tmp_path / 'demo'
+    demo_f.prepare_home(home)
+    lay, _ = ops.prepare(home, 'LOCAL')
+    app = create_app(WebConfig(data_db=lay.data_db, auth_db=lay.auth_db, root=lay.root, clock=lambda: demo_f.NOW, demo=True, mode='DEMO', home=lay.home,
+                               demo_accounts=demo_f.accounts()))
+    srv, thread, base = serve(app)
+    pages = ['/home', '/tasks', '/projects', '/stats'] + [f'/p/{demo_f.PROJECT}/{v}' for v in ('dashboard', 'schedule', 'documents', 'cards', 'materials', 'tests',
+                                                                                                'flow', 'impact', 'assistant')]
+    try:
+        report = smoke.run(base, {'f-kierownik': {'password': demo_f.accounts()['f-kierownik'], 'pages': pages}}, ['laptop', 'hd', 'laptop150', 'phone'],
+                           ['light', 'dark'], None, keyboard=False)
+        bad = [(r['page'], r['viewport'], r['theme'], r['status'], r['errors'], r['overflow']) for r in report['results']
+               if r['status'] != 200 or r['errors'] or r['overflow'] > 1 or r['theme_applied'] != r['theme']]
+        assert len(report['results']) == len(pages) * 8 and not bad, bad
+        b = smoke.Browser(smoke.find_browser())
+        try:
+            b.viewport(1366, 768, False)
+            assert smoke.login(b, base, 'f-kierownik', demo_f.accounts()['f-kierownik'])
+            b.goto(base + f'/p/{demo_f.PROJECT}/schedule')
+            b.js("new Promise(r => setTimeout(r, 300))")
+            ends = b.js("[...document.querySelectorAll('.g-link[marker-end]')].map(p => { const n = p.getAttribute('d').match(/-?[\d.]+/g).map(Number); "
+                        "const h = p.getAttribute('d').split(/(?=[MHV])/).filter(s => s[0] === 'H').map(s => +s.slice(1)); return h[h.length - 1] - h[h.length - 2]; })")
+            assert ends and all(step > 0 for step in ends), ends  # the last segment goes right: the arrow enters the bar from the left
+            b.js("document.querySelector('[data-collapse-all]').click()")
+            note = b.js("(() => { const n = document.querySelector('[data-hidden-links]'); return n.hidden ? '' : n.textContent; })()")
+            assert 'do ukrytych wierszy' in note, note
+            b.goto(base + f'/p/{demo_f.PROJECT}/cards')
+            total = b.js("document.querySelectorAll('[data-list-item]').length")
+            b.js("const i = document.querySelector('[data-list-filter]'); i.value = 'FT-201'; i.dispatchEvent(new Event('input'))")
+            assert b.js("document.querySelectorAll('[data-list-item]:not([hidden])').length") == 1 < total
+            b.goto(base + '/home')
+            b.js("document.querySelector('.profile summary').click(); document.querySelector('form[action=\"/logout\"] button').click()")
+            assert b.js("document.getElementById('confirm').open")
+            for kind in ('keyDown', 'keyUp'):
+                b.call('Input.dispatchKeyEvent', type=kind, key='Escape', code='Escape', windowsVirtualKeyCode=27)
+            b.js("new Promise(r => setTimeout(r, 300))")
+            assert not b.js("document.getElementById('confirm').open") and b.js('location.pathname') == '/home'
+            assert b.goto(base + '/tasks') == 200 and b.js('location.pathname') == '/tasks'  # still logged in
+            assert not b.errors()
+        finally:
+            b.close()
+    finally:
+        srv.should_exit = True
+        thread.join(10)
