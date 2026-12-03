@@ -34,8 +34,9 @@ pytestmark = pytest.mark.skipif(os.name != 'nt' or os.environ.get('PF_INSTALLER_
 
 
 def drive(exe, actions, shots: Path, arguments='', keep=True):
-    args = ['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(DRIVER), '-Exe', str(exe), '-OutDir', str(shots),
-            '-Actions', '~'.join(actions)]
+    args = ['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(DRIVER), '-OutDir', str(shots), '-Actions', '~'.join(actions)]
+    if exe is not None:  # None: attach to a running program (the first action)
+        args += ['-Exe', str(exe)]
     if arguments:
         args += ['-Arguments', arguments]
     if keep:
@@ -109,9 +110,12 @@ def test_install_start_set_up_log_in_stop_and_uninstall_through_the_windows(plac
     token = re.search(r'name="csrf" value="([^"]+)"', call(url + 'login', jar=jar)[1]).group(1)
     status, _, headers = call(url + 'login', {'csrf': token, 'username': 'admin-gui', 'password': password}, jar=jar)
     assert status == 303 and headers['location'] == '/', status
-    assert call(url, jar=jar)[0] == 200
+    status, _, headers = call(url, jar=jar)  # an administrator without project roles starts in the administration
+    assert status == 303 and headers['location'] == '/admin', status
+    status, page, _ = call(url + 'admin', jar=jar)
+    assert status == 200 and 'action="/logout"' in page, status  # logged in: the application, not the login form
     # 4. stop in the window, close it
-    drive('-', ['attach:ProjectFlow AI', 'click:Zatrzymaj', 'until:Aplikacja jest zatrzymana|120', 'shot:08-zatrzymana', 'close'], e['shots'])
+    drive(None, ['attach:ProjectFlow AI', 'click:Zatrzymaj', 'until:Aplikacja jest zatrzymana|120', 'shot:08-zatrzymana', 'close'], e['shots'])
     assert not (e['data'] / 'runtime.json').exists()
     # 5. the uninstall window: confirmation → stages → result in the same window; program removed, data kept
     drive(e['target'] / 'Maintenance.exe', ['attach:ProjectFlowAI-Maintenance-*', 'shot:09-odinstalowanie', 'click:Odinstaluj', 'wait:400',

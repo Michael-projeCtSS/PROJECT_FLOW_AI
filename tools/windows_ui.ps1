@@ -1,5 +1,6 @@
 ﻿param(
-    [Parameter(Mandatory = $true)][string]$Exe,       # program to start, or '-' to attach to a running one (first action: attach)
+    [string]$Exe = '',                                # program to start; empty (or '-' in-process) to attach to a running one (first action: attach).
+                                                      # A bare '-' cannot be passed through powershell.exe -File (it exits with code 5).
     [Parameter(Mandatory = $true)][string]$OutDir,    # screenshots and read values
     [Parameter(Mandatory = $true)][string]$Actions,   # actions separated by ~
     [string]$Arguments = '',
@@ -91,7 +92,7 @@ function Survivor([scriptblock]$Match, [switch]$Window, $Fallback = $null) {
 }
 
 $script:p = $null
-if ($Exe -ne '-') {
+if ($Exe -and $Exe -ne '-') {
     $started = if ($Arguments) { Start-Process -FilePath $Exe -ArgumentList $Arguments -PassThru } else { Start-Process -FilePath $Exe -PassThru }
     $exeName = [IO.Path]::GetFileName($Exe)
     Start-Sleep -Milliseconds 1000
