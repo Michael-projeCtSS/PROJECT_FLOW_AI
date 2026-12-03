@@ -63,7 +63,7 @@ def test_login_csrf_wrong_password_and_session_cookie(workspace):
     assert bad.status_code == 401 and 'Nieprawidłowy login lub hasło' in bad.text
     ok = login(client, 'kierownik')
     cookie = ok.headers['set-cookie']
-    assert ok.status_code == 303 and 'pf_session=' in cookie and 'HttpOnly' in cookie and 'SameSite=strict' in cookie.replace('Strict', 'strict')
+    assert ok.status_code == 303 and client.app.state.cookie_names[0] + '=' in cookie and 'HttpOnly' in cookie and 'SameSite=strict' in cookie.replace('Strict', 'strict')
     assert client.get('/').headers['location'] == '/p/DEMO-A/dashboard' or client.get('/').status_code == 303
 
 
@@ -84,7 +84,7 @@ def test_logout_requires_csrf_and_ends_session(as_user):
 
 def test_tampered_session_cookie_is_rejected(workspace):
     client = make_client(workspace)
-    client.cookies.set('pf_session', 'x' * 43)
+    client.cookies.set(client.app.state.cookie_names[0], 'x' * 43)  # Gate 1: the session cookie of this instance
     assert client.get('/p/DEMO-C/dashboard').status_code == 303
 
 

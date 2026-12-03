@@ -101,62 +101,14 @@ class WebSocket:
                 return b''.join(parts).decode()
 
 
-class Browser:
-    STARTUP_SECONDS, ATTEMPTS = 45, 2  # Sprint 10: a cold Chrome on a CI runner needed more than the former 10 s
+class Page:
+    """One tab over the DevTools protocol."""
 
-    def __init__(self, executable: str):
-        port, last_error = None, ''
-        for _ in range(self.ATTEMPTS):
-            port, last_error = self._start(executable)
-            if port:
-                break
-            self._stop_process()
-        if not port:
-            raise RuntimeError(f'przeglądarka nie udostępniła portu DevTools w {self.STARTUP_SECONDS} s ({last_error})')
-        targets = json.loads(urllib.request.urlopen(f'http://127.0.0.1:{port}/json/list', timeout=10).read())
-        page = next(t for t in targets if t['type'] == 'page')
-        self.ws = WebSocket(page['webSocketDebuggerUrl'])
+    def __init__(self, ws_url: str):
+        self.ws = WebSocket(ws_url)
         self.next_id, self.events = 0, []
         for method in ('Page.enable', 'Runtime.enable', 'Log.enable', 'Network.enable'):
             self.call(method)
-
-    def _start(self, executable: str) -> tuple[int | None, str]:
-        """Launch with a fresh profile; wait for DevToolsActivePort or an early exit (reported with stderr)."""
-        self.profile = tempfile.mkdtemp(prefix='pf-browser-')
-        log = Path(self.profile).parent / (Path(self.profile).name + '.stderr')
-        self._log = log
-        with log.open('wb') as err:
-            self.proc = subprocess.Popen([executable, '--headless=new', '--remote-debugging-port=0', f'--user-data-dir={self.profile}',
-                                          '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-gpu',
-                                          '--disable-features=Translate', '--hide-scrollbars', '--disable-dev-shm-usage',
-                                          # containers (root) and Linux CI runners without user namespaces: headless Chrome visits only
-                                          # the local test server with synthetic data there
-                                          *(['--no-sandbox'] if (hasattr(os, 'geteuid') and os.geteuid() == 0)
-                                            or (os.environ.get('CI') == 'true' and sys.platform.startswith('linux')) else []), 'about:blank'],
-                                         stdout=subprocess.DEVNULL, stderr=err)
-        port_file = Path(self.profile) / 'DevToolsActivePort'
-        end = time.time() + self.STARTUP_SECONDS
-        while time.time() < end:
-            try:
-                text = port_file.read_text(encoding='ascii', errors='replace').strip() if port_file.exists() else ''
-            except OSError:
-                text = ''
-            if text:
-                return int(text.split()[0]), ''
-            if self.proc.poll() is not None:
-                break
-            time.sleep(0.1)
-        tail = log.read_bytes()[-400:].decode('utf-8', 'replace') if log.exists() else ''
-        return None, f'kod wyjścia {self.proc.poll()}, stderr: {tail.strip() or "brak"}'
-
-    def _stop_process(self) -> None:
-        if self.proc.poll() is None:
-            self.proc.kill()
-            try:
-                self.proc.wait(5)
-            except subprocess.TimeoutExpired:
-                pass
-        shutil.rmtree(self.profile, ignore_errors=True)
 
     def call(self, method: str, **params):
         self.next_id += 1
@@ -231,6 +183,70 @@ class Browser:
                                 " return e.tagName.toLowerCase() + ':' + (e.getAttribute('aria-label') || e.textContent || e.name || '').trim().slice(0, 40)"
                                 " + (visible ? '' : ' [focus niewidoczny]'); })()"))
         return seen
+
+    def close_tab(self) -> None:
+        self.call('Page.close')
+
+
+class Browser(Page):
+    """A headless Chrome/Edge with a fresh profile; its first tab is this object, further tabs come from tab()."""
+    STARTUP_SECONDS, ATTEMPTS = 45, 2  # Sprint 10: a cold Chrome on a CI runner needed more than the former 10 s
+
+    def __init__(self, executable: str):
+        port, last_error = None, ''
+        for _ in range(self.ATTEMPTS):
+            port, last_error = self._start(executable)
+            if port:
+                break
+            self._stop_process()
+        if not port:
+            raise RuntimeError(f'przeglądarka nie udostępniła portu DevTools w {self.STARTUP_SECONDS} s ({last_error})')
+        self.devtools_port = port
+        targets = json.loads(urllib.request.urlopen(f'http://127.0.0.1:{port}/json/list', timeout=10).read())
+        Page.__init__(self, next(t for t in targets if t['type'] == 'page')['webSocketDebuggerUrl'])
+
+    def _start(self, executable: str) -> tuple[int | None, str]:
+        """Launch with a fresh profile; wait for DevToolsActivePort or an early exit (reported with stderr)."""
+        self.profile = tempfile.mkdtemp(prefix='pf-browser-')
+        log = Path(self.profile).parent / (Path(self.profile).name + '.stderr')
+        self._log = log
+        with log.open('wb') as err:
+            self.proc = subprocess.Popen([executable, '--headless=new', '--remote-debugging-port=0', f'--user-data-dir={self.profile}',
+                                          '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-gpu',
+                                          '--disable-features=Translate', '--hide-scrollbars', '--disable-dev-shm-usage',
+                                          # containers (root) and Linux CI runners without user namespaces: headless Chrome visits only
+                                          # the local test server with synthetic data there
+                                          *(['--no-sandbox'] if (hasattr(os, 'geteuid') and os.geteuid() == 0)
+                                            or (os.environ.get('CI') == 'true' and sys.platform.startswith('linux')) else []), 'about:blank'],
+                                         stdout=subprocess.DEVNULL, stderr=err)
+        port_file = Path(self.profile) / 'DevToolsActivePort'
+        end = time.time() + self.STARTUP_SECONDS
+        while time.time() < end:
+            try:
+                text = port_file.read_text(encoding='ascii', errors='replace').strip() if port_file.exists() else ''
+            except OSError:
+                text = ''
+            if text:
+                return int(text.split()[0]), ''
+            if self.proc.poll() is not None:
+                break
+            time.sleep(0.1)
+        tail = log.read_bytes()[-400:].decode('utf-8', 'replace') if log.exists() else ''
+        return None, f'kod wyjścia {self.proc.poll()}, stderr: {tail.strip() or "brak"}'
+
+    def _stop_process(self) -> None:
+        if self.proc.poll() is None:
+            self.proc.kill()
+            try:
+                self.proc.wait(5)
+            except subprocess.TimeoutExpired:
+                pass
+        shutil.rmtree(self.profile, ignore_errors=True)
+
+    def tab(self) -> Page:
+        """Another tab of this browser: the same profile and the same cookies (several login forms, several instances)."""
+        request = urllib.request.Request(f'http://127.0.0.1:{self.devtools_port}/json/new?about:blank', method='PUT')
+        return Page(json.loads(urllib.request.urlopen(request, timeout=10).read())['webSocketDebuggerUrl'])
 
     def close(self) -> None:
         try:

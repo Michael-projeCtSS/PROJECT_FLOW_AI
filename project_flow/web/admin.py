@@ -403,7 +403,7 @@ def install(app, cfg, dbs, user_of, render) -> None:
             if one(form, 'new') != one(form, 'confirm'):
                 return page(request, 'password.html', {'forced': user['must_change_password'], 'error': 'Hasła nie są zgodne.'}, 400)
             try:
-                control.change_own_password(aconn, user, one(form, 'current'), one(form, 'new'), request.cookies.get('pf_session'))
+                control.change_own_password(aconn, user, one(form, 'current'), one(form, 'new'), app.state.session_token(request))
             except control.ControlError as exc:
                 return page(request, 'password.html', {'forced': user['must_change_password'], 'error': str(exc)}, 400)
         return RedirectResponse('/', status_code=303)

@@ -21,6 +21,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
+using ProjectFlow.Ui;
 
 namespace ProjectFlow.Setup
 {
@@ -69,16 +70,38 @@ namespace ProjectFlow.Setup
     {
         public const string AppName = "ProjectFlow AI", RegKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\ProjectFlowAI";
         public static Action<string> Log = delegate(string s) { };
+        // progress of an installation for the wizard (SetupForm.Stages): the stage started, files unpacked and verified
+        public static Action<int> Stage = delegate(int s) { };
+        public static Action<int, int> Files = delegate(int done, int total) { };
 
         public static string DefaultTarget
         {
             get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", AppName); }
         }
 
+        public static string LauncherSettings
+        {
+            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ProjectFlowAI", "launcher.ini"); }
+        }
+
+        // the program directory recorded in the uninstall entry, if it still holds a ProjectFlow AI installation
+        public static string RegisteredTarget()
+        {
+            try
+            {
+                using (RegistryKey k = Registry.CurrentUser.OpenSubKey(RegKey))
+                {
+                    string location = k == null ? null : k.GetValue("InstallLocation") as string;
+                    return !string.IsNullOrEmpty(location) && InstalledVersion(location) != null ? location : null;
+                }
+            }
+            catch (Exception) { return null; }
+        }
+
         public static string DefaultData(Options o)
         {
             if (!string.IsNullOrEmpty(o.Data)) return o.Data;
-            string ini = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ProjectFlowAI", "launcher.ini");
+            string ini = LauncherSettings;
             try
             {
                 if (File.Exists(ini))
@@ -210,6 +233,7 @@ namespace ProjectFlow.Setup
         // --- installation / upgrade -------------------------------------------------------------------------------------
         public static string Install(Stream payload, Options o)
         {
+            Stage(0);
             string target = Path.GetFullPath(o.Target ?? DefaultTarget).TrimEnd('\\'), data = Path.GetFullPath(DefaultData(o)).TrimEnd('\\');
             string parent = Path.GetDirectoryName(target), name = Path.GetFileName(target);
             if (data.Equals(target, StringComparison.OrdinalIgnoreCase) || data.StartsWith(target + "\\", StringComparison.OrdinalIgnoreCase) ||
@@ -245,7 +269,10 @@ namespace ProjectFlow.Setup
                 if (Directory.Exists(Path.Combine(parent, name + ".prev")))
                     throw new SetupException(4, "Poprzednia aktualizacja czeka na decyzję administratora (katalog " + name + ".prev). Zatwierdź ją albo wycofaj w aplikacji (Administracja → Centrum diagnostyki) albo wycofaj Maintenance.exe /rollback, potem zainstaluj ponownie.");
                 string staging = Path.Combine(parent, "~pfnew-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+                Stage(1);
                 Log("Rozpakowywanie i kontrola sum SHA-256…");
+                int files = 0, done = 0;
+                foreach (ZipArchiveEntry e in zip.Entries) if (!e.FullName.EndsWith("/")) files++;
                 Dictionary<string, string> expected = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                 foreach (string line in new StreamReader(sums.Open(), Encoding.UTF8).ReadToEnd().Split('\n'))
                 {
@@ -269,11 +296,13 @@ namespace ProjectFlow.Setup
                         using (FileStream fs = File.OpenRead(dest))
                             if (Sha256(fs) != want) throw new SetupException(6, "Niezgodna suma kontrolna: " + e.FullName);
                         expected.Remove(rel_);
+                        Files(++done, files);
                     }
                     if (expected.Count > 0) throw new SetupException(6, "Brak plików z manifestu pakietu (" + expected.Count + ").");
 
                     if (HasData(data))
                     {
+                        Stage(2);
                         int code = RunPython(staging, data, "check-upgrade");  // the NEW program decides whether it may open the data
                         if (code == 3) throw new SetupException(3, "Dane w " + data + " pochodzą z nowszej wersji programu — instalacja starszej wersji przerwana.");
                         if (code != 0) throw new SetupException(2, "Kontrola zgodności danych nie powiodła się (kod " + code + ").");
@@ -281,6 +310,7 @@ namespace ProjectFlow.Setup
                             throw new SetupException(2, "Nie udało się utworzyć kopii PRE_UPGRADE — aktualizacja przerwana, nic nie zmieniono.");
                     }
 
+                    Stage(3);
                     string previous = null;
                     if (Directory.Exists(target))
                     {
@@ -303,6 +333,7 @@ namespace ProjectFlow.Setup
                 {
                     if (Directory.Exists(staging)) { try { Directory.Delete(staging, true); } catch (IOException) { } }
                 }
+                Stage(4);
                 Shortcuts(target, o);
                 Register(target, version);
                 Log("Zainstalowano ProjectFlow AI " + version + " w " + target + ". Dane: " + data);
@@ -357,8 +388,10 @@ namespace ProjectFlow.Setup
         {
             if (InstalledVersion(target) == null) throw new SetupException(7, target + " nie jest instalacją ProjectFlow AI.");
             string data = Path.GetFullPath(DefaultData(o)).TrimEnd('\\');
+            Stage(0);  // the stages of the uninstall window (UninstallForm)
             RequireLauncherClosed();
             StopApp(data);
+            Stage(1);
             foreach (string lnk in new[] { Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), AppName + ".lnk") })
                 if (File.Exists(lnk)) File.Delete(lnk);
             string menu = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), AppName);
@@ -368,10 +401,12 @@ namespace ProjectFlow.Setup
                 if (Directory.Exists(Path.Combine(parent, name + suffix))) Directory.Delete(Path.Combine(parent, name + suffix), true);
             MoveAsideRunningImage(target);
             Directory.Delete(target, true);
+            Stage(2);
             Registry.CurrentUser.DeleteSubKeyTree(RegKey, false);  // only after the files are gone: a failed removal can be repeated
             Log("Usunięto program z " + target + ".");
             if (o.PurgeData)
             {
+                Stage(3);
                 if (File.Exists(Path.Combine(data, "config.json")) && !data.StartsWith(target, StringComparison.OrdinalIgnoreCase))
                 {
                     Directory.Delete(data, true);
@@ -430,22 +465,26 @@ namespace ProjectFlow.Setup
             try
             {
                 if (!Directory.Exists(prev)) throw new SetupException(2, "Brak poprzedniej wersji programu do przywrócenia (aktualizacja została zatwierdzona).");
+                Stage(0);  // the stages of the rollback window (RollbackForm)
                 RequireLauncherClosed(o.WaitLauncher ? 180 : 0);
                 StopApp(data);
                 if (Confirmed(data, InstalledVersion(target)))  // the previous version may be only partly removed
                     throw new SetupException(2, "Aktualizacja została zatwierdzona — wycofanie przerwane, nic nie zmieniono.");
                 if (HasData(data))
                 {   // the previous program must accept its PRE_UPGRADE backup BEFORE anything is changed
+                    Stage(1);
                     string archive = RestorePoint(data, request, InstalledVersion(target));
                     if (RunPython(prev, data, "verify", archive) != 0)
                         throw new SetupException(2, "Kopia PRE_UPGRADE nie przeszła weryfikacji poprzedniej wersji — wycofanie przerwane, nic nie zmieniono.");
                     // 0.3.0: the CURRENT program checks that the copy has exactly the previous program's schema, saves the current data
                     // (PRE_ROLLBACK) and restores the copy — the previous program never has to open data of a newer schema; it refuses
                     // when the copy verified here is not the restore point of this upgrade
+                    Stage(2);
                     if (RunPython(target, data, "rollback-prepare", archive, "--previous-program", prev) != 0)
                         throw new SetupException(2, "Przygotowanie wycofania nie powiodło się (zgodność kopii PRE_UPGRADE lub kopia PRE_ROLLBACK) — nic nie zmieniono; szczegóły powyżej.");
                     restored = true;
                 }
+                Stage(3);
                 string failed = Path.Combine(parent, name + ".failed");
                 if (Directory.Exists(failed)) Directory.Delete(failed, true);
                 string aside = MoveAsideRunningImage(target);
@@ -453,6 +492,7 @@ namespace ProjectFlow.Setup
                 catch (Exception) { RestoreImage(aside, target); throw; }
                 try { Directory.Move(prev, target); }
                 catch (Exception) { Directory.Move(failed, target); RestoreImage(aside, target); throw; }
+                Stage(4);
                 if (HasData(data))
                 {
                     int code = RunPython(target, data, "check-upgrade");  // the previous program confirms it may open the restored data
@@ -535,63 +575,651 @@ namespace ProjectFlow.Setup
         }
     }
 
-    public class SetupForm : Form
+    // The installation wizard: Powitanie → Katalog → Instalacja → Zakończenie. The installation itself is Core.Install (the
+    // same code as the silent mode) on a worker thread; the wizard shows its real stages and the files actually verified.
+    public class SetupForm : ShellForm
     {
-        private readonly TextBox dir = new TextBox();
-        private readonly CheckBox desktop = new CheckBox(), menu = new CheckBox(), launch = new CheckBox();
-        private readonly Button go = new Button(), browse = new Button();
-        private readonly TextBox log = new TextBox();
-        private readonly string version;
-        private string installed;
+        private static readonly string[] Steps = { "Powitanie", "Katalog", "Instalacja", "Zakończenie" };
+        public static readonly string[] Stages = {
+            "Sprawdzenie pakietu, miejsca na dysku i działającej aplikacji",
+            "Rozpakowanie plików i kontrola sum SHA-256",
+            "Kontrola zgodności danych i kopia zapasowa",
+            "Umieszczenie programu w katalogu docelowym",
+            "Skróty i rejestracja w systemie Windows" };
 
-        public SetupForm(string version)
+        private readonly string version, logPath;
+        private readonly Action<string> fileLog;
+        private readonly long needed;
+        private readonly int longest;
+        private readonly StepBar bar = new StepBar(Steps);
+        private readonly Button back = Look.Button("Wstecz", false), next = Look.Button("Dalej", true), cancel = Look.Button("Anuluj", false);
+        private readonly System.Windows.Forms.Timer tick = new System.Windows.Forms.Timer();
+        private readonly StringBuilder log = new StringBuilder();
+        private readonly object logLock = new object();
+        private int step;
+        private string target, upgradeFrom, installed, failure;
+        private int failureCode;
+        private bool desktop = true, menu = true, launch = true, details, running;
+        private volatile int stage = -1, filesDone, filesTotal;
+        private bool[] reached = new bool[Stages.Length];
+        private TextBox dirBox, logBox;
+        private LinkLabel detailsLink;
+        private int baseHeight;  // client height without the technical log
+        private int pageBottom;  // bottom of the current page's content, without the technical log
+        private Label dirState, progressText, startNote;
+        private int firstBelowState;
+        private StageList stages;
+        private ProgressBar progress;
+
+        public SetupForm(string version, Action<string> fileLog, string logPath)
         {
-            this.version = version;
-            Text = "Instalator ProjectFlow AI " + version; Font = new Font("Segoe UI", 9.5f); FormBorderStyle = FormBorderStyle.FixedSingle;
-            MaximizeBox = false; ClientSize = new Size(600, 470); StartPosition = FormStartPosition.CenterScreen; BackColor = Color.White;
-            try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch (ArgumentException) { }
-            Panel head = new Panel(); head.BackColor = Color.FromArgb(0x18, 0x2B, 0x46); head.Dock = DockStyle.Top; head.Height = 76;
-            Label t = new Label(); t.Text = "ProjectFlow AI " + version; t.ForeColor = Color.White; t.Font = new Font("Segoe UI Semibold", 15f); t.SetBounds(20, 12, 540, 30);
-            Label s = new Label(); s.Text = "Engineering. Connected.  ·  instalacja dla bieżącego użytkownika, bez uprawnień administratora";
-            s.ForeColor = Color.FromArgb(0xBA, 0xC6, 0xD9); s.SetBounds(22, 44, 560, 20);
-            head.Controls.Add(t); head.Controls.Add(s);
-            Label l1 = new Label(); l1.Text = "Katalog programu"; l1.SetBounds(20, 92, 300, 20);
-            dir.Text = Core.DefaultTarget; dir.SetBounds(20, 114, 450, 26);
-            browse.Text = "Zmień…"; browse.SetBounds(478, 112, 100, 30);
-            browse.Click += delegate { using (FolderBrowserDialog d = new FolderBrowserDialog()) if (d.ShowDialog() == DialogResult.OK) dir.Text = Path.Combine(d.SelectedPath, Core.AppName); };
-            desktop.Text = "Skrót na pulpicie"; desktop.Checked = true; desktop.SetBounds(20, 150, 200, 24);
-            menu.Text = "Pozycja w menu Start"; menu.Checked = true; menu.SetBounds(230, 150, 220, 24);
-            Label info = new Label(); info.SetBounds(20, 182, 560, 76); info.ForeColor = Color.FromArgb(0x4A, 0x55, 0x68);
-            info.Text = "Dane (bazy, kopie zapasowe, dzienniki) są przechowywane osobno: " + Core.DefaultData(new Options()) +
-                ". Aktualizacja i odinstalowanie programu ich nie usuwają.\nPakiet nie jest podpisany cyfrowo — Windows SmartScreen może pokazać „nieznany wydawca”. Sumę SHA-256 instalatora sprawdzisz w manifeście wydania.";
-            log.Multiline = true; log.ReadOnly = true; log.ScrollBars = ScrollBars.Vertical; log.SetBounds(20, 264, 560, 140); log.BackColor = Color.FromArgb(0xF5, 0xF7, 0xFA);
-            launch.Text = "Uruchom ProjectFlow AI po zakończeniu"; launch.Checked = true; launch.SetBounds(20, 420, 300, 24);
-            go.Text = "Zainstaluj"; go.SetBounds(458, 416, 120, 34); go.BackColor = Color.FromArgb(0x42, 0x63, 0xEB); go.ForeColor = Color.White; go.FlatStyle = FlatStyle.Flat;
-            go.Click += delegate { Go(); };
-            Controls.AddRange(new Control[] { head, l1, dir, browse, desktop, menu, info, log, launch, go });
-            Core.Log = delegate(string line) { log.AppendText(line + Environment.NewLine); Application.DoEvents(); };
+            this.version = version; this.fileLog = fileLog; this.logPath = logPath;
+            using (ZipArchive zip = new ZipArchive(Payload(), ZipArchiveMode.Read))
+                foreach (ZipArchiveEntry e in zip.Entries) { needed += e.Length; longest = Math.Max(longest, e.FullName.Length); }
+            target = Core.RegisteredTarget() ?? Core.DefaultTarget;
+            bar.Height = Look.Px(50);
+            Shell("Instalator ProjectFlow AI " + version, "ProjectFlow AI", "Instalator  ·  wersja " + version, bar, 640, 560);
+            baseHeight = ClientSize.Height;
+            back.Click += delegate { if (step == 1) ShowStep(0); else if (step == 3) ShowStep(1); };
+            next.Click += delegate { Next(); };
+            cancel.Click += delegate { Close(); };
+            tick.Interval = 120;
+            tick.Tick += delegate { Progress(); };
+            Core.Log = delegate(string line)
+            {
+                lock (logLock)
+                {
+                    log.AppendLine(line);
+                    if (fileLog != null) fileLog(line);
+                }
+                try { if (IsHandleCreated) BeginInvoke((MethodInvoker)SyncLog); } catch (InvalidOperationException) { }
+            };
+            ShowStep(0);
         }
 
-        private void Go()
+        private static Stream Payload() { return Assembly.GetExecutingAssembly().GetManifestResourceStream("payload.zip"); }
+        private static string Mb(long bytes) { return ((bytes >> 20) + 1).ToString("N0"); }
+        private static string Data() { return Path.GetFullPath(Core.DefaultData(new Options())).TrimEnd('\\'); }
+
+        private string VersionAt(string dir)
         {
-            if (installed != null)
+            try { return Directory.Exists(dir) ? Core.InstalledVersion(dir) : null; } catch (Exception) { return null; }
+        }
+
+        private void ShowStep(int s)
+        {
+            step = s; bar.Current = s;
+            if (s < 2) { failure = null; failureCode = 0; }
+            Column c = NewPage();
+            dirBox = null; logBox = null; detailsLink = null; dirState = null; stages = null; startNote = null;
+            if (s == 0) WelcomePage(c); else if (s == 1) FolderPage(c); else if (s == 2) InstallPage(c); else FinishPage(c);
+            pageBottom = c.Y - (details && logBox != null ? logBox.Height : 0);
+            EndPage(c);
+            Buttons();
+            SizeForDetails();
+            if (dirBox != null) { dirBox.Focus(); dirBox.SelectionStart = dirBox.Text.Length; } else if (next.Visible) next.Focus();
+        }
+
+        private void Buttons()
+        {
+            bool failed = step == 3 && failure != null;
+            List<Button> list = new List<Button>();
+            if (step == 1 || failed) list.Add(back);
+            if (step != 2) list.Add(next);
+            if (step < 2) list.Add(cancel);
+            next.Text = step == 0 ? "Dalej" : step == 1 ? (VersionAt(target) != null ? "Aktualizuj" : "Zainstaluj") : failed ? "Zamknij" : "Zakończ";
+            next.Enabled = step != 1 || dirState == null || dirState.ForeColor != Look.Danger;
+            SetFooter(detailsLink != null ? new Control[] { detailsLink } : null, list.ToArray());
+            AcceptButton = step == 2 ? null : next;
+            CancelButton = step < 2 ? cancel : null;
+        }
+
+        private void Next()
+        {
+            if (step == 0) ShowStep(1);
+            else if (step == 1) { if (CheckFolder() == null) Install(); }
+            else if (step == 3)
             {
-                if (launch.Checked) Process.Start(Path.Combine(installed, "ProjectFlow AI.exe"));
-                Close(); return;
+                if (running) return;  // the program is being started: a second request never starts it twice
+                if (failure != null || !launch || installed == null) { Close(); return; }
+                // The first start of a freshly written, unsigned program can wait while Windows (an antivirus) checks the file —
+                // seen on a test machine: ~90 s. The window stays responsive and says so; it closes once the program has started.
+                string exe = Path.Combine(installed, "ProjectFlow AI.exe");
+                next.Enabled = false; next.Text = "Uruchamianie…"; SetFooter(null, next); Cursor = Cursors.AppStarting;
+                if (startNote != null) startNote.Text = "Uruchamianie ProjectFlow AI. Przy pierwszym uruchomieniu system Windows może przez chwilę sprawdzać nowy program.";
+                running = true; ControlBox = false;
+                Thread starter = new Thread(delegate()
+                {
+                    string error = null;
+                    try { Process.Start(exe); } catch (Exception ex) { error = ex.Message; }
+                    try
+                    {
+                        BeginInvoke((MethodInvoker)delegate
+                        {
+                            running = false;
+                            if (error != null) MessageBox.Show(this, "Nie udało się uruchomić ProjectFlow AI: " + error + "\n\nUruchom program skrótem albo z katalogu:\n" + installed,
+                                                               "ProjectFlow AI", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                            Close();
+                        });
+                    }
+                    catch (InvalidOperationException) { }
+                });
+                starter.IsBackground = false;  // the process does not end before the program has been started
+                starter.Start();
             }
-            go.Enabled = false; browse.Enabled = false; Cursor = Cursors.WaitCursor;
+        }
+
+        // --- 1. Powitanie ---
+        private void WelcomePage(Column c)
+        {
+            string old = VersionAt(target);
+            bool upgrade = old != null && old != version, repair = old != null && old == version;
+            c.Text(upgrade ? "Aktualizacja ProjectFlow AI" : repair ? "Ponowna instalacja ProjectFlow AI" : "Instalacja ProjectFlow AI", Look.Strong(14f), Look.Text, 6);
+            c.Text(upgrade ? "Na tym komputerze jest wersja " + old + ". Instalator zaktualizuje ją do wersji " + version + "."
+                   : repair ? "Wersja " + version + " jest już zainstalowana. Instalator zainstaluje ją ponownie w tym samym katalogu."
+                   : "ProjectFlow AI zbiera w jednym miejscu informacje o projektach — zadania, harmonogram, dokumentację i materiały. Program działa na tym komputerze i otwiera się w przeglądarce.",
+                   Look.Font(10f), Look.Text2, 18);
+            c.Bullet("Instalacja tylko dla bieżącego użytkownika Windows — bez uprawnień administratora.", Look.Accent, 8);
+            c.Bullet("Dane (bazy, kopie zapasowe, dzienniki) są przechowywane osobno od programu. Aktualizacja ani odinstalowanie programu ich nie usuwa.", Look.Accent, 8);
+            if (upgrade)
+                c.Bullet("Przed aktualizacją instalator wykona kopię zapasową danych. Poprzednia wersja programu pozostaje na dysku, dopóki administrator nie zatwierdzi aktualizacji w aplikacji — do tego czasu można ją przywrócić.", Look.Accent, 8);
+            else
+                c.Bullet("Program zajmie ok. " + Mb(needed) + " MB na dysku.", Look.Accent, 8);
+            c.Gap(12);
+            c.Note("Pakiet nie jest podpisany cyfrowo, więc Windows może pokazać ostrzeżenie „Nieznany wydawca”. Sumę kontrolną SHA-256 tego pliku możesz porównać z manifestem wydania.",
+                   Look.Canvas, Look.Border, Look.Text2, 0);
+        }
+
+        // --- 2. Katalog ---
+        private void FolderPage(Column c)
+        {
+            c.Text("Gdzie zainstalować program?", Look.Strong(14f), Look.Text, 6);
+            c.Text("Zalecamy katalog domyślny — nie wymaga uprawnień administratora.", Look.Font(10f), Look.Text2, 18);
+            c.Text("Katalog programu", Look.Strong(9.5f), Look.Text, 6);
+            dirBox = new TextBox();
+            dirBox.Font = Look.Font(9.5f); dirBox.Text = target;
+            Button change = Look.Button("Zmień…", false);
+            int bw = Look.ButtonWidth(change, 96), th = dirBox.PreferredHeight;
+            dirBox.SetBounds(c.Left, c.Y, c.Width - bw - Look.Px(8), th);
+            change.SetBounds(c.Left + c.Width - bw, c.Y - Look.Px(1), bw, th + Look.Px(2));
+            Body.Controls.Add(dirBox); Body.Controls.Add(change);
+            c.Y += th + Look.Px(8);
+            dirState = c.Text(" ", Look.Font(9f), Look.Text2, 20);
+            firstBelowState = Body.Controls.Count;
+            c.Text("Dane aplikacji", Look.Strong(9.5f), Look.Text, 4);
+            c.Text(Data(), Look.Font(9.5f), Look.Text2, 3);
+            c.Text(File.Exists(Core.LauncherSettings) ? "Katalog ustawiony wcześniej w launcherze — pozostaje bez zmian."
+                                                      : "Przy pierwszym uruchomieniu potwierdzisz ten katalog albo wybierzesz inny.", Look.Font(9f), Look.Text3, 20);
+            c.Text("Skróty", Look.Strong(9.5f), Look.Text, 6);
+            CheckBox d = Check("Na pulpicie", desktop), m = Check("W menu Start", menu);
+            Size ds = d.GetPreferredSize(Size.Empty), ms = m.GetPreferredSize(Size.Empty);
+            d.SetBounds(c.Left, c.Y, ds.Width, ds.Height);
+            m.SetBounds(c.Left + ds.Width + Look.Px(28), c.Y, ms.Width, ms.Height);
+            d.CheckedChanged += delegate { desktop = d.Checked; };
+            m.CheckedChanged += delegate { menu = m.Checked; };
+            Body.Controls.Add(d); Body.Controls.Add(m);
+            c.Y += Math.Max(ds.Height, ms.Height);
+            dirBox.TextChanged += delegate { target = dirBox.Text.Trim(); FolderState(); };
+            change.Click += delegate
+            {
+                using (FolderBrowserDialog dlg = new FolderBrowserDialog())
+                {
+                    dlg.Description = "Wybierz katalog, w którym zostanie utworzony katalog „" + Core.AppName + "”.";
+                    if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                    string chosen = dlg.SelectedPath;
+                    dirBox.Text = VersionAt(chosen) != null || Path.GetFileName(chosen.TrimEnd('\\')) == Core.AppName ? chosen : Path.Combine(chosen, Core.AppName);
+                }
+            };
+            FolderState();
+        }
+
+        private CheckBox Check(string text, bool on)
+        {
+            CheckBox b = new CheckBox();
+            b.Text = text; b.Checked = on; b.Font = Look.Font(9.5f); b.AutoSize = false; b.UseMnemonic = false; b.ForeColor = Look.Text; b.BackColor = Color.Transparent;
+            return b;
+        }
+
+        // The same rules as Core.Install, checked before anything starts (Core.Install still enforces them).
+        private string CheckFolder()
+        {
+            string t = (target ?? "").Trim();
+            if (t.Length == 0) return "Podaj katalog programu.";
+            string full;
             try
             {
-                Options o = new Options(); o.Target = dir.Text.Trim(); o.Desktop = desktop.Checked; o.StartMenu = menu.Checked;
-                using (Stream payload = Assembly.GetExecutingAssembly().GetManifestResourceStream("payload.zip"))
-                    installed = Core.Install(payload, o);
-                go.Text = "Zakończ"; go.Enabled = true;
+                if (!Path.IsPathRooted(t) || t.StartsWith("\\\\")) return "Podaj pełną ścieżkę na dysku lokalnym, np. " + Core.DefaultTarget + ".";
+                full = Path.GetFullPath(t).TrimEnd('\\');
             }
-            catch (SetupException ex) { Core.Log("BŁĄD: " + ex.Message); MessageBox.Show(ex.Message, "Instalacja przerwana", MessageBoxButtons.OK, MessageBoxIcon.Warning); go.Enabled = true; }
-            catch (Exception ex) { Core.Log("BŁĄD: " + ex.Message); MessageBox.Show(ex.Message, "Instalacja przerwana", MessageBoxButtons.OK, MessageBoxIcon.Error); go.Enabled = true; }
-            finally { Cursor = Cursors.Default; browse.Enabled = installed == null; }
+            catch (Exception) { return "To nie jest prawidłowa ścieżka katalogu."; }
+            int budget = 259 - 1 - longest - 5;
+            if (full.Length > budget)
+                return string.Format("Ścieżka ma {0} znaków, a może mieć najwyżej {1} (limit ścieżek Windows). Wybierz krótszy katalog.", full.Length, budget);
+            string data = Data();
+            if (data.Equals(full, StringComparison.OrdinalIgnoreCase) || data.StartsWith(full + "\\", StringComparison.OrdinalIgnoreCase) ||
+                full.StartsWith(data + "\\", StringComparison.OrdinalIgnoreCase))
+                return "Katalog programu i katalog danych muszą być rozdzielne — wybierz inny katalog programu.";
+            try
+            {
+                if (Directory.Exists(full) && VersionAt(full) == null && Directory.GetFileSystemEntries(full).Length > 0)
+                    return "Ten katalog nie jest pusty i nie zawiera instalacji ProjectFlow AI. Wybierz pusty albo nowy katalog.";
+                DriveInfo drive = new DriveInfo(Path.GetPathRoot(full));
+                if (!drive.IsReady) return "Dysk " + drive.Name + " jest niedostępny.";
+                if (drive.AvailableFreeSpace < needed + 300L * 1024 * 1024)
+                    return "Za mało miejsca na dysku " + drive.Name + ": potrzeba ok. " + Mb(needed + 300L * 1024 * 1024) + " MB, wolne " + Mb(drive.AvailableFreeSpace) + " MB.";
+            }
+            catch (UnauthorizedAccessException) { return "Brak dostępu do tego katalogu. Wybierz katalog w swoim profilu użytkownika."; }
+            catch (Exception ex) { return "Nie można sprawdzić katalogu: " + ex.Message; }
+            return null;
+        }
+
+        private void FolderState()
+        {
+            if (dirState == null) return;
+            string problem = CheckFolder(), text;
+            if (problem != null) text = problem;
+            else
+            {
+                string full = Path.GetFullPath(target).TrimEnd('\\'), old = VersionAt(full);
+                DriveInfo drive = new DriveInfo(Path.GetPathRoot(full));
+                text = (old != null ? "W tym katalogu jest wersja " + old + " — zostanie zaktualizowana.  " : "") +
+                       "Potrzeba ok. " + Mb(needed) + " MB, wolne na dysku " + drive.Name.TrimEnd('\\') + " " + (drive.AvailableFreeSpace >> 30).ToString("N0") + " GB.";
+            }
+            string fitted = Look.Fit(text, dirState.Font, dirState.Width);
+            int h = Look.TextHeight(fitted, dirState.Font, dirState.Width) + Look.Px(2), delta = h - dirState.Height;
+            dirState.Text = fitted; dirState.ForeColor = problem != null ? Look.Danger : Look.Text2;
+            if (delta != 0)
+            {
+                dirState.Height = h;
+                for (int i = firstBelowState; i < Body.Controls.Count; i++) Body.Controls[i].Top += delta;
+            }
+            if (step == 1) Buttons();
+        }
+
+        // --- 3. Instalacja ---
+        private void Install()
+        {
+            Options o = new Options();
+            o.Target = target; o.Desktop = desktop; o.StartMenu = menu;
+            upgradeFrom = VersionAt(Path.GetFullPath(target));
+            reached = new bool[Stages.Length]; stage = -1; filesDone = 0; filesTotal = 0; installed = null; failure = null;
+            running = true;
+            Core.Stage = delegate(int s) { reached[s] = true; stage = s; };
+            Core.Files = delegate(int done, int total) { filesTotal = total; filesDone = done; };
+            ShowStep(2);
+            ControlBox = false;
+            tick.Start();
+            Thread worker = new Thread(delegate()
+            {
+                string result = null, error = null;
+                int code = 0;
+                try { using (Stream payload = Payload()) result = Core.Install(payload, o); }
+                catch (SetupException ex) { error = ex.Message; code = ex.Code; Core.Log("BŁĄD [" + ex.Code + "]: " + ex.Message); }
+                catch (Exception ex) { error = ex.Message; code = 2; Core.Log("BŁĄD: " + ex); }
+                try { BeginInvoke((MethodInvoker)delegate { Finished(result, error, code); }); } catch (InvalidOperationException) { }
+            });
+            worker.SetApartmentState(ApartmentState.STA);  // shortcuts are created through a COM object
+            worker.IsBackground = true;
+            worker.Start();
+        }
+
+        private void Finished(string result, string error, int code)
+        {
+            tick.Stop();
+            Progress();
+            running = false; ControlBox = true;
+            Core.Stage = delegate(int s) { }; Core.Files = delegate(int d, int t) { };
+            installed = result; failure = error; failureCode = code;
+            ShowStep(3);
+        }
+
+        private void InstallPage(Column c)
+        {
+            c.Text(upgradeFrom != null ? "Aktualizowanie ProjectFlow AI" : "Instalowanie ProjectFlow AI", Look.Strong(14f), Look.Text, 6);
+            c.Text("Nie zamykaj tego okna do zakończenia instalacji.", Look.Font(10f), Look.Text2, 18);
+            stages = c.Stages(Stages);
+            c.Gap(14);
+            progress = c.Add(new ProgressBar(), 10, 6);
+            progress.Style = ProgressBarStyle.Marquee; progress.MarqueeAnimationSpeed = 30;
+            progressText = c.Text("Przygotowanie…", Look.Font(9f), Look.Text3, 14);
+            DetailsLink(c);
+        }
+
+        private void Progress()
+        {
+            if (stages == null) return;
+            int s = stage;
+            for (int i = 0; i < Stages.Length; i++)
+                stages.Set(i, i < s ? (reached[i] ? Mark.Done : Mark.Skipped) : i == s ? Mark.Running : Mark.Pending);
+            int total = filesTotal, done = filesDone;
+            if (s == 1 && total > 0)
+            {
+                if (progress.Style != ProgressBarStyle.Continuous) { progress.Style = ProgressBarStyle.Continuous; progress.Minimum = 0; }
+                progress.Maximum = total; progress.Value = Math.Min(done, total);
+                progressText.Text = "Sprawdzone pliki: " + done.ToString("N0") + " z " + total.ToString("N0");
+            }
+            else if (s >= 0)
+            {
+                if (progress.Style != ProgressBarStyle.Marquee) progress.Style = ProgressBarStyle.Marquee;
+                progressText.Text = Stages[s] + "…";
+            }
+        }
+
+        // "Pokaż szczegóły" sits in the footer; the technical log is the last element of the page. Shown, it makes the window
+        // taller by its own height (within the screen's working area), so the page itself does not scroll. A page taller than
+        // the window (e.g. the upgrade summary with large text scaling) makes the window taller in the same way.
+        private void DetailsLink(Column c)
+        {
+            detailsLink = Look.Link(details ? "Ukryj szczegóły" : "Pokaż szczegóły");
+            logBox = new TextBox();
+            logBox.Multiline = true; logBox.ReadOnly = true; logBox.ScrollBars = ScrollBars.Vertical; logBox.WordWrap = true;
+            logBox.Font = Look.Mono(8.5f); logBox.BackColor = Look.Canvas; logBox.ForeColor = Look.Text2; logBox.BorderStyle = BorderStyle.FixedSingle;
+            logBox.Visible = details;
+            int top = c.Y;
+            c.Add(logBox, 140, 0);
+            if (!details) c.Y = top;  // a hidden log takes no room
+            SyncLog();
+            LinkLabel link = detailsLink;
+            link.LinkClicked += delegate
+            {
+                details = !details;
+                logBox.Visible = details;
+                link.Text = details ? "Ukryj szczegóły" : "Pokaż szczegóły";
+                link.Size = link.GetPreferredSize(Size.Empty);
+                SizeForDetails();
+            };
+        }
+
+        private void SizeForDetails()
+        {
+            bool shown = details && logBox != null && !logBox.IsDisposed;
+            int wanted = Math.Max(baseHeight, ChromeHeight + pageBottom + Look.Px(14)) + (shown ? logBox.Height + Look.Px(8) : 0);
+            if (ClientSize.Height == wanted) { if (shown) Body.ScrollControlIntoView(logBox); return; }
+            FitPx(ClientSize.Width, wanted);
+            if (IsHandleCreated)
+            {   // a taller window stays on the screen
+                Rectangle area = Screen.FromControl(this).WorkingArea;
+                if (Bottom > area.Bottom) Top = Math.Max(area.Top, area.Bottom - Height);
+            }
+            if (shown) Body.ScrollControlIntoView(logBox);
+        }
+
+        private void SyncLog()
+        {
+            if (logBox == null || logBox.IsDisposed) return;
+            string all;
+            lock (logLock) all = log.ToString();
+            if (logBox.TextLength == all.Length) return;
+            logBox.Text = all;
+            logBox.SelectionStart = all.Length;
+            logBox.ScrollToCaret();
+        }
+
+        // --- 4. Zakończenie ---
+        private void FinishPage(Column c)
+        {
+            if (failure != null)
+            {
+                c.Text("Instalacja nie została ukończona", Look.Strong(14f), Look.Text, 10);
+                c.Note(failure, Look.DangerBg, Look.Rgb(0xF2C9C5), Look.Text, 12);
+                c.Text(Advice(failureCode), Look.Font(9.5f), Look.Text2, 12);
+                if (logPath != null) c.Text("Dziennik instalacji: " + logPath, Look.Font(8.5f), Look.Text3, 10);
+                DetailsLink(c);
+                return;
+            }
+            bool upgrade = upgradeFrom != null && upgradeFrom != version;
+            c.Text(upgrade ? "Aktualizacja zakończona" : "Instalacja zakończona", Look.Strong(14f), Look.Text, 6);
+            c.Text("ProjectFlow AI " + version + " jest gotowy do pracy.", Look.Font(10f), Look.Text2, 18);
+            c.Text("Co dalej?", Look.Strong(9.5f), Look.Text, 4);
+            c.Text("Launcher ProjectFlow AI uruchomi aplikację i otworzy ją w przeglądarce." +
+                   (upgradeFrom == null ? " Przy pierwszym uruchomieniu utworzysz konto administratora i organizację." : ""), Look.Font(9.5f), Look.Text2, upgrade ? 6 : 16);
+            if (upgrade)
+                c.Text("Po uruchomieniu administrator zatwierdza aktualizację w aplikacji (Administracja → Centrum diagnostyki) albo ją wycofuje. Do tego czasu poprzednia wersja programu pozostaje na dysku.",
+                       Look.Font(9.5f), Look.Text2, 16);
+            c.Text("Program", Look.Strong(9f), Look.Text, 2);
+            c.Text(installed, Look.Font(9.5f), Look.Text2, 10);
+            c.Text("Dane", Look.Strong(9f), Look.Text, 2);
+            c.Text(Data(), Look.Font(9.5f), Look.Text2, 16);
+            CheckBox run = Check("Uruchom ProjectFlow AI teraz", launch);
+            run.CheckedChanged += delegate { launch = run.Checked; };
+            c.AddPx(run, run.GetPreferredSize(Size.Empty).Height, 6);
+            startNote = c.Text(Look.Fit("Uruchamianie ProjectFlow AI. Przy pierwszym uruchomieniu system Windows może przez chwilę sprawdzać nowy program.", Look.Font(9f), c.Width),
+                               Look.Font(9f), Look.AccentText, 8);
+            startNote.Text = "";  // the room is kept, the text appears when the program is being started
+            if (logPath != null) c.Text("Dziennik instalacji: " + logPath, Look.Font(8.5f), Look.Text3, 0);
+        }
+
+        private static string Advice(int code)
+        {
+            switch (code)
+            {
+                case 3: return "Ta wersja jest starsza niż dane na tym komputerze. Zainstaluj wersję, która utworzyła dane, albo nowszą.";
+                case 4: return "Zamknij ProjectFlow AI (ikona w zasobniku → Zakończ launcher) i kliknij „Wstecz”, aby spróbować ponownie.";
+                case 5: return "Zwolnij miejsce na dysku albo kliknij „Wstecz” i wybierz inny dysk.";
+                case 6: return "Plik instalatora jest uszkodzony albo niekompletny. Pobierz go ponownie i porównaj sumę SHA-256 z manifestem wydania.";
+                case 7: case 8: return "Kliknij „Wstecz” i wybierz inny katalog programu.";
+                default: return "Przebieg instalacji opisuje dziennik poniżej. Możesz kliknąć „Wstecz” i spróbować ponownie.";
+            }
+        }
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            if (running && e.CloseReason == CloseReason.UserClosing)
+            {
+                e.Cancel = true;
+                MessageBox.Show("Instalacja jest w toku. Poczekaj na jej zakończenie.", "ProjectFlow AI", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            base.OnFormClosing(e);
         }
     }
+
+#if !SETUP
+    // A maintenance operation in one window: a confirmation page → the real stages of the operation (Core.Stage) → the
+    // result. The window cannot be closed while the operation runs.
+    public abstract class OperationForm : ShellForm
+    {
+        protected readonly Button Done = Look.Button("Zamknij", true);
+        private readonly System.Windows.Forms.Timer tick = new System.Windows.Forms.Timer();
+        private readonly bool[] reached = new bool[8];
+        private StageList stages;
+        private volatile int stage = -1;
+        protected bool Running { get; private set; }
+        public int ExitCode { get; private set; }
+
+        protected OperationForm()
+        {
+            Done.Click += delegate { Close(); };
+            tick.Interval = 150;
+            tick.Tick += delegate { ShowStages(); };
+        }
+
+        protected bool Reached(int i) { return reached[i]; }
+
+        private void ShowStages()
+        {
+            if (stages == null) return;
+            int s = stage;
+            for (int i = 0; i < stages.Count; i++) stages.Set(i, i < s ? (reached[i] ? Mark.Done : Mark.Skipped) : i == s ? Mark.Running : Mark.Pending);
+        }
+
+        // The work runs on a worker thread while the page shows its stages; then result(page, value, error, code) fills the
+        // result page (error == null: success).
+        protected void Execute(string heading, string[] names, string note, Func<string> work, Action<Column, string, string, int> result)
+        {
+            Column c = NewPage();
+            c.Text(heading, Look.Strong(14f), Look.Text, 6);
+            c.Text("Nie zamykaj tego okna do zakończenia.", Look.Font(10f), Look.Text2, 18);
+            stages = c.Stages(names);
+            c.Gap(14);
+            ProgressBar bar = c.Add(new ProgressBar(), 10, 6);
+            bar.Style = ProgressBarStyle.Marquee; bar.MarqueeAnimationSpeed = 30;
+            c.Text(note, Look.Font(9f), Look.Text3, 0);
+            EndPage(c);
+            Grow(c);
+            SetFooter(null);
+            AcceptButton = null; CancelButton = null;
+            Running = true; ControlBox = false; Cursor = Cursors.AppStarting;
+            Core.Stage = delegate(int s) { if (s >= 0 && s < reached.Length) reached[s] = true; stage = s; };
+            tick.Start();
+            Thread worker = new Thread(delegate()
+            {
+                string value = null, error = null;
+                int code = 0;
+                try { value = work(); }
+                catch (SetupException ex) { error = ex.Message; code = ex.Code; Core.Log("BŁĄD [" + ex.Code + "]: " + ex.Message); }
+                catch (Exception ex) { error = ex.Message; code = 2; Core.Log("BŁĄD: " + ex); }
+                try
+                {
+                    BeginInvoke((MethodInvoker)delegate
+                    {
+                        tick.Stop(); ShowStages(); Running = false; ControlBox = true; Cursor = Cursors.Default; ExitCode = code;
+                        Column r = NewPage();
+                        result(r, value, error, code);
+                        EndPage(r);
+                        Grow(r);
+                        SetFooter(null, Done);
+                        AcceptButton = Done; CancelButton = Done;
+                        Done.Focus();
+                    });
+                }
+                catch (InvalidOperationException) { }
+            });
+            worker.IsBackground = false;  // the process does not end in the middle of the operation
+            worker.Start();
+        }
+
+        // a page taller than the window makes the window taller (never shorter: no jumping), within the screen
+        private void Grow(Column c)
+        {
+            int wanted = ChromeHeight + c.Y + Look.Px(24);
+            if (wanted <= ClientSize.Height) return;
+            FitPx(ClientSize.Width, wanted);
+            Rectangle area = Screen.FromControl(this).WorkingArea;
+            if (Bottom > area.Bottom) Top = Math.Max(area.Top, area.Bottom - Height);
+        }
+
+        protected static void Failure(Column c, string heading, string error, int code, string advice)
+        {
+            c.Text(heading, Look.Strong(14f), Look.Text, 10);
+            c.Note(error, Look.DangerBg, Look.Rgb(0xF2C9C5), Look.Text, 12);
+            c.Text(code == 4 ? "Zamknij ProjectFlow AI (ikona w zasobniku → Zakończ launcher) i spróbuj ponownie." : advice, Look.Font(9.5f), Look.Text2, 0);
+        }
+
+        protected static string VersionAt(string dir)
+        {
+            try { return Directory.Exists(dir) ? Core.InstalledVersion(dir) : null; } catch (Exception) { return null; }
+        }
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            if (Running) { e.Cancel = true; return; }  // never closed in the middle of the operation
+            base.OnFormClosing(e);
+        }
+    }
+
+    // Uninstall: the program is removed; the data stays unless the user explicitly ticks its removal (and confirms again).
+    public class UninstallForm : OperationForm
+    {
+        private readonly CheckBox purge = new CheckBox();
+
+        public UninstallForm(string target, string data, Options o)
+        {
+            Button go = Look.Button("Odinstaluj", true), cancel = Look.Button("Anuluj", false);
+            Shell("Odinstalowanie ProjectFlow AI", "ProjectFlow AI", "Odinstalowanie  ·  wersja " + (VersionAt(target) ?? "?"), null, 560, 400);
+            Column c = NewPage();
+            c.Text("Odinstalować ProjectFlow AI?", Look.Strong(14f), Look.Text, 12);
+            c.Text("Program zostanie usunięty z katalogu", Look.Strong(9f), Look.Text, 2);
+            c.Text(target, Look.Font(9.5f), Look.Text2, 12);
+            c.Text("Dane aplikacji (bazy, kopie zapasowe, dzienniki) pozostaną w katalogu", Look.Strong(9f), Look.Text, 2);
+            c.Text(data, Look.Font(9.5f), Look.Text2, 3);
+            c.Text("Po ponownej instalacji aplikacja otworzy je bez zmian.", Look.Font(9f), Look.Text3, 16);
+            purge.Text = "Usuń także dane aplikacji — tej operacji nie można cofnąć"; purge.Font = Look.Font(9.5f); purge.UseMnemonic = false; purge.ForeColor = Look.Danger;
+            c.AddPx(purge, purge.GetPreferredSize(Size.Empty).Height, 0);
+            EndPage(c);
+            FitPx(ClientSize.Width, ChromeHeight + c.Y + Look.Px(24));
+            SetFooter(null, go, cancel);
+            AcceptButton = cancel; CancelButton = cancel;  // Enter does not uninstall by accident
+            cancel.Click += delegate { Close(); };
+            go.Click += delegate
+            {
+                if (Running) return;
+                if (purge.Checked && MessageBox.Show(this, "Usunąć program ORAZ wszystkie dane, kopie zapasowe i dzienniki z katalogu:\n" + data + "\n\nTej operacji nie można cofnąć.",
+                        "Usunięcie danych", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+                o.PurgeData = purge.Checked;
+                List<string> names = new List<string>(new[] { "Zatrzymanie aplikacji", "Usunięcie skrótów i plików programu", "Wyrejestrowanie z systemu Windows" });
+                if (o.PurgeData) names.Add("Usunięcie danych aplikacji");
+                Execute("Odinstalowywanie ProjectFlow AI", names.ToArray(), "Usuwanie plików programu może chwilę potrwać.",
+                        delegate { return Core.Uninstall(target, o); },
+                        delegate(Column r, string kept, string error, int code)
+                        {
+                            if (error != null) { Failure(r, "Odinstalowanie nie zostało ukończone", error, code, "Spróbuj ponownie. Jeśli błąd się powtórzy, przekaż ten komunikat administratorowi IT."); return; }
+                            r.Text("ProjectFlow AI został odinstalowany", Look.Strong(14f), Look.Text, 12);
+                            r.Text("Program usunięto z katalogu", Look.Strong(9f), Look.Text, 2);
+                            r.Text(target, Look.Font(9.5f), Look.Text2, 12);
+                            if (o.PurgeData && !Directory.Exists(kept)) { r.Text("Dane aplikacji zostały usunięte.", Look.Font(9.5f), Look.Text2, 0); return; }
+                            // kept — or, on a removal request, refused because the folder does not look like ProjectFlow AI data
+                            r.Text(o.PurgeData ? "Danych nie usunięto — katalog nie wygląda na katalog danych ProjectFlow AI:" : "Dane aplikacji pozostały w katalogu",
+                                   Look.Strong(9f), Look.Text, 2);
+                            r.Text(kept, Look.Font(9.5f), Look.Text2, 3);
+                            if (!o.PurgeData) r.Text("Po ponownej instalacji aplikacja otworzy je bez zmian.", Look.Font(9f), Look.Text3, 0);
+                        });
+            };
+        }
+    }
+
+    // Rollback of a not yet confirmed upgrade: the previous program and the data from the automatic pre-upgrade backup.
+    public class RollbackForm : OperationForm
+    {
+        public RollbackForm(string target, Options o)
+        {
+            string current = VersionAt(target) ?? "?", previous = VersionAt(target + ".prev");
+            Button go = Look.Button("Przywróć", true), cancel = Look.Button("Anuluj", false);
+            Shell("Przywracanie poprzedniej wersji — ProjectFlow AI", "ProjectFlow AI", "Przywracanie poprzedniej wersji  ·  wersja " + current, null, 560, 400);
+            Column c = NewPage();
+            if (previous == null)
+            {
+                c.Text("Brak poprzedniej wersji do przywrócenia", Look.Strong(14f), Look.Text, 10);
+                c.Text("Aktualizacja do wersji " + current + " została zatwierdzona albo poprzednia wersja programu została już usunięta.", Look.Font(9.5f), Look.Text2, 0);
+                EndPage(c);
+                FitPx(ClientSize.Width, ChromeHeight + c.Y + Look.Px(24));
+                SetFooter(null, Done);
+                AcceptButton = Done; CancelButton = Done;
+                return;
+            }
+            c.Text("Przywrócić poprzednią wersję programu?", Look.Strong(14f), Look.Text, 12);
+            c.Text("Obecna wersja", Look.Strong(9f), Look.Text, 2);
+            c.Text(current, Look.Font(9.5f), Look.Text2, 10);
+            c.Text("Wersja po przywróceniu", Look.Strong(9f), Look.Text, 2);
+            c.Text(previous, Look.Font(9.5f), Look.Text2, 12);
+            c.Text("Dane wrócą do stanu z kopii zapasowej wykonanej automatycznie przed aktualizacją. Obecne dane zostaną najpierw zapisane w osobnej kopii zapasowej.",
+                   Look.Font(9.5f), Look.Text2, 0);
+            EndPage(c);
+            FitPx(ClientSize.Width, ChromeHeight + c.Y + Look.Px(24));
+            SetFooter(null, go, cancel);
+            AcceptButton = cancel; CancelButton = cancel;  // Enter does not roll back by accident
+            cancel.Click += delegate { Close(); };
+            go.Click += delegate
+            {
+                if (Running) return;
+                Execute("Przywracanie poprzedniej wersji", new[] { "Zatrzymanie aplikacji", "Weryfikacja kopii zapasowej sprzed aktualizacji",
+                                                                   "Kopia obecnych danych i przywrócenie danych", "Przywrócenie poprzedniej wersji programu",
+                                                                   "Kontrola zgodności i rejestracja" },
+                        "Weryfikacja i przywracanie danych mogą chwilę potrwać.",
+                        delegate { return Core.Rollback(target, o); },
+                        delegate(Column r, string value, string error, int code)
+                        {
+                            if (error != null) { Failure(r, "Przywracanie nie zostało ukończone", error, code, "Przekaż ten komunikat administratorowi IT."); return; }
+                            r.Text("Przywrócono poprzednią wersję programu", Look.Strong(14f), Look.Text, 12);
+                            r.Text("Wersja programu", Look.Strong(9f), Look.Text, 2);
+                            r.Text(VersionAt(target) ?? "?", Look.Font(9.5f), Look.Text2, 10);
+                            r.Text(Reached(2) ? "Dane przywrócono z kopii sprzed aktualizacji. Dane sprzed przywrócenia są w kopii zapasowej PRE_ROLLBACK."
+                                              : "Nie było danych do przywrócenia.", Look.Font(9.5f), Look.Text2, 0);
+                        });
+            };
+        }
+    }
+#endif
 
     // Result of the last installation / maintenance operation, for an identical request that waited for it (Program.Main).
     public static class SharedResult
@@ -631,6 +1259,7 @@ namespace ProjectFlow.Setup
         public static int Main(string[] args)
         {
             Options o = Options.Parse(args);
+            Look.Init();  // before any window: DPI awareness and text rendering of every dialog
 #if !SETUP
             try
             {   // paths become absolute first: the working directory then leaves the program directory (never pinned by us)
@@ -689,18 +1318,45 @@ namespace ProjectFlow.Setup
             // (decided by the relaunch argument, not by the path: a program directory may itself lie under %TEMP%)
             bool writesLog = o.Mode == "cleanup" || o.FromTemp;
 #endif
-            if (o.LogFile != null && writesLog) { file = new StreamWriter(o.LogFile, true, new UTF8Encoding(false)); file.AutoFlush = true; }
+            bool chosenLog = false;
+#if SETUP
+            if (!o.Silent && o.LogFile == null)
+            {   // the wizard always keeps a log in %TEMP% (named on its last page)
+                o.LogFile = Path.Combine(Path.GetTempPath(), "ProjectFlowAI-instalacja-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".log");
+                chosenLog = true;
+            }
+#endif
+            if (o.LogFile != null && writesLog)
+            {
+                try
+                {
+                    string dir = Path.GetDirectoryName(Path.GetFullPath(o.LogFile));
+                    if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                    file = new StreamWriter(o.LogFile, true, new UTF8Encoding(false));
+                    file.AutoFlush = true;
+                }
+                catch (Exception ex)
+                {   // an unusable /LOG path is an error of the request (exit code 2), never an unhandled exception
+                    if (!chosenLog)
+                    {
+                        if (!o.Silent) MessageBox.Show("Nie można zapisać dziennika " + o.LogFile + ": " + ex.Message, "ProjectFlow AI", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        return 2;
+                    }
+                    o.LogFile = null;
+                }
+            }
             if (o.Silent || file != null) Core.Log = delegate(string s) { if (file != null) file.WriteLine(s); };
             try
             {
-                Application.EnableVisualStyles();
 #if SETUP
                 Stream payload = Assembly.GetExecutingAssembly().GetManifestResourceStream("payload.zip");
                 string release;
                 using (ZipArchive zip = new ZipArchive(Assembly.GetExecutingAssembly().GetManifestResourceStream("payload.zip"), ZipArchiveMode.Read))
                     release = new StreamReader(zip.GetEntry("release.json").Open(), Encoding.UTF8).ReadToEnd();
                 if (o.Silent) { Core.Install(payload, o); return 0; }
-                Application.Run(new SetupForm(Core.Str(release, "version")));
+                StreamWriter writer = file;
+                Application.Run(new SetupForm(Core.Str(release, "version"), writer == null ? null : (Action<string>)delegate(string s) { writer.WriteLine(s); },
+                                              writer == null ? null : o.LogFile));
                 return 0;
 #else
                 string self = Application.ExecutablePath, target = o.Target ?? Path.GetDirectoryName(self);
@@ -727,27 +1383,28 @@ namespace ProjectFlow.Setup
                 if (o.Mode == "uninstall")
                 {
                     if (!o.Silent)
-                    {
-                        DialogResult r = MessageBox.Show("Odinstalować ProjectFlow AI z " + target + "?\n\nDane (bazy, kopie, dzienniki) zostaną ZACHOWANE w:\n" + Core.DefaultData(o) +
-                            "\n\nAby usunąć także dane, wybierz Nie i potwierdź w następnym oknie.", "Odinstalowanie", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
-                        if (r == DialogResult.Cancel) return 0;
-                        if (r == DialogResult.No)
+                    {   // confirmation, progress and result in one window; the data only on an explicit, separately confirmed choice
+                        if (Core.InstalledVersion(target) == null) throw new SetupException(7, target + " nie jest instalacją ProjectFlow AI.");
+                        using (UninstallForm form = new UninstallForm(target, Path.GetFullPath(Core.DefaultData(o)).TrimEnd('\\'), o))
                         {
-                            if (MessageBox.Show("Usunąć program ORAZ wszystkie dane, kopie zapasowe i dzienniki?\nTej operacji nie można cofnąć.", "Usunięcie danych",
-                                MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return 0;
-                            o.PurgeData = true;
+                            form.ShowDialog();
+                            return form.ExitCode;  // 0 also when cancelled
                         }
                     }
                     Core.Uninstall(target, o);
-                    if (!o.Silent) MessageBox.Show("ProjectFlow AI odinstalowano." + (o.PurgeData ? "" : " Dane zostały zachowane."), "Odinstalowanie");
                     return 0;
                 }
                 if (o.Mode == "rollback")
                 {
-                    if (!o.Silent && MessageBox.Show("Przywrócić poprzednią wersję programu i dane sprzed aktualizacji (kopia PRE_UPGRADE)?", "Przywracanie wersji",
-                        MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return 0;
+                    if (!o.Silent)
+                    {   // confirmation (versions before and after), the stages and the result in one window
+                        using (RollbackForm form = new RollbackForm(target, o))
+                        {
+                            form.ShowDialog();
+                            return form.ExitCode;  // 0 also when cancelled
+                        }
+                    }
                     Core.Rollback(target, o);
-                    if (!o.Silent) MessageBox.Show("Przywrócono poprzednią wersję.", "Przywracanie wersji");
                     return 0;
                 }
                 return 2;

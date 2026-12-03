@@ -42,7 +42,7 @@ Projekt syntetyczny, bez danych firmowych i prawdziwych osób. Powiadomienia maj
 - **provider**: "deterministic"
 
 ## 10. Asystent odpowiada z dowodami
-- **answer**: ["D-AS-01 Montaż szaf S1/S2 — TODO, termin 2026-12-08, gotowość AT_RISK [E1, E2]", "  — czeka na: materiał 004712 Falownik 7,5 kW: ORDERED, ETA 2026-12-11 [E4]"]
+- **answer**: ["D-AS-01 Montaż szaf S1/S2 — do zrobienia, termin 2026-12-08, gotowość: zagrożone [E1, E2]", "  — czeka na: materiał 004712 Falownik 7,5 kW: zamówione, ETA 2026-12-11 [E4]"]
 - **evidence**: ["E1 Task D-AS-01 ← projects/DEMO-D/harmonogram.xlsx", "E2 Readiness D-AS-01 ← projects/DEMO-D/harmonogram.xlsx", "E3 Material 004711 ← DEMO-D:materials", "E4 Material 004712 ← DEMO-D:materials", "E5 Task D-WH-01 ← projects/DEMO-D/harmonogram.xlsx"]
 
 ## 11. Syntetyczny klient pyta o status projektu

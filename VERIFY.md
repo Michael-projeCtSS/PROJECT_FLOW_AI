@@ -1,5 +1,22 @@
 # Raport weryfikacyjny
 
+## 2026-12-03 — Product Experience Rebuild, bramka 1: logowanie, instalator, launcher (`feature/product-experience-rebuild`)
+
+| Obszar | Test | Wynik |
+|---|---|---|
+| Logowanie — odtworzenie zgłoszenia PO | rzeczywista przeglądarka (jeden profil), DEMO-F, scenariusze R1–R7 na kodzie przed i po `9db5a7b` ([docs/PRODUCT_EXPERIENCE_GATE1.md](docs/PRODUCT_EXPERIENCE_GATE1.md) §2) | przed: R1 (dwie karty) i R4 → „Sesja formularza wygasła”, R3 (druga instancja) wylogowuje pierwszą; po: wszystkie zalogowane; 9/9 kont po kolei przed i po |
+| Logowanie — testy | `tests/test_login_isolation.py` (11) w regresji; `PF_BROWSER_TESTS=1 tests/test_browser_smoke.py` | regresja PASS; przeglądarka **5 passed** (w tym `test_gate1_login_with_several_tabs_and_instances_in_one_browser`) |
+| Regresja | Windows `python -X warn_default_encoding -m pytest -q` na drzewie = kod `012fc2d` i ponownie na drzewie końcowym (z poprawką testu okien i sterownika) | **957 passed, 28 skipped** oba razy (5 live, przeglądarkowe i pakietowe bramkowane) |
+| DEMO z README | `python -m project_flow.demo` | kod 0, bez zmian w plikach śledzonych |
+| Pakiet testowy | `dist\gate1\ProjectFlowAI-Setup-x64.exe` 0.4.0-dev.gate1 z `012fc2d` (`dirty_sources: false`, Roslyn, niepodpisany), SHA-256 `2116b0a608b5f28a57e8d8ce7f9a85a4cfc8b896abb6754e5f5f7fc8aacf85f3`; `dist-next\` 9.9.9-upgrade-test z tego samego commita | zbudowane (31 s każdy) |
+| Testy pakietu | `PF_INSTALLER_TESTS=1 PF_INSTALLER_GUI=1`: `test_windows_installer` (14, → 9.9.9), `test_windows_upgrade_previous` (2: 0.2.0-beta.1 → pakiet z migracją i wycofaniem; okno launchera), `test_windows_upgrade_candidate` (0.3.0-beta.2 → pakiet, wycofanie do kopii tej aktualizacji) | **17 passed** (przebieg 45 min 39 s) |
+| Rzeczywiste okna | `tests/test_windows_wizard_gui.py` na tym samym pakiecie | przebieg 1: failed (asercja testu: `/` → 303 `/admin` dla administratora bez projektów to poprawne zachowanie); przebieg 2: failed (sterownik: `powershell.exe -File … -Exe -` kończy się kodem 5 bez komunikatu); po poprawce testu i `tools/windows_ui.ps1`: **1 passed** (3 min 4 s) |
+| Przebiegi dowodowe (zrzuty raportu) | instalacja 100% i 125% (z odrzuceniem zbyt długiej ścieżki), aktualizacja 0.3.0-beta.2 → 0.4.0-dev.gate1 przy 150%, launcher 200%, okno odinstalowania (Anuluj), wycofanie; katalogi testowe w `C:\Users\Public` | wszystkie kroki OK: start po instalacji 65/66 s, odinstalowanie 58 s, program i rejestr usunięte, dane zachowane; aktualizacja z kopią PRE_UPGRADE i zachowaną poprzednią wersją; wycofanie → 0.3.0-beta.2 |
+| Poprawka znaleziona na zrzucie | strona „Aktualizacja zakończona” przy 150% miała pasek przewijania → okno rośnie do wysokości strony (w granicach ekranu) | potwierdzone zrzutem po poprawce |
+| Sprzątanie | rejestr (`HKCU\…\Uninstall\ProjectFlowAI`), `launcher.ini`, procesy, katalogi testowe | brak pozostałości po każdym przebiegu |
+| Prywatność zrzutów (repozytorium publiczne) | zrzuty „po” w katalogach poza profilem; nazwa użytkownika na 4 zrzutach „przed” zasłonięta; OCR Windows (×3) wszystkich 33 zrzutów | brak nazwy użytkownika |
+| Nie zweryfikowano | rzeczywiste skalowanie Windows 125/150/200% (komputer 96 DPI — emulacja `PROJECTFLOW_UI_SCALE`); pakiet podpisany; odinstalowanie w pierwszych sekundach startu launchera; CI dla tej gałęzi | — |
+
 ## 2026-12-03 — Sprint 12: Final Product Polish & Engineering Validation, propozycja 0.3.0-beta.2 (`feature/sprint-12-polish` @ `b23dcbf`)
 
 | Obszar | Test | Wynik |

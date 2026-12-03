@@ -65,11 +65,12 @@ def test_workspace_in_a_real_browser(server, tmp_path):
     assert len(list((tmp_path / 'shots').glob('*.png'))) == 4  # two dashboards × two themes at 390 px
 
 
-def serve(app):
+def serve(app, port: int = 0):
     import uvicorn
-    with socket.socket() as s:
-        s.bind(('127.0.0.1', 0))
-        port = s.getsockname()[1]
+    if not port:
+        with socket.socket() as s:
+            s.bind(('127.0.0.1', 0))
+            port = s.getsockname()[1]
     srv = uvicorn.Server(uvicorn.Config(app, host='127.0.0.1', port=port, log_level='warning'))
     thread = threading.Thread(target=srv.run, daemon=True)
     thread.start()
@@ -174,3 +175,121 @@ def test_sprint12_screens_schedule_devices_and_dialogs_in_a_real_browser(tmp_pat
     finally:
         srv.should_exit = True
         thread.join(10)
+
+
+def management_demo(home):
+    from project_flow import demo_f, ops
+    from project_flow.web.app import WebConfig, create_app
+    if not demo_f.is_demo_home(home):
+        demo_f.prepare_home(home)
+    lay, _ = ops.prepare(home, 'LOCAL')
+    return create_app(WebConfig(data_db=lay.data_db, auth_db=lay.auth_db, root=lay.root, clock=lambda: demo_f.NOW, demo=True, mode='DEMO',
+                                home=lay.home, demo_accounts=demo_f.accounts())), lay
+
+
+def test_gate1_login_with_several_tabs_and_instances_in_one_browser(tmp_path):
+    """Gate 1 / P0 (Product Owner's manual test): ONE browser profile, several tabs, two instances on two ports of
+    127.0.0.1 (like LOCAL and the management demo of the launcher). Before the fix: the first of two login forms ended
+    with "Sesja formularza wygasła" in the application shell, and a login on the second instance logged the first one out.
+    Also: a restart with the form still open, a double click, an expired session, switching accounts, a stale form, the
+    error page of someone not logged in."""
+    import json
+    import sqlite3
+    app_a, lay_a = management_demo(tmp_path / 'demo A')
+    app_b, _ = management_demo(tmp_path / 'demo B')
+    servers = [serve(app_a), serve(app_b)]
+    a, bb = servers[0][2], servers[1][2]
+    b = smoke.Browser(smoke.find_browser())
+
+    def page(t):
+        return {'path': t.js('location.pathname'), 'in': bool(t.js("!!document.querySelector('form[action=\"/logout\"]')")),
+                'shell': bool(t.js("!!document.querySelector('aside.sidebar')")), 'text': t.js("document.body.innerText") or ''}
+
+    def submit(t, script):
+        t.events = [e for e in t.events if e.get('method') != 'Page.loadEventFired']
+        t.js(script)
+        t.wait_for('Page.loadEventFired')
+
+    def login(t, user):
+        t.js(f"document.querySelector('[data-demo-fill][data-username={json.dumps(user)}]').click()")
+        submit(t, "document.querySelector('form[action=\"/login\"] button[type=submit]').click()")
+
+    def logout(t, base):
+        t.goto(base + '/settings')
+        if page(t)['in']:
+            submit(t, "document.querySelector('form[action=\"/logout\"]').submit()")
+
+    try:
+        t2 = b.tab()
+        # 1. the login page open in two tabs of one instance: the first form logs in
+        b.goto(a + '/login')
+        t2.goto(a + '/login')
+        login(b, 'f-kierownik')
+        assert page(b)['in'] and page(b)['path'] == '/home', page(b)
+        # 2. a login on the second instance keeps the first session
+        t2.goto(bb + '/login')
+        login(t2, 'f-automatyk')
+        b.goto(a + '/home')
+        assert page(t2)['in'] and page(b)['in'] and 'Kierownik' in page(b)['text'], page(b)['path']
+        # 3. login forms of both instances open, the first one sent
+        logout(b, a)
+        logout(t2, bb)
+        b.goto(a + '/login')
+        t2.goto(bb + '/login')
+        login(b, 'f-akpia')
+        assert page(b)['in'], page(b)['text'][:200]
+        # 4. a double click on "Zaloguj się"
+        logout(b, a)
+        b.goto(a + '/login')
+        b.js("document.querySelector('[data-demo-fill][data-username=\"f-elektryk\"]').click()")
+        submit(b, "const x = document.querySelector('form[action=\"/login\"] button[type=submit]'); x.click(); x.click()")
+        assert page(b)['in'] and 'wygasła' not in page(b)['text'], page(b)['text'][:200]
+        # 5. switching accounts
+        logout(b, a)
+        b.goto(a + '/login')
+        login(b, 'f-montaz')
+        assert page(b)['in'] and 'Montaż' in page(b)['text']
+        # 6. a stale form: logged in and out in another tab meanwhile — the login page again, a message, a new token
+        logout(b, a)
+        b.goto(a + '/login')
+        t2.goto(a + '/login')
+        login(t2, 'f-zakupy')
+        logout(t2, a)
+        login(b, 'f-zakupy')
+        state = page(b)  # the form was stale (its token went with the login in the other tab): never an error page in the shell
+        assert not state['in'] and state['path'] == '/login' and not state['shell'] and 'Strona logowania była nieaktualna' in state['text'], state
+        # the rejected form answers 403 (nothing was authenticated); Chrome notes the status — the only entry allowed
+        assert set(b.errors()) <= {'console: Failed to load resource: the server responded with a status of 403 (Forbidden)'}
+        login(b, 'f-zakupy')
+        assert page(b)['in']
+        # 7. an expired session: the login page, then a normal login
+        conn = sqlite3.connect(lay_a.auth_db)
+        conn.execute('DELETE FROM sessions')
+        conn.commit()
+        conn.close()
+        b.goto(a + '/home')
+        assert page(b)['path'] == '/login' and not page(b)['shell']
+        login(b, 'f-rozruch')
+        assert page(b)['in']
+        # 8. the instance restarted with a login form still open in a tab: the form still logs in
+        logout(t2, a)
+        t2.goto(a + '/login')
+        port = int(a.rsplit(':', 1)[1])
+        servers[0][0].should_exit = True
+        servers[0][1].join(10)
+        app_a2, _ = management_demo(tmp_path / 'demo A')
+        servers[0] = serve(app_a2, port)
+        login(t2, 'f-kierownik')
+        assert page(t2)['in'], page(t2)['text'][:200]
+        # 9. the error page of someone not logged in offers the login, never the dashboard
+        logout(t2, a)
+        assert not b.errors() and not t2.errors()
+        t2.goto(a + '/nie-ma-takiej-strony')
+        state = page(t2)
+        assert not state['shell'] and 'Przejdź do logowania' in state['text'] and 'Wróć do pulpitu' not in state['text'], state
+        assert set(t2.errors()) <= {'console: Failed to load resource: the server responded with a status of 404 (Not Found)'}
+    finally:
+        b.close()
+        for srv, thread, _ in servers:
+            srv.should_exit = True
+            thread.join(10)

@@ -31,8 +31,8 @@ Uruchomienie: `python -m project_flow.demo_f --report docs/examples/DEMO-F.md` (
 ## 3. Aktualizacja dokumentacji: E-102 rew. B zatwierdzona, schematy elektryczne zakończone
 - **asystent**:
   - Zmiany w dokumentacji od 2026-12-01:
-  - 2026-12-02T07:30:00Z HANDOFF_READY H-P1-1 status: PENDING → READY
-  - 2026-12-02T07:30:00Z DOCUMENT_REVISION_APPROVED E-102 revision: A → B
+  - 2026-12-02 08:30 Przekazanie gotowe do potwierdzenia (status: Oczekuje na rezultat → Do potwierdzenia) — przekazanie H-P1-1
+  - 2026-12-02 08:30 Zatwierdzono rewizję dokumentacji (rewizja: A → B) — dokument E-102
 
 ## 4. Zmiana listy I/O: nowy sygnał AI-2012, zmiana kanału AI-2011 — panel automatyka
 - **zmiany**:
@@ -62,11 +62,11 @@ Uruchomienie: `python -m project_flow.demo_f --report docs/examples/DEMO-F.md` (
 ## 9. Pytania do asystenta (lokalny, deterministyczny, z dowodami)
 - **automatyk_plc**:
   - Co wpływa na rozpoczęcie programowania (zadania w Twoim zakresie):
-  - P1-AU-01 Program PLC i ekrany HMI pompowni — TODO, termin 2026-12-16, gotowość WAITING
-  - — czeka na: przekazanie H-P1-1 od Elektryka: READY
-  - — czeka na: zadanie P1-AK-01 (AKPiA): IN_PROGRESS, termin 2026-12-05
-  - Otwarta zmiana ZM-P1-01 Zmiana zakresu pomiaru PT-202 na 0–16 bar: APPROVED — może wpływać na program
-  - Otwarta zmiana ZM-P1-02 Zawór FCV-302: zmiana charakterystyki na stałoprocentową: PROPOSED — może wpływać na program
+  - P1-AU-01 Program PLC i ekrany HMI pompowni — do zrobienia, termin 2026-12-16, gotowość: oczekuje
+  - — czeka na: przekazanie H-P1-1 od Elektryka: do potwierdzenia
+  - — czeka na: zadanie P1-AK-01 (AKPiA): w realizacji, termin 2026-12-05
+  - Otwarta zmiana ZM-P1-01 Zmiana zakresu pomiaru PT-202 na 0–16 bar: zatwierdzona — może wpływać na program
+  - Otwarta zmiana ZM-P1-02 Zawór FCV-302: zmiana charakterystyki na stałoprocentową: do decyzji — może wpływać na program
 - **rozruch_testy**:
   - Otwarte testy FAT/SAT (4 z 5):
   - T-FAT-02 FAT urządzenie FC-101: Niezaliczony („NOK”), plan 2026-12-11
@@ -76,7 +76,7 @@ Uruchomienie: `python -m project_flow.demo_f --report docs/examples/DEMO-F.md` (
 - **automatyk_dzisiaj**:
   - Nie znaleziono zadań harmonogramu z terminem do 3 dni w danych dostępnych dla Twojej roli.
   - Zadania dodatkowe przypisane do Ciebie:
-  - LT-1 Uzgodnić z dostawcą parametry falownika FC-101 dla PLC — zadanie w aplikacji (nie z harmonogramu), OPEN, termin 2026-12-04, priorytet HIGH
+  - LT-1 Uzgodnić z dostawcą parametry falownika FC-101 dla PLC — zadanie w aplikacji (nie z harmonogramu), otwarte, termin 2026-12-04, priorytet wysoki
 
 ## 10. Szkic odpowiedzi do klienta z faktów publicznych — sprawa do zatwierdzenia, bez wysyłki
 - **sprawa**: AC-000002
@@ -94,7 +94,7 @@ Uruchomienie: `python -m project_flow.demo_f --report docs/examples/DEMO-F.md` (
   - Opóźnienia w przekazywaniu informacji
   - Zadania dodatkowe (aplikacja)
 - **podsumowanie**:
-  - Podsumowanie tygodnia 2026-11-25 – 2026-12-02 (cały projekt, dane: FULL).
+  - Podsumowanie tygodnia 2026-11-25 – 2026-12-02 (cały projekt, dane: pełne).
   - Zakończone w tym tygodniu:
   - P1-EL-01
   - Nowe zagrożenia i blokady:

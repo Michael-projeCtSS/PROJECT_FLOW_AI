@@ -6,8 +6,10 @@ inline scripts, autoescaped templates, parameterised SQL, no endpoints that send
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import platform
+import re
 import secrets
 import sqlite3
 import threading
@@ -33,7 +35,17 @@ from . import auth, data, demo_accounts
 from .i18n import change_text, column, dept_tone, error_text, initials, plural, t, tone
 
 HERE = Path(__file__).parent
-SESSION_COOKIE, LOGIN_COOKIE = 'pf_session', 'pf_login_csrf'
+LOGIN_TOKEN = re.compile(r'[A-Za-z0-9_-]{43}')  # secrets.token_urlsafe(32)
+STALE_LOGIN = ('Strona logowania była nieaktualna — otwarta wcześniej, w innej karcie albo przed ponownym uruchomieniem aplikacji. '
+               'Zaloguj się ponownie.')
+
+
+def cookie_names(cfg: 'WebConfig') -> tuple[str, str]:
+    """Gate 1 / P0: browsers share cookies between the ports of one host, so two instances (LOCAL and the management demo
+    of the launcher) replaced each other's session and login form. The names belong to one instance — its identity and its
+    account database, where the sessions live: stable across restarts, opaque (a hash, no path)."""
+    key = hashlib.sha256(f'{cfg.instance}|{Path(cfg.auth_db).resolve()}'.encode('utf-8')).hexdigest()[:12]
+    return f'pf_session_{key}', f'pf_login_{key}'
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; "
        "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'")
 # Sprint 11: the main menu has the natural categories of the day (MAIN_NAV); everything about one project lives in the
@@ -134,6 +146,8 @@ def create_app(cfg: WebConfig) -> FastAPI:
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=list(cfg.allowed_hosts))
     app.mount('/static', StaticFiles(directory=str(HERE / 'static')), name='static')
     throttle = auth.LoginThrottle()
+    SESSION_COOKIE, LOGIN_COOKIE = app.state.cookie_names = cookie_names(cfg)
+    app.state.session_token = lambda request: request.cookies.get(SESSION_COOKIE)
     # Sprint 10: login page panel of the isolated demo — passwords checked against the database now (demo_accounts.py)
     demo_panel = demo_accounts.verified(cfg.auth_db, cfg.demo_accounts) if cfg.demo and cfg.demo_accounts else []
 
@@ -240,18 +254,27 @@ def create_app(cfg: WebConfig) -> FastAPI:
     async def http_error(request: Request, exc: StarletteHTTPException):
         if request.url.path.startswith(('/api/', '/static/')) or exc.status_code not in (404, 405):
             return JSONResponse({'error': exc.detail}, status_code=exc.status_code)
+        if not hasattr(request.state, 'user'):  # no route ran: who is asking decides between the application and the login
+            with dbs() as (_, aconn):
+                try:
+                    user_of(request, aconn, required=False)
+                except PasswordChangeRequired:
+                    request.state.user = None
         return render(request, 'error.html', {'title': 'Nie znaleziono strony',
                                               'message': 'Ten adres nie istnieje w aplikacji ProjectFlow.'}, exc.status_code)
 
     # --- authentication ---
 
-    def login_form(request: Request, error: str = '', status: int = 200) -> HTMLResponse:
-        token = secrets.token_urlsafe(32)
+    def login_form(request: Request, error: str = '', status: int = 200, username: str = '') -> HTMLResponse:
+        # Gate 1 / P0: one token per browser for this instance — a second tab or a refresh no longer invalidates a form
+        # opened earlier (double-submit check unchanged: the form value must equal this instance's cookie)
+        current = request.cookies.get(LOGIN_COOKIE, '')
+        token = current if LOGIN_TOKEN.fullmatch(current) else secrets.token_urlsafe(32)
         panel = []
         if cfg.demo and demo_panel:
             with dbs() as (_, aconn):
                 panel = demo_accounts.current(aconn, demo_panel)
-        response = render(request, 'login.html', {'login_csrf': token, 'error': error, 'demo_panel': panel}, status)
+        response = render(request, 'login.html', {'login_csrf': token, 'error': error, 'demo_panel': panel, 'username': username}, status)
         response.set_cookie(LOGIN_COOKIE, token, httponly=True, samesite='strict', secure=cfg.secure_cookies, path='/login')
         return response
 
@@ -266,17 +289,22 @@ def create_app(cfg: WebConfig) -> FastAPI:
     @app.post('/login')
     async def login_submit(request: Request):
         form = {k: v[0] for k, v in parse_qs((await request.body()).decode('utf-8', 'replace')).items()}
-        if not auth.same(form.get('csrf'), request.cookies.get(LOGIN_COOKIE)):
-            return render(request, 'error.html', {'title': 'Sesja formularza wygasła',
-                                                  'message': 'Odśwież stronę logowania i spróbuj ponownie.'}, 403)
         username = form.get('username', '').strip().lower()[:40]  # logins are lowercase (control.USERNAME); copied spaces do not matter
+        if not auth.same(form.get('csrf'), request.cookies.get(LOGIN_COOKIE)):
+            # Gate 1 / P0: nothing is authenticated. Already logged in (another tab) -> into the application; otherwise the
+            # login form again with a new token and a clear message — never an error page in the application shell.
+            with dbs() as (_, aconn):
+                if user_of(request, aconn, required=False):
+                    return RedirectResponse('/', status_code=303)
+            request.state.user = None
+            return login_form(request, STALE_LOGIN, 403, username if control.USERNAME.fullmatch(username) else '')
         if throttle.blocked(username):
             return login_form(request, 'Zbyt wiele nieudanych prób. Spróbuj ponownie za kilka minut.', 429)
         with dbs() as (_, aconn):
             user_id = auth.authenticate(aconn, username, form.get('password', ''))
             if user_id is None:
                 throttle.fail(username)
-                return login_form(request, 'Nieprawidłowy login lub hasło.', 401)
+                return login_form(request, 'Nieprawidłowy login lub hasło.', 401, username if control.USERNAME.fullmatch(username) else '')
             throttle.clear(username)
             token = auth.new_session(aconn, user_id, cfg.security_clock(), cfg.session_hours)
         response = RedirectResponse('/', status_code=303)

@@ -19,7 +19,9 @@ Opcje: `--version X` (wersja w pakiecie, np. pakiet testowy aktualizacji), `--ou
 | `runtime\` | kopia CPython 3.12 x64 (`sys.base_prefix`) bez testów, tkinter, pip i narzędzi programisty; `runtime\sp` — zależności wykonawcze z zablokowanego środowiska (bez pytest); `python312._pth` izoluje środowisko od innych instalacji Pythona |
 | `runtime\sp\project_flow` | kod aplikacji, prekompilowany (`.pyc` UNCHECKED_HASH) |
 | `ProjectFlow AI.exe` | launcher (WinForms, C# z `packaging/windows/Launcher.cs`) |
-| `Maintenance.exe` | odinstalowanie, wycofanie aktualizacji, sprzątanie (C# z `Setup.cs`, `/define:MAINTENANCE`) |
+| `Maintenance.exe` | odinstalowanie, wycofanie aktualizacji, sprzątanie (C# z `Setup.cs`, `/define:MAINTENANCE`) — okno z potwierdzeniem, etapami i wynikiem |
+
+Wszystkie trzy programy korzystają ze wspólnego wyglądu `packaging/windows/Ui.cs` (kolory, czcionki, nagłówek, stopka z przyciskami, pasek kroków, lista etapów; świadomość DPI i piksele logiczne; `PROJECTFLOW_UI_SCALE=125|150|200` emuluje powiększenie na komputerze ze skalowaniem 100% — do zrzutów i testów).
 | `Dokumentacja\` | instrukcje: użytkownika, administratora, instalacji, aktualizacji, demonstracji, licencje |
 | `files.sha256`, `release.json` | suma każdego pliku; wersja, schematy, commit |
 
@@ -57,3 +59,11 @@ $env:PF_INSTALLER_TESTS='1'; $env:PF_INSTALLER_NEXT="$PWD\dist-next\ProjectFlowA
 ```
 
 Bez `PF_INSTALLER_TESTS=1` testy są pomijane (z podanym powodem). Test nie dotyka istniejącej, rzeczywistej instalacji (pomija się, gdy ją wykryje).
+
+**Rzeczywiste okna** (Product Experience Rebuild, bramka 1): `tests/test_windows_wizard_gui.py` przechodzi kreator instalacji, okno launchera (start i kod pierwszego uruchomienia), konfigurację i logowanie przez strony aplikacji, zatrzymanie i okno odinstalowania. Okna są sterowane przez `tools/windows_ui.ps1` (domyślne akcje ułatwień dostępu, bez ruchu myszy i klawiatury; zrzuty `PrintWindow`, `PF_UI_SHOTS=<katalog>` je zachowuje). Wymaga pulpitu:
+
+```powershell
+$env:PF_INSTALLER_TESTS='1'; $env:PF_INSTALLER_GUI='1'; .\.venv\Scripts\python.exe -m pytest -v tests\test_windows_wizard_gui.py
+```
+
+Na komputerze testowym z Norton 360 nowy niepodpisany program był uruchamiany dwukrotnie: kopia w piaskownicy pokazywała własne okno i była kończona po ok. 25 s, właściwy program czekał bez okna. Sterownik rozpoznaje takie procesy (ten sam rodzic, start w odstępie < 2 s) i czeka na właściwy.
