@@ -150,6 +150,7 @@ def compiler(kind: str):
 
 
 def csharp(cc, out: Path, source: Path, refs: list[str], defines: str = '', resources: list[tuple[Path, str]] = ()) -> None:
+    """One executable from its source and the shared look of the windows (Ui.cs)."""
     name, base = cc
     args = base + ['/nologo', '/target:winexe', '/platform:x64', '/optimize+', '/codepage:65001', f'/win32icon:{PACK / "projectflow.ico"}',
                    f'/out:{out}'] + [f'/reference:{FRAMEWORK / r}' for r in refs]
@@ -157,7 +158,7 @@ def csharp(cc, out: Path, source: Path, refs: list[str], defines: str = '', reso
         args.append(f'/define:{defines}')
     for path, ident in resources:
         args.append(f'/resource:{path},{ident}')
-    args.append(str(source))
+    args += [str(source), str(PACK / 'Ui.cs')]
     result = subprocess.run(args, capture_output=True, text=True, encoding='utf-8', errors='replace')
     if result.returncode != 0:
         raise SystemExit(f'Kompilacja {source.name} nie powiodła się:\n{result.stdout}\n{result.stderr}')

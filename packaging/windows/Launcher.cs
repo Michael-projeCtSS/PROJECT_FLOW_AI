@@ -15,6 +15,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Windows.Forms;
+using ProjectFlow.Ui;
 
 namespace ProjectFlow
 {
@@ -434,55 +435,40 @@ namespace ProjectFlow
         }
     }
 
-    public class MainForm : Form
+    // The launcher window: one state, one main action (start → open), the first-run code in the window, the demonstration
+    // as a separate section, everything else in the footer. Starting and stopping run on a worker thread (the window
+    // never freezes) and report what they are doing.
+    public class MainForm : ShellForm
     {
-        private static readonly Color Navy = Color.FromArgb(0x18, 0x2B, 0x46), Accent = Color.FromArgb(0x42, 0x63, 0xEB);
-        private readonly Label status = new Label(), detail = new Label();
-        private readonly Button start = new Button(), open = new Button(), stop = new Button(), diag = new Button(), folder = new Button(),
-                                demo = new Button(), more = new Button();
         private readonly NotifyIcon tray = new NotifyIcon();
-        private Instance local, demoInstance;
-        private string url, setupCode;
+        private readonly Instance local, demoInstance;
+        private string url, demoUrl, setupCode;
+        private string busyLocal, busyDemo, busyDetail;
+        private DateTime busySince;
+        private Label busyLabel;
         private bool exiting;
-        private readonly System.Windows.Forms.Timer rollbackWatch = new System.Windows.Forms.Timer();
+        private readonly System.Windows.Forms.Timer rollbackWatch = new System.Windows.Forms.Timer(), clock = new System.Windows.Forms.Timer();
+        private readonly LinkLabel help = Look.Link("Pomoc"), folder = Look.Link("Folder danych"), diag = Look.Link("Diagnostyka"), more = Look.Link("Więcej ▾");
 
-        public MainForm()
+        public MainForm(string dataDir)
         {
-            Text = "ProjectFlow";
-            Font = new Font("Segoe UI", 9.5f);
-            Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
-            FormBorderStyle = FormBorderStyle.FixedSingle; MaximizeBox = false;
-            ClientSize = new Size(560, 400); StartPosition = FormStartPosition.CenterScreen; BackColor = Color.White;
+            local = new Instance(dataDir, false);
+            demoInstance = new Instance(Paths.DemoData, true);
+            string v = Settings.Version();
+            Shell("ProjectFlow AI", "ProjectFlow AI", "Launcher  ·  " + (v.Length > 0 && char.IsDigit(v[0]) ? "wersja " + v : v), null, 540, 480);
+            SetFooter(new Control[] { help, folder, diag, more });
+            help.LinkClicked += delegate { OpenHelp(); };
+            folder.LinkClicked += delegate { Directory.CreateDirectory(local.DataDir); Process.Start("explorer.exe", Instance.Quote(local.DataDir)); };
+            diag.LinkClicked += delegate
+            {
+                if (url != null) Open(url + "admin/diagnostics");
+                else { Directory.CreateDirectory(Path.Combine(local.DataDir, "logs")); Process.Start("explorer.exe", Instance.Quote(Path.Combine(local.DataDir, "logs"))); }
+            };
+            more.LinkClicked += delegate { MoreMenu().Show(more, new Point(0, more.Height)); };
 
-            Panel head = new Panel(); head.BackColor = Navy; head.Dock = DockStyle.Top; head.Height = 84;
-            PictureBox logo = new PictureBox(); logo.Image = new Icon(Icon, 48, 48).ToBitmap(); logo.SizeMode = PictureBoxSizeMode.CenterImage;
-            logo.SetBounds(18, 18, 48, 48);
-            Label title = new Label(); title.Text = "ProjectFlow"; title.ForeColor = Color.White; title.Font = new Font("Segoe UI Semibold", 16f);
-            title.SetBounds(78, 14, 300, 32);
-            Label tag = new Label(); tag.Text = "Engineering. Connected.  ·  wersja " + Settings.Version(); tag.ForeColor = Color.FromArgb(0xBA, 0xC6, 0xD9);
-            tag.SetBounds(80, 48, 440, 22);
-            head.Controls.AddRange(new Control[] { logo, title, tag });
-
-            status.Font = new Font("Segoe UI Semibold", 11f); status.SetBounds(24, 100, 512, 26);
-            detail.SetBounds(24, 128, 512, 66); detail.ForeColor = Color.FromArgb(0x4A, 0x55, 0x68);
-            Style(start, "Uruchom", 24, 204, true); Style(open, "Otwórz w przeglądarce", 196, 204, false); Style(stop, "Zatrzymaj", 368, 204, false);
-            Style(diag, "Diagnostyka", 24, 252, false); Style(folder, "Folder danych", 196, 252, false); Style(more, "Więcej…", 368, 252, false);
-            Style(demo, "Demonstracja dla kierownictwa", 24, 300, false); demo.Width = 340;
-            Label foot = new Label(); foot.Text = "Autor: Michał Gomółka  ·  aplikacja działa lokalnie (127.0.0.1), nie wysyła wiadomości";
-            foot.ForeColor = Color.FromArgb(0x7A, 0x86, 0x99); foot.SetBounds(24, 360, 520, 22);
-            Controls.AddRange(new Control[] { head, status, detail, start, open, stop, diag, folder, more, demo, foot });
-
-            start.Click += delegate { StartLocal(); };
-            open.Click += delegate { if (url != null) Process.Start(url); };
-            stop.Click += delegate { StopLocal(); };
-            diag.Click += delegate { if (url != null) Process.Start(url + "admin/diagnostics"); else Process.Start("explorer.exe", Instance.Quote(Path.Combine(local.DataDir, "logs"))); };
-            folder.Click += delegate { Directory.CreateDirectory(local.DataDir); Process.Start("explorer.exe", Instance.Quote(local.DataDir)); };
-            demo.Click += delegate { StartDemo(); };
-            more.Click += delegate { MoreMenu().Show(more, new Point(0, more.Height)); };
-
-            tray.Icon = Icon; tray.Text = "ProjectFlow"; tray.Visible = true;
+            tray.Icon = Icon; tray.Text = "ProjectFlow AI"; tray.Visible = true;
             ContextMenu menu = new ContextMenu();
-            menu.MenuItems.Add("Otwórz ProjectFlow AI", delegate { if (url != null) Process.Start(url); else StartLocal(); });
+            menu.MenuItems.Add("Otwórz ProjectFlow AI", delegate { if (url != null) Open(url); else StartLocal(); });
             menu.MenuItems.Add("Pokaż okno launchera", delegate { Show(); WindowState = FormWindowState.Normal; Activate(); });
             menu.MenuItems.Add("Zatrzymaj aplikację", delegate { StopLocal(); });
             menu.MenuItems.Add("-");
@@ -490,9 +476,10 @@ namespace ProjectFlow
             tray.ContextMenu = menu;
             tray.DoubleClick += delegate { Show(); WindowState = FormWindowState.Normal; Activate(); };
 
-            local = new Instance(ChooseDataDir(), false);
-            demoInstance = new Instance(Paths.DemoData, true);
-            Refresh_();
+            clock.Interval = 1000;
+            clock.Tick += delegate { if (busyLabel != null && !busyLabel.IsDisposed) busyLabel.Text = BusyTitle(); };
+            Activated += delegate { if (busyLocal == null && busyDemo == null) Refresh_(false); };
+            Refresh_(true);
             // 0.3.0: an administrator rolled the upgrade back in the application — close so Maintenance.exe can swap the program;
             // at start-up an interrupted rollback (crash, restart) is resumed instead of starting the application
             rollbackWatch.Interval = 2000;
@@ -519,109 +506,258 @@ namespace ProjectFlow
                     psi.UseShellExecute = false; psi.CreateNoWindow = true;
                     Process.Start(psi);
                 }
-                catch (Exception ex) { MessageBox.Show("Nie udało się dokończyć wycofania aktualizacji: " + ex.Message, "ProjectFlow"); return; }
+                catch (Exception ex) { MessageBox.Show("Nie udało się dokończyć wycofania aktualizacji: " + ex.Message, "ProjectFlow AI"); return; }
             }
-            tray.BalloonTipTitle = "ProjectFlow";
+            tray.BalloonTipTitle = "ProjectFlow AI";
             tray.BalloonTipText = "Wycofywanie aktualizacji — launcher zamyka się. Uruchom ProjectFlow AI ponownie za 1–2 minuty.";
             tray.ShowBalloonTip(5000);
             exiting = true;
             Close();
         }
 
-        private void Style(Button b, string text, int x, int y, bool primary)
+        private bool FirstRun { get { return !File.Exists(Path.Combine(local.DataDir, "data", "control.sqlite")); } }
+
+        private void Refresh_(bool always)
         {
-            b.Text = text; b.SetBounds(x, y, 164, 38); b.FlatStyle = FlatStyle.Flat;
-            b.FlatAppearance.BorderColor = primary ? Accent : Color.FromArgb(0xC9, 0xD1, 0xDE);
-            b.BackColor = primary ? Accent : Color.White; b.ForeColor = primary ? Color.White : Navy;
+            string u = local.ReadyUrl(), d = demoInstance.ReadyUrl();
+            if (!always && u == url && d == demoUrl) return;
+            url = u; demoUrl = d;
+            if (url == null) setupCode = null;
+            Render();
         }
 
-        private string ChooseDataDir()
+        private string BusyTitle()
         {
-            string saved = Settings.DataDir();
-            if (saved != null) return saved;
-            string chosen = Paths.DefaultData;
-            DialogResult r = MessageBox.Show("Dane aplikacji (bazy, kopie zapasowe, dzienniki) będą przechowywane osobno od programu:\n\n" + chosen +
-                "\n\nTak — użyj tego katalogu.\nNie — wybierz inny katalog.", "ProjectFlow AI — katalog danych", MessageBoxButtons.YesNo, MessageBoxIcon.Information);
-            if (r == DialogResult.No)
+            int s = (int)(DateTime.UtcNow - busySince).TotalSeconds;
+            return (busyLocal ?? busyDemo) + "…  " + s + " s";
+        }
+
+        private void Render()
+        {
+            Column c = NewPage();
+            busyLabel = null;
+            bool running = url != null;
+            // 1. the state of the application and its one main action
+            int d = Look.Px(22), indent = d + Look.Px(14);
+            Font titleFont = Look.Strong(12f);
+            int th = Look.LineHeight(titleFont);
+            Badge state = new Badge(busyLocal != null ? Mark.Running : running ? Mark.Done : Mark.Pending, "");
+            state.SetBounds(c.Left, c.Y + (th - d) / 2, d + 1, d + 1);
+            Body.Controls.Add(state);
+            Label title = c.TextAt(busyLocal != null ? BusyTitle() : running ? "Aplikacja działa" : "Aplikacja jest zatrzymana", titleFont,
+                                   running && busyLocal == null ? Look.Ok : Look.Text, indent, c.Width - indent, 3);
+            if (busyLocal != null) busyLabel = title;
+            c.TextAt(busyLocal != null ? busyDetail
+                     : running ? "Adres: " + url + " — dostępny tylko na tym komputerze."
+                     : FirstRun ? "Pierwsze uruchomienie: przygotujesz konto administratora i organizację. Aplikacja otworzy się w przeglądarce."
+                     : "Po uruchomieniu aplikacja otworzy się w przeglądarce.", Look.Font(9.5f), Look.Text2, indent, c.Width - indent, 14);
+            if (busyLocal != null)
             {
-                using (FolderBrowserDialog dlg = new FolderBrowserDialog())
-                {
-                    dlg.Description = "Wybierz katalog danych ProjectFlow AI (lokalny dysk, nie udział sieciowy)";
-                    if (dlg.ShowDialog() == DialogResult.OK) chosen = Path.Combine(dlg.SelectedPath, "ProjectFlowAI");
-                }
+                ProgressBar bar = new ProgressBar();
+                bar.Style = ProgressBarStyle.Marquee; bar.MarqueeAnimationSpeed = 30;
+                bar.SetBounds(c.Left + indent, c.Y, c.Width - indent, Look.Px(8));
+                Body.Controls.Add(bar);
+                c.Y += Look.Px(8 + 18);
             }
-            Settings.SaveDataDir(chosen);
-            return chosen;
+            else if (running)
+                Row(c, indent, Action("Otwórz w przeglądarce", true, delegate { Open(url); }), Action("Zatrzymaj", false, delegate { StopLocal(); }));
+            else
+                Row(c, indent, Action(FirstRun ? "Uruchom i skonfiguruj" : "Uruchom ProjectFlow AI", true, delegate { StartLocal(); }));
+            if (running && setupCode != null && busyLocal == null) SetupCode(c, indent);
+            // 2. where the data is
+            Separator(c);
+            c.Text("Dane aplikacji", Look.Strong(9f), Look.Text, 2);
+            c.Text(local.DataDir, Look.Font(9f), Look.Text2, 0);
+            // 3. the demonstration: a separate instance with synthetic data
+            Separator(c);
+            Label demoTitle = c.Text(busyDemo != null ? BusyTitle() : "Demonstracja", Look.Strong(10f), Look.Text, 3);
+            if (busyDemo != null) busyLabel = demoTitle;
+            c.Text(demoUrl != null ? "Demonstracja działa: " + demoUrl + " — dane syntetyczne, osobny katalog."
+                   : "Osobna kopia aplikacji z danymi syntetycznymi, do pokazania, jak działa ProjectFlow AI. Twoje dane pozostają bez zmian.",
+                   Look.Font(9.5f), Look.Text2, 10);
+            if (busyDemo == null) Row(c, 0, Action("Otwórz demonstrację", false, delegate { StartDemo(); }));
+            else c.Gap(6);
+            Separator(c);
+            c.Text("Aplikacja działa na tym komputerze (127.0.0.1) i nie wysyła wiadomości e-mail.", Look.Font(8.5f), Look.Text3, 2);
+            c.Text("Autor: Michał Gomółka", Look.Font(8.5f), Look.Text3, 0);
+            EndPage(c);
+            FitPx(ClientSize.Width, ChromeHeight + c.Y + Look.Px(14));
+            SetFooter(new Control[] { help, folder, diag, more });
+            bool idle = busyLocal == null && busyDemo == null;
+            folder.Enabled = true; more.Enabled = idle;
+        }
+
+        private Button Action(string text, bool primary, EventHandler click)
+        {
+            Button b = Look.Button(text, primary);
+            b.Click += click;
+            if (busyDemo != null || busyLocal != null) b.Enabled = false;
+            return b;
+        }
+
+        private void Row(Column c, int indent, params Button[] buttons)
+        {
+            int x = c.Left + indent, h = Look.Px(34);
+            foreach (Button b in buttons)
+            {
+                int w = Look.ButtonWidth(b, 120);
+                b.SetBounds(x, c.Y, w, h);
+                Body.Controls.Add(b);
+                x += w + Look.Px(8);
+            }
+            c.Y += h + Look.Px(6);
+        }
+
+        private void Separator(Column c)
+        {
+            c.Gap(12);
+            c.Add(Look.Rule(Look.Border), 1, 14);
+        }
+
+        private void SetupCode(Column c, int indent)
+        {
+            c.Gap(8);
+            int pad = Look.Px(12), w = c.Width - indent;
+            Panel box = new Panel();
+            box.BackColor = Look.AccentSoft;
+            Label info = Look.Label("", Look.Font(9f), Look.Text);
+            string text = Look.Fit("Pierwsze uruchomienie: w przeglądarce podaj ten kod, aby utworzyć konto administratora i organizację.", info.Font, w - 2 * pad);
+            info.Text = text;
+            int ih = Look.TextHeight(text, info.Font, w - 2 * pad) + Look.Px(2);
+            info.SetBounds(pad, pad, w - 2 * pad, ih);
+            Label code = Look.Label(setupCode, Look.Mono(15f), Look.AccentText);
+            int ch = Look.LineHeight(code.Font);
+            Button copy = Look.Button("Kopiuj kod", false);
+            int bw = Look.ButtonWidth(copy, 96), bh = Look.Px(30), row = Math.Max(ch, bh);
+            code.SetBounds(pad, pad + ih + Look.Px(6) + (row - ch) / 2, w - 3 * pad - bw, ch);
+            copy.SetBounds(w - pad - bw, pad + ih + Look.Px(6) + (row - bh) / 2, bw, bh);
+            copy.Click += delegate { try { Clipboard.SetText(setupCode); copy.Text = "Skopiowano"; } catch (Exception) { } };
+            box.Controls.AddRange(new Control[] { info, code, copy });
+            box.SetBounds(c.Left + indent, c.Y, w, pad + ih + Look.Px(6) + row + pad);
+            Body.Controls.Add(box);
+            c.Y += box.Height + Look.Px(4);
+        }
+
+        private void OpenHelp()
+        {
+            string docs = Path.Combine(Paths.InstallDir, "Dokumentacja");
+            if (Directory.Exists(docs)) Process.Start("explorer.exe", Instance.Quote(docs));
+            else MessageBox.Show(this, "Dokumentacja jest dołączona do zainstalowanego programu (katalog „Dokumentacja”).", "ProjectFlow AI", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+
+        private static void Open(string target)
+        {
+            // window tests (tests/test_windows_wizard_gui.py): no browser is opened — the address is shown in the window
+            if (Environment.GetEnvironmentVariable("PROJECTFLOW_NO_BROWSER") == "1") return;
+            try { Process.Start(target); }
+            catch (Exception ex) { MessageBox.Show("Nie udało się otworzyć przeglądarki: " + ex.Message + "\n\nAdres: " + target, "ProjectFlow AI", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
         }
 
         private ContextMenuStrip MoreMenu()
         {
             ContextMenuStrip m = new ContextMenuStrip();
+            m.Font = Look.Font(9.5f);
+            m.Items.Add("Otwórz dzienniki", null, delegate { Directory.CreateDirectory(Path.Combine(local.DataDir, "logs")); Process.Start("explorer.exe", Instance.Quote(Path.Combine(local.DataDir, "logs"))); });
             m.Items.Add("Dodaj drugiego administratora…", null, delegate { AddAdministrator(); });
-            m.Items.Add("Otwórz dzienniki", null, delegate { Process.Start("explorer.exe", Instance.Quote(Path.Combine(local.DataDir, "logs"))); });
-            m.Items.Add("Resetuj demonstrację", null, delegate { ResetDemo(); });
+            m.Items.Add("Przygotuj demonstrację od nowa…", null, delegate { ResetDemo(); });
+            m.Items.Add(new ToolStripSeparator());
             m.Items.Add("Informacje o wersji", null, delegate {
-                MessageBox.Show("ProjectFlow AI " + Settings.Version() + "\nProgram: " + Paths.InstallDir + "\nDane: " + local.DataDir +
-                    "\nWersja działającej aplikacji: " + (local.ServerVersion() ?? "—"), "ProjectFlow", MessageBoxButtons.OK, MessageBoxIcon.Information); });
+                MessageBox.Show(this, "ProjectFlow AI " + Settings.Version() + "\n\nProgram: " + Paths.InstallDir + "\nDane: " + local.DataDir +
+                    "\nWersja działającej aplikacji: " + (local.ServerVersion() ?? "—") + "\n\nAutor: Michał Gomółka", "ProjectFlow AI", MessageBoxButtons.OK, MessageBoxIcon.Information); });
             return m;
         }
 
-        private void Refresh_()
+        // one operation at a time per section, on a worker thread; done(result) runs on the window's thread
+        private void Work(bool demo, string what, string detail, Func<string> work, Action<string> done)
         {
-            url = local.ReadyUrl();
-            bool running = url != null;
-            status.Text = running ? "Aplikacja działa" : "Aplikacja zatrzymana";
-            status.ForeColor = running ? Color.FromArgb(0x19, 0xA8, 0x8A) : Navy;
-            detail.Text = running ? ("Adres: " + url + "\nDane: " + local.DataDir + (setupCode != null ? "\n\nKod pierwszego uruchomienia: " + setupCode : ""))
-                                  : ("Dane: " + local.DataDir + "\nUruchom aplikację — przeglądarka otworzy się automatycznie.");
-            start.Enabled = !running; open.Enabled = running; stop.Enabled = running;
+            if (busyLocal != null || busyDemo != null) return;
+            if (demo) busyDemo = what; else busyLocal = what;
+            busyDetail = detail; busySince = DateTime.UtcNow;
+            Cursor = Cursors.AppStarting;
+            Render();
+            clock.Start();
+            Thread t = new Thread(delegate()
+            {
+                string result = null;
+                try { result = work(); }
+                catch (Exception ex) { (demo ? demoInstance : local).LastError = ex.Message; }
+                try
+                {
+                    BeginInvoke((MethodInvoker)delegate
+                    {
+                        clock.Stop(); busyLocal = null; busyDemo = null; Cursor = Cursors.Default;
+                        done(result);
+                    });
+                }
+                catch (InvalidOperationException) { }
+            });
+            t.IsBackground = true;
+            t.Start();
         }
-
-        private void Busy(string text) { status.Text = text; status.ForeColor = Accent; Cursor = Cursors.WaitCursor; Application.DoEvents(); }
 
         private void StartLocal()
         {
-            bool firstRun = !File.Exists(Path.Combine(local.DataDir, "data", "control.sqlite"));
-            setupCode = firstRun ? Code() : null;
-            Busy("Uruchamianie…");
-            string u = local.Start(setupCode, 120);
-            Cursor = Cursors.Default;
-            if (u == null) { MessageBox.Show(local.LastError, "ProjectFlow", MessageBoxButtons.OK, MessageBoxIcon.Warning); Refresh_(); return; }
-            Refresh_();
-            if (firstRun) MessageBox.Show("Pierwsze uruchomienie. W przeglądarce podaj kod:\n\n" + setupCode +
-                "\n\nKod jest widoczny także w tym oknie. Utworzysz konto administratora i organizację.", "ProjectFlow", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            Process.Start(u);
+            if (url != null) { Open(url); return; }
+            bool firstRun = FirstRun;
+            string code = firstRun ? Code() : null;
+            Work(false, "Uruchamianie", firstRun ? "Pierwsze uruchomienie: przygotowanie bazy danych może potrwać dłużej niż zwykle."
+                                                 : "Czekam, aż aplikacja zgłosi gotowość.",
+                 delegate { return local.Start(code, 120); },
+                 delegate(string u)
+                 {
+                     if (u == null) { Refresh_(true); MessageBox.Show(this, local.LastError, "ProjectFlow AI", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+                     setupCode = code;
+                     Refresh_(true);
+                     if (firstRun)
+                         MessageBox.Show(this, "Pierwsze uruchomienie.\n\nW przeglądarce podaj kod:  " + code + "\n\nKod jest widoczny także w oknie launchera. Utworzysz konto administratora i organizację.",
+                                         "ProjectFlow AI", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                     Open(u);
+                 });
         }
 
         private void StopLocal()
         {
-            Busy("Zatrzymywanie…");
-            bool ok = local.Stop(60);
-            Cursor = Cursors.Default;
-            if (!ok) MessageBox.Show(local.LastError, "ProjectFlow", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            setupCode = null;
-            Refresh_();
+            Work(false, "Zatrzymywanie", "Aplikacja kończy pracę i zapisuje dane.",
+                 delegate { return local.Stop(60) ? "ok" : null; },
+                 delegate(string r)
+                 {
+                     if (r == null) MessageBox.Show(this, local.LastError, "ProjectFlow AI", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                     setupCode = null;
+                     Refresh_(true);
+                 });
         }
 
         private void StartDemo()
         {
-            Busy("Przygotowanie demonstracji (dane syntetyczne)…");
-            string u = demoInstance.Start(null, 240);
-            Cursor = Cursors.Default;
-            Refresh_();
-            if (u == null) { MessageBox.Show(demoInstance.LastError, "ProjectFlow AI — demonstracja", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
-            Process.Start(u);
+            if (demoUrl != null) { Open(demoUrl); return; }
+            Work(true, "Przygotowanie demonstracji", "",
+                 delegate { return demoInstance.Start(null, 240); },
+                 delegate(string u)
+                 {
+                     Refresh_(true);
+                     if (u == null) { MessageBox.Show(this, demoInstance.LastError, "ProjectFlow AI — demonstracja", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+                     Open(u);
+                 });
         }
 
         private void ResetDemo()
         {
-            if (MessageBox.Show("Usunąć dane demonstracyjne i przygotować je od nowa?\nDane lokalne (" + local.DataDir + ") nie zostaną zmienione.",
-                "Reset demonstracji", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
-            if (demoInstance.ReadyUrl() != null) demoInstance.Stop(60);
-            Process p = demoInstance.RunPython(new[] { "-m", "project_flow.demo_f", "--reset-home", Paths.DemoData }, null);
-            p.WaitForExit(120000);
-            MessageBox.Show(p.ExitCode == 0 ? "Demonstracja przygotowana od nowa." : "Reset odrzucony (katalog nie jest katalogiem demonstracji) — szczegóły w dzienniku.",
-                "Reset demonstracji", MessageBoxButtons.OK, p.ExitCode == 0 ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+            if (MessageBox.Show(this, "Usunąć dane demonstracji i przygotować je od nowa?\n\nTwoje dane (" + local.DataDir + ") nie zostaną zmienione.",
+                "Demonstracja od nowa", MessageBoxButtons.OKCancel, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.OK) return;
+            Work(true, "Przygotowanie demonstracji od nowa", "",
+                 delegate
+                 {
+                     if (demoInstance.ReadyUrl() != null) demoInstance.Stop(60);
+                     Process p = demoInstance.RunPython(new[] { "-m", "project_flow.demo_f", "--reset-home", Paths.DemoData }, null);
+                     p.WaitForExit(120000);
+                     return p.HasExited && p.ExitCode == 0 ? "ok" : null;
+                 },
+                 delegate(string r)
+                 {
+                     Refresh_(true);
+                     MessageBox.Show(this, r != null ? "Demonstracja jest przygotowana od nowa." : "Nie przygotowano demonstracji od nowa (katalog nie jest katalogiem demonstracji albo wystąpił błąd) — szczegóły w dzienniku.",
+                                     "Demonstracja od nowa", MessageBoxButtons.OK, r != null ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+                 });
         }
 
         private void AddAdministrator()
@@ -634,10 +770,10 @@ namespace ProjectFlow
                 Process p = local.RunPython(new[] { "-m", "project_flow.web", "--home", local.DataDir, "--add-user", dlg.Username, "--admin",
                                                     "--display-name", dlg.DisplayName }, env);
                 p.WaitForExit(60000);
-                MessageBox.Show(p.ExitCode == 0
+                MessageBox.Show(this, p.ExitCode == 0
                     ? "Utworzono administratora " + dlg.Username + " (konsola systemu — niezależny od administratorów aplikacji). Rozdział obowiązków przejdzie w tryb ENFORCED."
                     : "Nie utworzono konta — szczegóły w dzienniku (" + Path.Combine(local.DataDir, "logs") + ").",
-                    "ProjectFlow", MessageBoxButtons.OK, p.ExitCode == 0 ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+                    "ProjectFlow AI", MessageBoxButtons.OK, p.ExitCode == 0 ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
             }
         }
 
@@ -653,10 +789,16 @@ namespace ProjectFlow
 
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
+            if (!exiting && e.CloseReason == CloseReason.UserClosing && (busyLocal != null || busyDemo != null))
+            {
+                e.Cancel = true;
+                MessageBox.Show(this, "Poczekaj na zakończenie: " + (busyLocal ?? busyDemo).ToLowerInvariant() + ".", "ProjectFlow AI", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
             if (!exiting && e.CloseReason == CloseReason.UserClosing && local.ReadyUrl() != null)
             {
-                DialogResult r = MessageBox.Show("Aplikacja nadal działa.\n\nTak — zatrzymaj aplikację i zamknij launcher.\nNie — zostaw aplikację działającą (ikona w zasobniku).",
-                    "ProjectFlow", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+                DialogResult r = MessageBox.Show(this, "ProjectFlow AI nadal działa.\n\nTak — zatrzymaj aplikację i zamknij launcher.\nNie — zostaw aplikację działającą w tle (ikona w zasobniku).\nAnuluj — wróć do launchera.",
+                    "ProjectFlow AI", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
                 if (r == DialogResult.Cancel) { e.Cancel = true; return; }
                 if (r == DialogResult.No) { e.Cancel = true; Hide(); return; }
                 local.Stop(60);
@@ -666,7 +808,45 @@ namespace ProjectFlow
         }
     }
 
-    public class AdminDialog : Form
+    // First start: where the data lives (asked once, saved in launcher.ini).
+    public class DataDirDialog : ShellForm
+    {
+        public string Chosen { get; private set; }
+        private readonly Button use = Look.Button("Użyj tego katalogu", true), other = Look.Button("Wybierz inny…", false);
+
+        public DataDirDialog(string proposed)
+        {
+            Chosen = proposed;
+            Shell("ProjectFlow AI — katalog danych", "ProjectFlow AI", "Pierwsze uruchomienie", null, 560, 380);
+            use.Click += delegate { DialogResult = DialogResult.OK; };
+            other.Click += delegate
+            {
+                using (FolderBrowserDialog dlg = new FolderBrowserDialog())
+                {
+                    dlg.Description = "Wybierz katalog na dysku lokalnym (nie udział sieciowy). Dane zostaną zapisane w podkatalogu „ProjectFlowAI”.";
+                    if (dlg.ShowDialog(this) == DialogResult.OK) { Chosen = Path.Combine(dlg.SelectedPath, "ProjectFlowAI"); Page(); }
+                }
+            };
+            Page();
+            AcceptButton = use;
+        }
+
+        private void Page()
+        {
+            Column c = NewPage();
+            c.Text("Gdzie przechowywać dane?", Look.Strong(14f), Look.Text, 6);
+            c.Text("Dane aplikacji — bazy, kopie zapasowe i dzienniki — są przechowywane osobno od programu, dlatego aktualizacja ani odinstalowanie programu ich nie usuwa.",
+                   Look.Font(10f), Look.Text2, 18);
+            c.Text("Katalog danych", Look.Strong(9.5f), Look.Text, 4);
+            c.Text(Chosen, Look.Font(9.5f), Look.Text2, 4);
+            c.Text("Wybierz dysk lokalny, nie udział sieciowy. Ustawienie zostanie zapamiętane.", Look.Font(9f), Look.Text3, 0);
+            EndPage(c);
+            FitPx(ClientSize.Width, ChromeHeight + c.Y + Look.Px(20));
+            SetFooter(null, use, other);
+        }
+    }
+
+    public class AdminDialog : ShellForm
     {
         private readonly TextBox user = new TextBox(), display = new TextBox(), pass = new TextBox(), confirm = new TextBox();
         public string Username { get { return user.Text.Trim(); } }
@@ -675,28 +855,30 @@ namespace ProjectFlow
 
         public AdminDialog()
         {
-            Text = "Drugi administrator (konsola systemu)"; Font = new Font("Segoe UI", 9.5f); FormBorderStyle = FormBorderStyle.FixedDialog;
-            MaximizeBox = false; MinimizeBox = false; ClientSize = new Size(440, 300); StartPosition = FormStartPosition.CenterParent;
-            Label info = new Label(); info.SetBounds(16, 12, 410, 64);
-            info.Text = "Konto tworzone tutaj pochodzi z konsoli systemu (osoba pracująca przy tym komputerze), więc jest niezależne od administratorów aplikacji. Z dwoma niezależnymi administratorami zmiany uprawnień wymagają zatwierdzenia przez drugą osobę.";
-            Controls.Add(info);
-            int y = 84;
+            Shell("Drugi administrator (konsola systemu)", "Drugi administrator", "Konto tworzone przy tym komputerze", null, 540, 460);
+            MinimizeBox = false; StartPosition = FormStartPosition.CenterParent; ShowInTaskbar = false;
+            Column c = NewPage();
+            c.Text("Konto tworzone tutaj pochodzi z konsoli systemu (osoba pracująca przy tym komputerze), więc jest niezależne od administratorów aplikacji. " +
+                   "Z dwoma niezależnymi administratorami zmiany uprawnień wymagają zatwierdzenia przez drugą osobę.", Look.Font(9.5f), Look.Text2, 16);
+            pass.UseSystemPasswordChar = true; confirm.UseSystemPasswordChar = true;
             foreach (KeyValuePair<string, TextBox> f in new[] { new KeyValuePair<string, TextBox>("Login", user), new KeyValuePair<string, TextBox>("Imię i nazwisko", display),
                                                                  new KeyValuePair<string, TextBox>("Hasło (min. 10 znaków)", pass), new KeyValuePair<string, TextBox>("Powtórz hasło", confirm) })
             {
-                Label l = new Label(); l.Text = f.Key; l.SetBounds(16, y + 3, 150, 22);
-                f.Value.SetBounds(170, y, 250, 24);
-                Controls.Add(l); Controls.Add(f.Value); y += 36;
+                c.Text(f.Key, Look.Strong(9f), Look.Text, 3);
+                f.Value.Font = Look.Font(9.5f);
+                c.AddPx(f.Value, f.Value.PreferredHeight, 10);
             }
-            pass.UseSystemPasswordChar = true; confirm.UseSystemPasswordChar = true;
-            Button ok = new Button(); ok.Text = "Utwórz"; ok.SetBounds(240, 250, 86, 32);
-            Button cancel = new Button(); cancel.Text = "Anuluj"; cancel.SetBounds(334, 250, 86, 32); cancel.DialogResult = DialogResult.Cancel;
+            EndPage(c);
+            FitPx(ClientSize.Width, ChromeHeight + c.Y + Look.Px(10));
+            Button ok = Look.Button("Utwórz", true), cancel = Look.Button("Anuluj", false);
+            cancel.DialogResult = DialogResult.Cancel;
+            SetFooter(null, ok, cancel);
             ok.Click += delegate {
-                if (Username.Length < 3 || DisplayName.Length < 2) { MessageBox.Show("Podaj login (min. 3 znaki) i imię i nazwisko."); return; }
-                if (pass.Text.Length < 10 || pass.Text != confirm.Text) { MessageBox.Show("Hasła muszą być takie same i mieć co najmniej 10 znaków."); return; }
+                if (Username.Length < 3 || DisplayName.Length < 2) { MessageBox.Show(this, "Podaj login (min. 3 znaki) i imię i nazwisko.", "ProjectFlow AI"); return; }
+                if (pass.Text.Length < 10 || pass.Text != confirm.Text) { MessageBox.Show(this, "Hasła muszą być takie same i mieć co najmniej 10 znaków.", "ProjectFlow AI"); return; }
                 DialogResult = DialogResult.OK;
             };
-            Controls.Add(ok); Controls.Add(cancel); AcceptButton = ok; CancelButton = cancel;
+            AcceptButton = ok; CancelButton = cancel;
         }
     }
 
@@ -786,11 +968,20 @@ namespace ProjectFlow
                     catch (WaitHandleCannotBeOpenedException) { }
                     return 0;
                 }
-                Application.EnableVisualStyles();
-                Application.SetCompatibleTextRenderingDefault(false);
+                Look.Init();  // before any window: DPI awareness and text rendering
+                string data = Settings.DataDir();
+                if (data == null)
+                {   // first start: where the data lives, asked once
+                    using (DataDirDialog ask = new DataDirDialog(Paths.DefaultData))
+                    {
+                        if (ask.ShowDialog() != DialogResult.OK) return 0;
+                        data = ask.Chosen;
+                    }
+                    Settings.SaveDataDir(data);
+                }
                 using (EventWaitHandle show = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName))
                 {
-                    MainForm form = new MainForm();
+                    MainForm form = new MainForm(data);
                     Thread listener = new Thread(delegate()
                     {
                         while (show.WaitOne())
