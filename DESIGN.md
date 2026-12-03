@@ -62,3 +62,36 @@ Nazwa widoczna: **ProjectFlow** · *Engineering. Connected.* Identyfikatory tech
 - **Wykresy**: SVG z serwera (`web/charts.py`, `_charts.html`), cienkie znaczniki, przerwa 2 px między segmentami, jedna oś, legenda dla ≥ 2 serii, podpowiedź (`<title>`), każdy słupek = odnośnik do rekordów, tabela danych pod wykresem.
 - **Gantt**: pasek = start i koniec planu; kropka = sam termin; romb = kamień milowy; cienka linia = daty rzeczywiste; czerwona linia pionowa = dzisiaj; przerywane linie = planowany start/koniec projektu. Wirtualizacja wierszy (rysowane tylko widoczne).
 - Zrzuty: `docs/screenshots/sprint11/` (jasny/ciemny), pomoc: `project_flow/web/static/help/` — `tools/help_screenshots.py` (DEMO-F, dane syntetyczne).
+
+## Sprint 12 — jeden system projektowy (obowiązuje)
+
+Sześć nakładających się arkuszy (`app.css`, `ui-refresh.css`, `brand-02.css`, `workspace-03.css`, `workspace-09.css`, `sprint-11.css`) zastąpiło **siedem modułów** w `project_flow/web/static/css/`, ładowanych w tej kolejności:
+
+| Moduł | Zawartość |
+|---|---|
+| `tokens.css` | jedyne miejsce z surowymi wartościami kolorów: jasny i ciemny, statusy, paleta wykresów, typografia, odstępy, wysokości kontrolek, promienie, cienie |
+| `base.css` | elementy i typografia, fokus, „Przejdź do treści”, tekst dla czytników |
+| `components.css` | przyciski, pola, karty, tabele (także wiersze grup), odznaki, banery, listy, okna dialogowe, stany puste, liczniki |
+| `layout.css` | powłoka: menu boczne, górny pasek, zakładki projektu, nagłówek strony (jeden styl na każdej stronie), podzakładki, menu, stopka, stronicowanie |
+| `views.css` | pojedyncze widoki: logowanie, Pulpit, zadania, dokumentacja, urządzenia, asystent, pomoc, administracja |
+| `visuals.css` | wykresy, Gantt, mapa powiązań, analiza wpływu, kafle statystyk |
+| `utilities.css` | drobne klasy pomocnicze (CSP nie pozwala na atrybut `style`) — ładowany ostatni |
+
+Kaskada sześciu arkuszy została rozwiązana programowo: każdy selektor ma jedną regułę, a reguły nieużywane w szablonach, skryptach i kodzie zostały usunięte (843 → 810 reguł). Przed przełączeniem porównano style obliczone 116 812 elementów na 43 stronach w 4 rozdzielczościach i obu motywach. Nowy wygląd powstał już na uporządkowanych modułach; nie ma arkusza „nadpisującego wszystko”. Adres arkuszy zawiera wersję aplikacji (`?v=`), więc po aktualizacji przeglądarka nie łączy starego CSS z nowym HTML.
+
+**Tokeny:**
+
+| Grupa | Wartości |
+|---|---|
+| Czcionka | Inter (lokalnie); `--fs-2xs 11` · `--fs-xs 12` · `--fs-sm 13` · `--fs-md 14` (tekst) · `--fs-lg 15` · `--fs-xl 19` (tytuł strony) · `--fs-2xl 22` · `--fs-kpi 26` px |
+| Odstępy | siatka 4 px: `--sp-1 4` … `--sp-10 40`; treść strony `16 / 24` px |
+| Kontrolki | `--control 34` px (przyciski, pola, listy), `--control-sm 28` px (paski narzędzi, filtry) |
+| Promienie | `--r-xs 4` · `--r-sm 6` (kontrolki) · `--r-md 8` (liczniki, menu) · `--r-lg 10` (karty) · `--r-full` (odznaki, przyciski wyboru) |
+| Układ | menu boczne 232 px (zwinięte 64), górny pasek 54 px |
+| Statusy | para kolor/tło: `--ok`, `--warn`, `--danger`, `--info`, `--neutral` + `-bg`; znaczniki `--mark-warn`, `--mark-danger`; wykresy `--ch-*` (tabela wyżej) |
+
+**Zasady komponentów:** nagłówek strony to tytuł, jedno zdanie wyjaśnienia i akcje po prawej. Liczby z jednostką mają poprawną odmianę (`plural`). Daty i kody w tabelach nie są łamane. Stan danych mieści się w jednej zwiniętej linii (pełny opis aktualności technicznej i biznesowej po rozwinięciu). Szczegóły techniczne (skróty, kody, identyfikatory wersji danych) są zwinięte w „Szczegółach technicznych”, a nie usunięte. Kolory statusu pojawiają się tylko tam, gdzie niosą znaczenie. Kontrast tekstu spełnia WCAG AA (macierz przeglądarkowa w raporcie Sprintu 12).
+
+**Oznaczenia AI:** brak ikon iskier, różdżek i haseł o „inteligentnej aplikacji”. Asystent jest zwykłą zakładką projektu. Gdy odpowiada zewnętrzny model, baner mówi o tym wprost: jakie dane są przekazywane, że odpowiedź może być błędna, oraz pokazuje zakres danych przed wysłaniem. Okno launchera nosi nazwę „ProjectFlow”; plik `ProjectFlow AI.exe`, skrót, katalogi i mechanizmy instalacji pozostają bez zmian.
+
+Zrzuty przed/po (te same dane DEMO-F, 1366×768): `docs/screenshots/sprint12/`.

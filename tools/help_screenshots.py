@@ -31,6 +31,7 @@ SHOTS = {  # help shot name: (account, page)
     'impact': ('f-kierownik', f'/p/{PID}/impact?kind=material&key=009101'),
     'stats': ('f-kierownik', '/stats'),
     'documents': ('f-elektryk', f'/p/{PID}/documents'),
+    'devices': ('f-akpia', f'/p/{PID}/cards'),
     'admin': ('admin', '/admin'),
     'sources': ('admin', f'/admin/sources?project={PID}'),
 }

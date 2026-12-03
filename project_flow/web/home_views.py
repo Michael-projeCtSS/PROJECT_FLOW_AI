@@ -60,7 +60,7 @@ def home_model(pairs: list, user: dict, app_tasks: list[dict], today: date) -> d
         for hid, h in sorted(ws.of('HandoffState').items()):
             if h.get('to_department') in ws.scope.departments and h.get('status') == 'READY':
                 case = workspace.handoff_case(ws, hid)
-                todo['handoffs'].append(_item(ws, 'warn', f"{hid} · {h.get('doc_id') or h.get('source_task_id', '')} rew. {h.get('revision') or '—'}",
+                todo['handoffs'].append(_item(ws, 'warn', f"{hid} · {h.get('doc_id') or h.get('source_task_id', '')}" + (f" rew. {h['revision']}" if h.get('revision') else ''),
                                               f"od: {h.get('from_department', '')} — potwierdź odbiór lub odrzuć",
                                               f"/approvals/{quote(case['case_key'])}" if case else ws.href('documents')))
         for c in ws.cases:
