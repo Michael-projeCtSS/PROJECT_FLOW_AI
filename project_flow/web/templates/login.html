@@ -21,7 +21,7 @@
       {% if error %}<div class="u-mt16 banner danger" role="alert">{{ icon('alert') }}<div><strong>{{ error }}</strong></div></div>{% endif %}
       <form method="post" action="/login" autocomplete="on">
         <input type="hidden" name="csrf" value="{{ login_csrf }}">
-        <div class="field"><label for="username">Login</label><input class="input" id="username" name="username" autocomplete="username" required autofocus></div>
+        <div class="field"><label for="username">Login</label><input class="input" id="username" name="username" autocomplete="username" required {% if username %}value="{{ username }}"{% else %}autofocus{% endif %}></div>
         <div class="field"><label for="password">Hasło</label><input class="input" id="password" name="password" type="password" autocomplete="current-password" required></div>
         <button class="btn btn-primary" type="submit">Zaloguj się</button>
       </form>

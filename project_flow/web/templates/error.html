@@ -1,5 +1,16 @@
 {% extends 'base.html' %}{% from '_ui.html' import icon %}
 {% block title %}{{ title }}{% endblock %}
+{# Gate 1 / P0: someone not logged in never sees the application shell or "Wróć do pulpitu" — only the way to log in #}
+{% block body %}{% if user %}{{ super() }}{% else %}
+<main class="auth-min" id="content">
+  <div class="brand"><img src="/static/brand-mark.svg" alt="" width="30" height="30"><span class="brand-text"><strong>ProjectFlow</strong></span></div>
+  <section class="card auth-card">
+    <h1 class="u-fs18">{{ title }}</h1>
+    <p class="u-mt6 muted">{{ message }}</p>
+    <div class="u-mt12 actions"><a class="btn btn-primary" href="/login">Przejdź do logowania</a></div>
+  </section>
+</main>
+{% endif %}{% endblock %}
 {% block content %}
 <section class="u-narrow card">
   <div class="u-pad-lg empty">
