@@ -1009,14 +1009,14 @@ def rollback_prepare(lay: Layout, previous_dir: Path, expected_archive: str = ''
     if not previous or not previous.get('schema'):
         raise OpsError('Brak poprzedniej wersji programu (release.json) — wycofanie przerwane, nic nie zmieniono.')
     request = _read_json(lay.home / ROLLBACK_REQUEST)
-    if request:
-        name = str(request.get('pre_upgrade') or '')
+    if request and request.get('pre_upgrade'):
+        name = str(request['pre_upgrade'])
         archive = lay.backups / name if RESTORE_POINT_RE.fullmatch(name) else None
         if archive is None or not archive.exists():
             raise OpsError('Brak kopii PRE_UPGRADE wskazanej w zleceniu — wycofanie przerwane, nic nie zmieniono.')
         if request.get('pre_upgrade_sha256') and _sha256(archive) != request['pre_upgrade_sha256']:
             raise OpsError('Kopia PRE_UPGRADE zmieniła się od zlecenia wycofania — wycofanie przerwane, nic nie zmieniono.')
-    else:
+    else:  # no request, or one naming no copy (0.3.0-beta.1 format, recorded by hand): as Setup.cs, the copy of this upgrade
         archive = _restore_point(lay, APP_VERSION)
     if archive is None:
         raise OpsError('Brak kopii PRE_UPGRADE — wycofanie przerwane, nic nie zmieniono.')

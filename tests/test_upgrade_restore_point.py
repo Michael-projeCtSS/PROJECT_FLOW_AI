@@ -98,6 +98,18 @@ def test_a_later_copy_never_replaces_the_requested_restore_point(upgraded):
     assert result['restored'] == request['pre_upgrade'] == upgraded['copy'] and note(lay) == ['przed aktualizacją']
 
 
+def test_a_request_without_a_named_copy_uses_the_restore_point_of_this_upgrade(upgraded):
+    """Found by the package test (Sprint 12 / Q): a request that names no copy (the 0.3.0-beta.1 format, or one recorded by
+    hand after a crash) was refused by rollback_prepare, while Maintenance.exe had verified the copy recorded for this
+    upgrade — the two must take the same copy, and never a later one."""
+    lay = upgraded['lay']
+    ops.backup(lay, 'PRE_UPGRADE')  # a later copy: never the restore point
+    (lay.home / ops.ROLLBACK_REQUEST).write_text(json.dumps({'from': APP_VERSION, 'to': PREVIOUS, 'by': 'admin', 'at': '2026-12-02T08:00:00Z'}),
+                                                 encoding='utf-8')
+    result = ops.rollback_prepare(lay, upgraded['prev'], expected_archive=upgraded['copy'])
+    assert result['restored'] == upgraded['copy'] and note(lay) == ['przed aktualizacją']
+
+
 def test_a_replaced_or_missing_restore_point_stops_the_rollback(upgraded):
     lay = upgraded['lay']
     request = ops.request_rollback(lay, upgraded['install'], 'admin', spawn=lambda a: None)
