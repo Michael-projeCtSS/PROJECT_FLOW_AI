@@ -344,7 +344,7 @@ def create_app(cfg: WebConfig) -> FastAPI:
 
     @app.get('/projects')
     def projects(request: Request):
-        with dbs() as (dconn, aconn):
+        with view_gate, dbs() as (dconn, aconn):  # Sprint 12: one projection per project — the same queue as the project views (PF-008)
             user = user_of(request, aconn)
             meta = {p['project_id']: p for p in control.projects(aconn)}
             names = {pid: p['name'] for pid, p in meta.items()}
@@ -476,7 +476,7 @@ def create_app(cfg: WebConfig) -> FastAPI:
 
     @app.get('/search')
     def search(request: Request, q: str = ''):
-        with dbs() as (dconn, aconn):
+        with view_gate, dbs() as (dconn, aconn):  # Sprint 12: 4 parallel searches convoyed on the GIL (p95 500 ms at 2000 tasks)
             user = user_of(request, aconn)
             results = data.search(dconn, cfg.root, user, q[:80], cfg.clock(), aconn)
         return render(request, 'search.html', {'q': q[:80], 'results': results, 'active': 'search'})

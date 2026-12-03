@@ -155,3 +155,20 @@ def test_l09_a_confirmation_never_reuses_an_earlier_answer():
     """Esc keeps the returnValue of a dialog: without clearing it, an earlier "ok" would confirm the next question."""
     js = (__import__('pathlib').Path(local_tasks.__file__).parent / 'web/static/app.js').read_text(encoding='utf-8')
     assert js.index("dlg.returnValue = ''") < js.index('dlg.showModal()') and 'requestSubmit(button' in js and 'dataset.sent' in js
+
+
+@pytest.mark.parametrize('url', ['/projects', '/search?q=C-', '/home', '/tasks', '/p/DEMO-C/schedule'])
+def test_o01_pages_built_from_project_projections_wait_in_the_view_queue(workspace, url):  # noqa: F811
+    """PF-008 / Sprint 12: parallel projections convoy on the GIL — /projects and /search did not use the queue (p95 500 ms)."""
+    import threading
+    client = make_client(workspace)
+    assert login(client, 'kierownik').status_code == 303
+    gate = client.app.state.view_gate
+    done = []
+    with gate:
+        worker = threading.Thread(target=lambda: done.append(client.get(url).status_code))
+        worker.start()
+        worker.join(0.5)
+        assert not done, url  # waiting for the queue
+    worker.join(30)
+    assert done == [200]
