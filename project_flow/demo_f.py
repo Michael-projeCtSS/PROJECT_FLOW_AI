@@ -356,7 +356,7 @@ def scenario(workdir: Path, home: Path | None = None) -> list[dict]:
 
 def ask(browser: Browser, question: str) -> list[str]:
     page = browser.post(f'/p/{PROJECT}/assistant', {'question': question}, page=f'/p/{PROJECT}/assistant', follow_redirects=True).text
-    last = page.split('id="last"', 1)[1].split('Twoje pytanie', 1)[0]
+    last = page.split('id="last"', 1)[1].split('<div class="pf-chat"', 1)[0]  # Sprint 12: the newest answer first, older ones follow
     lines = [text(x).strip() for x in re.findall(r'<p class="pf-pre">(.*?)</p>', last, re.S)]
     return [re.sub(r'\s*\[E\d+(?:, E\d+)*\]', '', x) for x in lines if x][:8]
 
